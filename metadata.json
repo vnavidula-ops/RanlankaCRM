@@ -1,0 +1,6 @@
+{
+  "name": "CallCRM",
+  "description": "Jewellery & gold buying CallCRM with automatic call capture, walk-in tracking, follow-up reminders, and live Firestore REST sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,816 @@
+package com.example.callcrm.ui.screens
+
+import android.media.MediaPlayer
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallMade
+import androidx.compose.material.icons.automirrored.rounded.CallMissed
+import androidx.compose.material.icons.automirrored.rounded.CallReceived
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneLocked
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.callcrm.data.CallRecordingScanner
+import com.example.callcrm.data.DeviceCallLogReader
+import com.example.callcrm.model.CallRecordingFile
+import com.example.callcrm.model.DeviceCallLogEntry
+import com.example.callcrm.ui.components.InfoChip
+import com.example.callcrm.ui.components.SearchBarField
+import com.example.callcrm.ui.components.dialPhoneNumber
+import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.StatusAmber
+import com.example.callcrm.ui.theme.StatusBlue
+import com.example.callcrm.ui.theme.StatusGreen
+import com.example.callcrm.ui.theme.StatusRed
+import com.example.callcrm.util.FormatUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+
+private enum class CallLogFilter(val label: String) {
+    ALL("All"),
+    NOT_IN_CRM("Not in CRM"),
+    CLOSED("Closed"),
+    REGULARS("Regulars")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecentCallsScreen(
+    calls: List<DeviceCallLogEntry>,
+    showAllCallLogs: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    onOpenCallForm: (DeviceCallLogEntry) -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleShowTodayOnly: () -> Unit,
+    onRequestPermissions: () -> Unit
+) {
+    val context = LocalContext.current
+    val hasPermission = remember(calls) { DeviceCallLogReader.hasCallLogPermission(context) }
+
+    var search by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf(CallLogFilter.ALL) }
+    var selectedCustomerEntry by remember { mutableStateOf<DeviceCallLogEntry?>(null) }
+
+    val filtered = remember(calls, search, filter) {
+        val base = when (filter) {
+            CallLogFilter.ALL -> calls
+            CallLogFilter.NOT_IN_CRM -> calls.filter { !it.isInCrm }
+            CallLogFilter.CLOSED -> calls.filter { it.isClosedCustomer }
+            CallLogFilter.REGULARS -> calls.filter { it.isRegularCustomer }
+        }
+        if (search.isBlank()) base else {
+            val q = search.trim()
+            base.filter {
+                it.name.contains(q, ignoreCase = true) ||
+                    it.phone.contains(q, ignoreCase = true) ||
+                    it.direction.contains(q, ignoreCase = true) ||
+                    it.simCompanyHint.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp)
+        ) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (showAllCallLogs) "📲 All Call Log" else "📲 Today's Call Log",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (showAllCallLogs) {
+                            "Showing all call history • Tap Settings to filter or hide members"
+                        } else {
+                            "Showing today's calls only • Open Settings for All Call Log"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("call_log_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Call Log Settings",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            if (showAllCallLogs) {
+                Spacer(Modifier.height(4.dp))
+                Surface(
+                    onClick = onToggleShowTodayOnly,
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusBlue.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = "Viewing All Call Log • Tap to switch back to Today only",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusBlue,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (!hasPermission) {
+                Spacer(Modifier.height(16.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhoneLocked,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = "Call Log permission needed",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Allow Call Log, Phone State, Contacts, and Audio access to detect SIM 1/2, exclude members, and play call recordings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Button(onClick = onRequestPermissions) {
+                            Text("Grant Permissions")
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(10.dp))
+                SearchBarField(
+                    query = search,
+                    onQueryChange = { search = it },
+                    placeholder = "Search caller name, phone, SIM..."
+                )
+
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(CallLogFilter.entries) { item ->
+                        FilterChip(
+                            selected = filter == item,
+                            onClick = { filter = item },
+                            label = { Text(item.label) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (showAllCallLogs) {
+                                "No matching calls found on this device."
+                            } else {
+                                "No calls recorded for today yet. Tap Settings above to view All Call Log."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filtered, key = { "${it.id}_${it.timestampMillis}" }) { entry ->
+                            RecentCallCard(
+                                entry = entry,
+                                onCardClick = { selectedCustomerEntry = entry },
+                                onPlusClick = { onOpenCallForm(entry) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val detailEntry = selectedCustomerEntry
+    if (detailEntry != null) {
+        CallCustomerDetailSheet(
+            entry = detailEntry,
+            onDismiss = { selectedCustomerEntry = null },
+            onOpenCallForm = {
+                selectedCustomerEntry = null
+                onOpenCallForm(detailEntry)
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecentCallCard(
+    entry: DeviceCallLogEntry,
+    onCardClick: () -> Unit,
+    onPlusClick: () -> Unit
+) {
+    val (dirIcon, dirColor) = when (entry.direction) {
+        "Incoming" -> Icons.AutoMirrored.Rounded.CallReceived to StatusGreen
+        "Outgoing" -> Icons.AutoMirrored.Rounded.CallMade to StatusBlue
+        else -> Icons.AutoMirrored.Rounded.CallMissed to StatusRed
+    }
+
+    Card(
+        onClick = onCardClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = dirColor.copy(alpha = 0.14f),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = dirIcon,
+                        contentDescription = entry.direction,
+                        tint = dirColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = entry.name.ifBlank { entry.phone.ifBlank { "Unknown" } },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (entry.isRegularCustomer) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = "Regular customer",
+                            tint = GoldAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                if (entry.name.isNotBlank() && entry.phone.isNotBlank()) {
+                    Text(
+                        text = entry.phone,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Text(
+                    text = buildString {
+                        append("Last: ${entry.direction}")
+                        if (entry.callCount > 1) append(" (${entry.callCount} calls)")
+                        append(" • Max ${entry.durationText} • ${entry.callDate} ${entry.time}")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (entry.simSlot >= 0 && entry.simCompanyHint.isNotBlank()) {
+                        InfoChip(
+                            text = "SIM ${entry.simSlot + 1} • ${entry.simCompanyHint}",
+                            tint = StatusBlue
+                        )
+                    }
+                    if (entry.isClosedCustomer) {
+                        InfoChip(text = "Closed", tint = StatusGreen)
+                    } else if (entry.isInCrm) {
+                        InfoChip(text = "In CRM", tint = StatusAmber)
+                    }
+                }
+            }
+
+            // Explicit "+" button -> opens Call Form directly
+            Surface(
+                onClick = onPlusClick,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("call_log_plus_${entry.id}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Open Call Form for ${entry.name.ifBlank { entry.phone }}",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CallCustomerDetailSheet(
+    entry: DeviceCallLogEntry,
+    onDismiss: () -> Unit,
+    onOpenCallForm: () -> Unit
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var hasAudioPermission by remember {
+        mutableStateOf(CallRecordingScanner.hasAudioPermission(context))
+    }
+    var recordings by remember { mutableStateOf<List<CallRecordingFile>>(emptyList()) }
+    var scanningRecordings by remember { mutableStateOf(false) }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioPermission = granted
+    }
+
+    LaunchedEffect(entry, hasAudioPermission) {
+        if (hasAudioPermission) {
+            scanningRecordings = true
+            recordings = withContext(Dispatchers.IO) {
+                CallRecordingScanner.findRecordingsForCustomer(
+                    context = context,
+                    phone = entry.phone,
+                    customerName = entry.name,
+                    calls = entry.calls
+                )
+            }
+            scanningRecordings = false
+        }
+    }
+
+    // Audio playback state
+    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playingUri by remember { mutableStateOf<String?>(null) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableIntStateOf(0) }
+    var totalDurationMs by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                mediaPlayer?.stop()
+                mediaPlayer?.release()
+            }
+        }
+    }
+
+    LaunchedEffect(isPlaying, mediaPlayer) {
+        while (isActive && isPlaying && mediaPlayer != null) {
+            val mp = mediaPlayer
+            if (mp != null) {
+                runCatching {
+                    positionMs = mp.currentPosition
+                    totalDurationMs = mp.duration.coerceAtLeast(1)
+                }
+            }
+            delay(250L)
+        }
+    }
+
+    fun togglePlayback(rec: CallRecordingFile) {
+        if (playingUri == rec.uriString && mediaPlayer != null) {
+            val mp = mediaPlayer!!
+            if (mp.isPlaying) {
+                mp.pause()
+                isPlaying = false
+            } else {
+                mp.start()
+                isPlaying = true
+            }
+            return
+        }
+
+        runCatching {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
+        playingUri = null
+        isPlaying = false
+
+        val mp = MediaPlayer()
+        runCatching {
+            if (!rec.filePath.isNullOrBlank()) {
+                mp.setDataSource(rec.filePath)
+            } else {
+                mp.setDataSource(context, Uri.parse(rec.uriString))
+            }
+            mp.prepare()
+            mp.setOnCompletionListener {
+                isPlaying = false
+                positionMs = 0
+            }
+            mp.start()
+            mediaPlayer = mp
+            playingUri = rec.uriString
+            totalDurationMs = mp.duration.coerceAtLeast(1)
+            positionMs = 0
+            isPlaying = true
+        }.onFailure {
+            runCatching { mp.release() }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.name.ifBlank { entry.phone.ifBlank { "Customer" } },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (entry.phone.isNotBlank()) {
+                        Text(
+                            text = entry.phone,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (entry.isClosedCustomer) {
+                    InfoChip(text = "Closed", tint = StatusGreen)
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InfoChip(
+                    text = "Last Call: ${entry.direction}",
+                    tint = if (entry.direction == "Incoming") StatusGreen else StatusBlue
+                )
+                InfoChip(
+                    text = "Longest Duration: ${entry.durationText}",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                if (entry.simSlot >= 0 && entry.simCompanyHint.isNotBlank()) {
+                    InfoChip(
+                        text = "SIM ${entry.simSlot + 1} -> ${entry.simCompanyHint}",
+                        tint = StatusBlue
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { dialPhoneNumber(context, entry.phone) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Call, contentDescription = null)
+                    Text("  Call Back")
+                }
+                Button(
+                    onClick = onOpenCallForm,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1.2f)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Text("  Open Call Form")
+                }
+            }
+
+            // Call Recording Playback section
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Call Recordings",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (!hasAudioPermission) {
+                        Text(
+                            text = "Allow audio storage access to scan local call recording folders and play recordings right here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { audioPermLauncher.launch(CallRecordingScanner.requiredAudioPermission()) },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Allow Recording Access")
+                        }
+                    } else if (scanningRecordings) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("Scanning local call recordings...", style = MaterialTheme.typography.bodySmall)
+                    } else if (recordings.isEmpty()) {
+                        Text(
+                            text = "No matching local call recording found for ${entry.phone} on this device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        recordings.forEach { rec ->
+                            val isCurrent = playingUri == rec.uriString
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = { togglePlayback(rec) },
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(44.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (isCurrent && isPlaying) {
+                                                        Icons.Rounded.Pause
+                                                    } else {
+                                                        Icons.Rounded.PlayArrow
+                                                    },
+                                                    contentDescription = if (isCurrent && isPlaying) "Pause" else "Play",
+                                                    tint = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AudioFile,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = rec.displayName,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = FormatUtils.formatDateFromMillis(rec.dateAddedMillis) + " " +
+                                                    FormatUtils.formatTimeFromMillis(rec.dateAddedMillis),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    if (isCurrent) {
+                                        val progress = if (totalDurationMs > 0) {
+                                            (positionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                                        } else 0f
+                                        LinearProgressIndicator(
+                                            progress = { progress },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = "${FormatUtils.formatDurationSeconds(positionMs / 1000L)} / ${FormatUtils.formatDurationSeconds(totalDurationMs / 1000L)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Recent call attempts for this customer
+            if (entry.calls.isNotEmpty()) {
+                Text(
+                    text = "Call History (${entry.calls.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                entry.calls.take(10).forEachIndexed { idx, attempt ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = when (attempt.direction) {
+                                    "Incoming" -> Icons.AutoMirrored.Rounded.CallReceived
+                                    "Outgoing" -> Icons.AutoMirrored.Rounded.CallMade
+                                    else -> Icons.AutoMirrored.Rounded.CallMissed
+                                },
+                                contentDescription = null,
+                                tint = when (attempt.direction) {
+                                    "Incoming" -> StatusGreen
+                                    "Outgoing" -> StatusBlue
+                                    else -> StatusRed
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${attempt.direction}${if (idx == 0) " (Last)" else ""} • ${attempt.callDate} ${attempt.time}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (attempt.simSlot >= 0 && attempt.simCompanyHint.isNotBlank()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SimCard,
+                                    contentDescription = null,
+                                    tint = StatusBlue,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = attempt.durationText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}

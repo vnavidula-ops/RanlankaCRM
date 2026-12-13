@@ -1,0 +1,274 @@
+package com.example.callcrm.model
+
+import com.example.callcrm.ui.theme.ThemeMode
+
+data class CrmRecord(
+    val id: String,
+    val callDate: String = "",
+    val time: String = "",
+    val company: String = "",
+    val customerName: String = "",
+    val phone: String = "",
+    val location: String = "",
+    val callType: String = "",
+    val status: String = "Pending",
+    val branch: String = "",
+    val apptDate: String = "",
+    val apptTime: String = "",
+    val callDuration: String = "",
+    val note: String = "",
+    val nic: String = "",
+    val showroom: String = "",
+    val weightGrams: Double = 0.0,
+    val ratePerGram: Double = 0.0,
+    val dealValue: Double = 0.0,
+    val detailsShared: Boolean = false,
+    val followUpDone: Boolean = false,
+    val isWalkIn: Boolean = false,
+    val cancelled: Boolean = false,
+    val cancelReason: String = "",
+    val manualRegular: Boolean = false,
+    val createdById: String = "android_app",
+    val createdByName: String = "Android App",
+    val source: String = "android",
+    val customValues: Map<String, String> = emptyMap(),
+    /** Raw Firestore mapValue.fields JSON string preserved from server so extra web fields are never lost. */
+    val rawFieldsJson: String? = null
+) {
+    fun isClosedBusiness(): Boolean {
+        val s = status.trim().lowercase()
+        return s == "closed" || s == "business closed" || s == "closed business"
+    }
+
+    fun isCancelledStatus(): Boolean {
+        val s = status.trim().lowercase()
+        return cancelled || s == "cancelled" || s == "appointment cancelled"
+    }
+}
+
+data class CrmWebSettings(
+    val companies: List<String> = DEFAULT_COMPANIES,
+    val callTypes: List<String> = STRICT_CALL_TYPES,
+    val statuses: List<String> = DEFAULT_STATUSES,
+    val branches: List<String> = DEFAULT_BRANCHES
+) {
+    companion object {
+        val DEFAULT_COMPANIES = listOf(
+            "Cash For Gold (C4G)",
+            "Cash My Gold (CMG)",
+            "Jewell Exchange (JE)",
+            "Ran Lanka - Nawala (RNL)",
+            "Ran Lanka - Mount Lavinia (RNL)",
+            "Gold Brothers",
+            "3CX"
+        )
+        val STRICT_CALL_TYPES = listOf(
+            "Price Asking Only",
+            "Location Asking",
+            "Appointment",
+            "Pending",
+            "Wrong",
+            "Not Interested",
+            "PWN",
+            "Jewellery Availability Check",
+            "Watch",
+            "Coin Customer",
+            "Long Distance"
+        )
+        val DEFAULT_STATUSES = listOf(
+            "Pending",
+            "Will Come",
+            "Appointment",
+            "Visited Only",
+            "Business Closed",
+            "Without Call Visit",
+            "Appointment Cancelled"
+        )
+        val DEFAULT_BRANCHES = listOf(
+            "Nawala Branch (RNL)",
+            "Mount Lavinia Branch (RNL)",
+            "Colombo Main",
+            "Nugegoda Branch"
+        )
+
+        val POSITIVE_CALL_TYPES = setOf(
+            "price asking only",
+            "location asking",
+            "appointment",
+            "will come",
+            "pwn",
+            "jewellery availability check",
+            "watch",
+            "coin customer",
+            "long distance",
+            "positive",
+            "walk-in"
+        )
+
+        val NEGATIVE_CALL_TYPES = setOf(
+            "wrong",
+            "not interested",
+            "cancelled",
+            "appointment cancelled"
+        )
+    }
+}
+
+enum class CustomFieldTarget {
+    CALL_ENTRY,
+    WALKIN_FORM,
+    CLOSE_DEAL_FORM,
+    BOTH,
+    ALL;
+
+    fun matches(formTarget: CustomFieldTarget): Boolean {
+        return when (this) {
+            ALL -> true
+            BOTH -> formTarget == CALL_ENTRY || formTarget == WALKIN_FORM
+            else -> this == formTarget
+        }
+    }
+
+    companion object {
+        fun fromRaw(raw: String): CustomFieldTarget {
+            return when (raw.trim().lowercase()) {
+                "call_entry", "call", "call_form" -> CALL_ENTRY
+                "walkin_form", "walkin", "walk_in" -> WALKIN_FORM
+                "close_deal_form", "close_deal", "deal" -> CLOSE_DEAL_FORM
+                "both" -> BOTH
+                "all" -> ALL
+                else -> ALL
+            }
+        }
+    }
+}
+
+data class CustomFieldConfig(
+    val key: String,
+    val label: String,
+    val type: String = "text",
+    val target: CustomFieldTarget = CustomFieldTarget.ALL,
+    val options: List<String> = emptyList(),
+    val required: Boolean = false,
+    val placeholder: String = ""
+)
+
+data class CrmSharedState(
+    val records: List<CrmRecord> = emptyList(),
+    val settings: CrmWebSettings = CrmWebSettings(),
+    val customFieldsConfig: List<CustomFieldConfig> = emptyList(),
+    val updateTime: String = ""
+)
+
+data class MemberNumber(
+    val name: String,
+    val phone: String
+)
+
+data class AppSettingsState(
+    val projectId: String = DEFAULT_PROJECT_ID,
+    val apiKey: String = DEFAULT_API_KEY,
+    val autoSyncEnabled: Boolean = true,
+    val remindersEnabled: Boolean = true,
+    val morningReminderHour: Int = 9,
+    val morningReminderMinute: Int = 0,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val callMonitorEnabled: Boolean = true,
+    val permissionsPromptCompleted: Boolean = false,
+    val batteryPromptShown: Boolean = false,
+    val showAllCallLogs: Boolean = false,
+    val memberNumbers: List<MemberNumber> = emptyList()
+) {
+    companion object {
+        const val DEFAULT_PROJECT_ID = "call-and-visit-crm"
+        const val DEFAULT_API_KEY = "AIzaSyCquC3ea0EasrjjrxxCKtmSDP7Gbj9r-Kk"
+    }
+}
+
+enum class SyncStatusType {
+    IDLE,
+    SYNCING,
+    LIVE_SYNCED,
+    OFFLINE_QUEUED,
+    ERROR
+}
+
+data class SyncStatusState(
+    val type: SyncStatusType = SyncStatusType.IDLE,
+    val pendingQueueCount: Int = 0,
+    val lastSyncedAt: String = "",
+    val errorMessage: String? = null
+)
+
+data class CapturedCall(
+    val callLogId: String = "",
+    val customerName: String = "",
+    val phone: String = "",
+    val direction: String = "Incoming",
+    val callDate: String = "",
+    val time: String = "",
+    val callDuration: String = "",
+    val simSlot: Int = -1, // 0 -> SIM 1 (CMG), 1 -> SIM 2 (JE), -1 -> Unknown
+    val simCompanyHint: String = "", // "CMG" or "JE"
+    val source: String = "android"
+)
+
+data class CallAttempt(
+    val id: String,
+    val direction: String,
+    val durationText: String,
+    val durationSeconds: Long,
+    val timestampMillis: Long,
+    val callDate: String,
+    val time: String,
+    val simSlot: Int = -1,
+    val simCompanyHint: String = ""
+)
+
+data class DeviceCallLogEntry(
+    val id: String,
+    val name: String,
+    val phone: String,
+    /** Direction of the LAST call with this number (Incoming / Outgoing / Missed / etc.). */
+    val direction: String,
+    /** Longest call duration among calls with this customer/number. */
+    val durationText: String,
+    val durationSeconds: Long,
+    val timestampMillis: Long,
+    val callDate: String,
+    val time: String,
+    val callCount: Int = 1,
+    val calls: List<CallAttempt> = emptyList(),
+    val simSlot: Int = -1,
+    val simCompanyHint: String = "",
+    val isInCrm: Boolean = false,
+    val isClosedCustomer: Boolean = false,
+    val isRegularCustomer: Boolean = false
+)
+
+data class CallRecordingFile(
+    val uriString: String,
+    val filePath: String? = null,
+    val displayName: String,
+    val dateAddedMillis: Long,
+    val durationMillis: Long = 0L
+)
+
+sealed class PendingMutation(
+    val mutationId: String,
+    val createdAtMillis: Long
+) {
+    class AddRecord(
+        mutationId: String,
+        createdAtMillis: Long,
+        val record: CrmRecord
+    ) : PendingMutation(mutationId, createdAtMillis)
+
+    class OverlayRecord(
+        mutationId: String,
+        createdAtMillis: Long,
+        val recordId: String,
+        val overlayFields: Map<String, Any?>,
+        val customValuesOverlay: Map<String, String>? = null
+    ) : PendingMutation(mutationId, createdAtMillis)
+}

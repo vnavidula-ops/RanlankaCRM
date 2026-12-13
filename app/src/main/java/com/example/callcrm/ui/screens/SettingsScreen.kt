@@ -1,0 +1,475 @@
+package com.example.callcrm.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.callcrm.model.AppSettingsState
+import com.example.callcrm.reminders.ReminderScheduler
+import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.StatusRed
+import com.example.callcrm.ui.theme.ThemeMode
+import com.example.callcrm.util.FormatUtils
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    settings: AppSettingsState,
+    onBack: () -> Unit,
+    onViewAllCallLogs: () -> Unit,
+    onToggleShowAllCallLogs: (Boolean) -> Unit,
+    onAddMemberNumber: (name: String, phone: String) -> Unit,
+    onRemoveMemberNumber: (phone: String) -> Unit,
+    onSaveConnection: (String, String) -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
+    onToggleReminders: (Boolean) -> Unit,
+    onSetMorningTime: (Int, Int) -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onToggleCallMonitor: (Boolean) -> Unit,
+    onOpenPermissionsSetup: () -> Unit
+) {
+    BackHandler { onBack() }
+
+    val context = LocalContext.current
+    var projectId by remember(settings.projectId) { mutableStateOf(settings.projectId) }
+    var apiKey by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    var memberName by remember { mutableStateOf("") }
+    var memberPhone by remember { mutableStateOf("") }
+
+    val isIgnoringBattery = remember {
+        val pm = context.getSystemService(PowerManager::class.java)
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }
+    val canExactAlarms = remember { ReminderScheduler.canScheduleExactAlarms(context) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("⚙️ Settings", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Call Log Settings: "All Call Log" + "Add Member Number" directly below it
+            SettingsCard(title = "📲 Call Log Settings") {
+                Button(
+                    onClick = onViewAllCallLogs,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_all_call_log_button")
+                ) {
+                    Icon(Icons.Rounded.History, contentDescription = null)
+                    Text("  All Call Log", fontWeight = FontWeight.Bold)
+                }
+
+                SettingsToggleRow(
+                    title = "Show All Call Logs (Instead of Today Only)",
+                    subtitle = "Default shows today's calls only",
+                    checked = settings.showAllCallLogs,
+                    onCheckedChange = onToggleShowAllCallLogs
+                )
+
+                HorizontalDivider()
+
+                Text(
+                    text = "Add Member Number",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Internal company / staff numbers added here are hidden from the Call Log.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = memberName,
+                    onValueChange = { memberName = FormatUtils.capitalizeWordsStart(it) },
+                    label = { Text("Staff / Member Name") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = memberPhone,
+                    onValueChange = { memberPhone = it },
+                    label = { Text("Member Phone Number *") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = {
+                        onAddMemberNumber(memberName, memberPhone)
+                        memberName = ""
+                        memberPhone = ""
+                    },
+                    enabled = FormatUtils.normalizePhoneKey(memberPhone).isNotEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_member_number_button")
+                ) {
+                    Icon(Icons.Rounded.PersonAdd, contentDescription = null)
+                    Text("  Add Member Number")
+                }
+
+                if (settings.memberNumbers.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Hidden Member Numbers (${settings.memberNumbers.size})",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        settings.memberNumbers.forEach { member ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = member.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = member.phone,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveMemberNumber(member.phone) }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove ${member.name}",
+                                            tint = StatusRed
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Firebase REST Connection
+            SettingsCard(title = "🔗 Web CRM Connection") {
+                OutlinedTextField(
+                    value = projectId,
+                    onValueChange = { projectId = it },
+                    label = { Text("Firebase Project ID") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("Firebase Web API Key") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { onSaveConnection(projectId, apiKey) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("save_connection_button")
+                ) {
+                    Text("Save & Test Sync")
+                }
+            }
+
+            // Sync & Call Monitor
+            SettingsCard(title = "🔄 Sync & Call Capture") {
+                SettingsToggleRow(
+                    title = "Auto-sync every 15 seconds",
+                    subtitle = "Keeps lists live with web CRM while open",
+                    checked = settings.autoSyncEnabled,
+                    onCheckedChange = onToggleAutoSync
+                )
+                SettingsToggleRow(
+                    title = "Background Call Monitor",
+                    subtitle = "Detects call end even when app is closed",
+                    checked = settings.callMonitorEnabled,
+                    onCheckedChange = onToggleCallMonitor
+                )
+            }
+
+            // Follow-Up Reminders
+            SettingsCard(title = "🔔 Follow-Up Reminders") {
+                SettingsToggleRow(
+                    title = "Enable Follow-Up Reminders",
+                    subtitle = "9 AM summary, callback actions, 6 PM tomorrow preview",
+                    checked = settings.remindersEnabled,
+                    onCheckedChange = onToggleReminders
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Morning Reminder Time", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "Daily summary & callbacks at %02d:%02d".format(
+                                settings.morningReminderHour,
+                                settings.morningReminderMinute
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.AccessTime, contentDescription = null)
+                        Text("  Change")
+                    }
+                }
+            }
+
+            // Appearance
+            SettingsCard(title = "🎨 Appearance") {
+                Text("Theme", style = MaterialTheme.typography.bodyMedium)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    ThemeMode.entries.forEachIndexed { idx, mode ->
+                        SegmentedButton(
+                            selected = settings.themeMode == mode,
+                            onClick = { onSetThemeMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = idx,
+                                count = ThemeMode.entries.size
+                            )
+                        ) {
+                            Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })
+                        }
+                    }
+                }
+            }
+
+            // Reliability & Permissions
+            SettingsCard(title = "🛡️ Reliability & Permissions") {
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        runCatching { context.startActivity(intent) }
+                            .onFailure { runCatching { context.startActivity(fallback) } }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null)
+                    Text(
+                        if (isIgnoringBattery) "  Battery: Unrestricted ✓"
+                        else "  Set Battery to Unrestricted"
+                    )
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(
+                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            runCatching { context.startActivity(intent) }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.AccessTime, contentDescription = null)
+                        Text(
+                            if (canExactAlarms) "  Exact Alarms Allowed ✓"
+                            else "  Allow Exact Alarms"
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenPermissionsSetup,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Security, contentDescription = null)
+                    Text("  Review App Permissions")
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    if (showTimePicker) {
+        val pickerState = rememberTimePickerState(
+            initialHour = settings.morningReminderHour,
+            initialMinute = settings.morningReminderMinute,
+            is24Hour = false
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Morning Reminder Time") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetMorningTime(pickerState.hour, pickerState.minute)
+                        showTimePicker = false
+                    }
+                ) {
+                    Text("Save Time")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

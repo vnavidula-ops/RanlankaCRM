@@ -1,0 +1,822 @@
+package com.example.callcrm.ui.components
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.callcrm.model.CrmRecord
+import com.example.callcrm.model.CustomFieldConfig
+import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.model.SyncStatusState
+import com.example.callcrm.model.SyncStatusType
+import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.MaroonPrimary
+import com.example.callcrm.ui.theme.StatusAmber
+import com.example.callcrm.ui.theme.StatusBlue
+import com.example.callcrm.ui.theme.StatusGreen
+import com.example.callcrm.ui.theme.StatusRed
+import com.example.callcrm.util.FormatUtils
+import com.example.callcrm.util.SriLankaLocations
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+fun dialPhoneNumber(context: Context, phone: String) {
+    if (phone.isBlank()) return
+    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${phone.trim()}")).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CallCrmTopBar(
+    syncStatus: SyncStatusState,
+    onSyncNow: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onSyncBadgeClick: () -> Unit
+) {
+    TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaroonPrimary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Diamond,
+                        contentDescription = null,
+                        tint = GoldAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "CallCRM",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    SyncStatusPill(
+                        syncStatus = syncStatus,
+                        onClick = onSyncBadgeClick
+                    )
+                }
+            }
+        },
+        actions = {
+            Surface(
+                onClick = onSyncNow,
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .testTag("sync_now_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Sync now",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Sync",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    )
+}
+
+@Composable
+fun SyncStatusPill(
+    syncStatus: SyncStatusState,
+    onClick: () -> Unit
+) {
+    val (label, color, icon) = when (syncStatus.type) {
+        SyncStatusType.LIVE_SYNCED -> Triple(
+            if (syncStatus.lastSyncedAt.isNotBlank()) "Live synced • ${syncStatus.lastSyncedAt}" else "Live synced",
+            StatusGreen,
+            Icons.Rounded.CloudDone
+        )
+        SyncStatusType.SYNCING -> Triple(
+            "Syncing...",
+            GoldAccent,
+            Icons.Rounded.CloudSync
+        )
+        SyncStatusType.OFFLINE_QUEUED -> Triple(
+            if (syncStatus.pendingQueueCount > 0) "Offline - will sync (${syncStatus.pendingQueueCount})" else "Offline - will sync",
+            StatusAmber,
+            Icons.Rounded.CloudOff
+        )
+        SyncStatusType.ERROR -> Triple(
+            syncStatus.errorMessage?.take(32) ?: "Sync error",
+            StatusRed,
+            Icons.Rounded.ErrorOutline
+        )
+        SyncStatusType.IDLE -> Triple(
+            if (syncStatus.pendingQueueCount > 0) "Queued (${syncStatus.pendingQueueCount})" else "Ready",
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Rounded.CloudDone
+        )
+    }
+
+    val animatedColor by animateColorAsState(targetValue = color, label = "syncColor")
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = animatedColor,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = animatedColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun SearchBarField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = { onQueryChange(FormatUtils.capitalizeFirst(it)) },
+        placeholder = { Text(placeholder) },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DropdownSelector(
+    label: String,
+    selected: String,
+    options: List<String>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = selected,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth()
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option) },
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchableLocationField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String = "Location (Sri Lanka)",
+    modifier: Modifier = Modifier
+) {
+    var showPicker by remember { mutableStateOf(false) }
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChange(FormatUtils.capitalizeWordsStart(it)) },
+        label = { Text(label) },
+        placeholder = { Text("Tap icon or type town") },
+        leadingIcon = {
+            Icon(Icons.Rounded.LocationOn, contentDescription = null)
+        },
+        trailingIcon = {
+            IconButton(onClick = { showPicker = true }) {
+                Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Pick Sri Lankan location")
+            }
+        },
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth()
+    )
+
+    if (showPicker) {
+        var search by remember { mutableStateOf(value) }
+        val filtered = remember(search) {
+            if (search.isBlank()) SriLankaLocations.allLocations
+            else SriLankaLocations.allLocations.filter {
+                it.contains(search, ignoreCase = true)
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showPicker = false },
+            title = { Text("Select Sri Lankan Location") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = FormatUtils.capitalizeWordsStart(it) },
+                        placeholder = { Text("Search city, town, Colombo 01-15...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                    ) {
+                        if (search.isNotBlank() && filtered.none { it.equals(search, ignoreCase = true) }) {
+                            item {
+                                Surface(
+                                    onClick = {
+                                        onValueChange(FormatUtils.capitalizeWordsStart(search.trim()))
+                                        showPicker = false
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "Use custom: \"${search.trim()}\"",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                        items(filtered) { loc ->
+                            Surface(
+                                onClick = {
+                                    onValueChange(loc)
+                                    showPicker = false
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = loc,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPicker = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DatePickerField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = { Text("yyyy-MM-dd") },
+        trailingIcon = {
+            IconButton(onClick = { showDatePicker = true }) {
+                Icon(Icons.Rounded.CalendarToday, contentDescription = "Pick date")
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth()
+    )
+
+    if (showDatePicker) {
+        val state = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val millis = state.selectedDateMillis
+                        if (millis != null) {
+                            val formatted = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+                            onValueChange(formatted)
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text("OK")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimePickerField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = { Text("HH:mm (e.g. 14:30)") },
+        trailingIcon = {
+            IconButton(onClick = { showTimePicker = true }) {
+                Icon(Icons.Rounded.AccessTime, contentDescription = "Pick time")
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth()
+    )
+
+    if (showTimePicker) {
+        val parts = value.split(":")
+        val initHour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 10
+        val initMin = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val pickerState = rememberTimePickerState(
+            initialHour = initHour,
+            initialMinute = initMin,
+            is24Hour = false
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Select Time") },
+            text = { TimePicker(state = pickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onValueChange("%02d:%02d".format(pickerState.hour, pickerState.minute))
+                        showTimePicker = false
+                    }
+                ) {
+                    Text("OK")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun CustomFieldsSection(
+    configs: List<CustomFieldConfig>,
+    targetForm: CustomFieldTarget,
+    values: Map<String, String>,
+    onValueChange: (String, String) -> Unit
+) {
+    val matching = remember(configs, targetForm) {
+        configs.filter { it.target.matches(targetForm) }
+    }
+    if (matching.isEmpty()) return
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "✨ Extra CRM Fields",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        matching.forEach { field ->
+            val currentVal = values[field.key].orEmpty()
+            when {
+                field.type == "checkbox" || field.type == "boolean" -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(field.label, style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = currentVal.equals("true", ignoreCase = true),
+                            onCheckedChange = { checked ->
+                                onValueChange(field.key, checked.toString())
+                            }
+                        )
+                    }
+                }
+                field.options.isNotEmpty() -> {
+                    DropdownSelector(
+                        label = field.label,
+                        selected = currentVal,
+                        options = field.options,
+                        onSelect = { onValueChange(field.key, it) }
+                    )
+                }
+                else -> {
+                    OutlinedTextField(
+                        value = currentVal,
+                        onValueChange = {
+                            val next = if (field.type == "number") it else FormatUtils.capitalizeFirst(it)
+                            onValueChange(field.key, next)
+                        },
+                        label = { Text(field.label) },
+                        placeholder = if (field.placeholder.isNotBlank()) {
+                            { Text(field.placeholder) }
+                        } else null,
+                        keyboardOptions = if (field.type == "number") {
+                            KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        } else {
+                            KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                        },
+                        singleLine = field.type != "textarea",
+                        minLines = if (field.type == "textarea") 2 else 1,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CrmRecordCard(
+    record: CrmRecord,
+    isRegular: Boolean,
+    showFollowUpCheckbox: Boolean = false,
+    onToggleFollowUp: ((Boolean) -> Unit)? = null,
+    onClick: () -> Unit,
+    actionContent: @Composable (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val today = remember { FormatUtils.todayDate() }
+    val isOverdue = !record.isCancelledStatus() && !record.followUpDone && !record.isClosedBusiness() &&
+        record.apptDate.isNotBlank() && FormatUtils.isDateOverdue(record.apptDate, today)
+
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isOverdue) StatusRed.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showFollowUpCheckbox && onToggleFollowUp != null) {
+                    Checkbox(
+                        checked = record.followUpDone,
+                        onCheckedChange = onToggleFollowUp,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = StatusGreen,
+                            uncheckedColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = record.customerName.ifBlank { "Unnamed Customer" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isRegular) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Star,
+                                        contentDescription = "Regular customer",
+                                        tint = GoldAccent,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "Regular",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (record.phone.isNotBlank()) {
+                        Text(
+                            text = record.phone,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                if (record.phone.isNotBlank()) {
+                    Surface(
+                        onClick = { dialPhoneNumber(context, record.phone) },
+                        shape = CircleShape,
+                        color = StatusGreen.copy(alpha = 0.14f),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = "Call ${record.customerName}",
+                                tint = StatusGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StatusBadgeChip(status = record.status)
+                if (record.isClosedBusiness()) {
+                    InfoChip(text = "Closed", tint = StatusGreen)
+                }
+                if (record.isWalkIn) {
+                    InfoChip(text = "Walk-In", tint = GoldAccent)
+                } else if (record.callType.isNotBlank()) {
+                    InfoChip(text = record.callType, tint = MaterialTheme.colorScheme.primary)
+                }
+                if (record.company.isNotBlank()) {
+                    InfoChip(text = record.company, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (record.branch.isNotBlank()) {
+                    InfoChip(text = record.branch, tint = StatusBlue)
+                }
+                if (record.location.isNotBlank()) {
+                    InfoChip(text = record.location, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (record.apptDate.isNotBlank()) {
+                    val timePart = if (record.apptTime.isNotBlank()) " ${record.apptTime}" else ""
+                    InfoChip(
+                        text = if (isOverdue) "Overdue • ${record.apptDate}$timePart" else "Appt • ${record.apptDate}$timePart",
+                        tint = if (isOverdue) StatusRed else StatusAmber
+                    )
+                }
+                if (record.callDuration.isNotBlank()) {
+                    InfoChip(text = "Dur: ${record.callDuration}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (record.dealValue > 0.0) {
+                    InfoChip(
+                        text = FormatUtils.formatLkr(record.dealValue),
+                        tint = StatusGreen
+                    )
+                }
+            }
+
+            if (record.note.isNotBlank()) {
+                Text(
+                    text = record.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (record.isCancelledStatus() && record.cancelReason.isNotBlank()) {
+                Text(
+                    text = "Cancelled: ${record.cancelReason}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusRed
+                )
+            }
+
+            if (actionContent != null) {
+                actionContent()
+            }
+        }
+    }
+}
+
+@Composable
+fun StatusBadgeChip(status: String) {
+    val norm = status.trim().lowercase()
+    val color = when {
+        norm == "closed" || norm == "business closed" || norm == "closed business" -> StatusGreen
+        norm == "appointment" || norm == "will come" -> StatusBlue
+        norm == "visited only" -> GoldAccent
+        norm == "cancelled" || norm == "appointment cancelled" -> StatusRed
+        else -> StatusAmber
+    }
+    InfoChip(text = status.ifBlank { "Pending" }, tint = color)
+}
+
+@Composable
+fun InfoChip(text: String, tint: Color) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = tint.copy(alpha = 0.13f)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}

@@ -1,0 +1,146 @@
+package com.example.callcrm.util
+
+import java.text.DecimalFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.random.Random
+
+object FormatUtils {
+
+    private val lkrFormatter = DecimalFormat("#,##0.##")
+    private val weightFormatter = DecimalFormat("0.##")
+
+    fun generateRecordId(): String {
+        val chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+        val suffix = buildString {
+            repeat(4) {
+                append(chars[Random.nextInt(chars.length)])
+            }
+        }
+        return "rec_${System.currentTimeMillis()}_$suffix"
+    }
+
+    fun normalizePhoneKey(phone: String): String {
+        val digits = phone.filter { it.isDigit() }
+        return if (digits.length >= 9) digits.takeLast(9) else digits
+    }
+
+    fun phonesMatch(a: String, b: String): Boolean {
+        val keyA = normalizePhoneKey(a)
+        val keyB = normalizePhoneKey(b)
+        return keyA.isNotEmpty() && keyA == keyB
+    }
+
+    fun capitalizeFirst(input: String): String {
+        if (input.isEmpty()) return input
+        val first = input[0]
+        return if (first.isLowerCase()) {
+            first.uppercaseChar() + input.substring(1)
+        } else {
+            input
+        }
+    }
+
+    fun capitalizeWordsStart(input: String): String {
+        if (input.isEmpty()) return input
+        val sb = StringBuilder(input.length)
+        var capNext = true
+        for (ch in input) {
+            if (capNext && ch.isLetter()) {
+                sb.append(ch.uppercaseChar())
+                capNext = false
+            } else {
+                sb.append(ch)
+                capNext = ch == ' '
+            }
+        }
+        return sb.toString()
+    }
+
+    fun todayDate(): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+
+    fun tomorrowDate(): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, 1)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    fun shiftDate(dateStr: String, deltaDays: Int): String {
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = sdf.parse(dateStr.take(10)) ?: Date()
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                add(Calendar.DAY_OF_YEAR, deltaDays)
+            }
+            sdf.format(cal.time)
+        } catch (_: Exception) {
+            todayDate()
+        }
+    }
+
+    fun formatDateFromMillis(millis: Long): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+    }
+
+    fun currentTimeHm(): String {
+        return SimpleDateFormat("HH:mm", Locale.US).format(Date())
+    }
+
+    fun formatTimeFromMillis(millis: Long): String {
+        return SimpleDateFormat("HH:mm", Locale.US).format(Date(millis))
+    }
+
+    fun formatFriendlyTime(millis: Long): String {
+        return SimpleDateFormat("hh:mm a", Locale.US).format(Date(millis))
+    }
+
+    fun formatDurationSeconds(seconds: Long): String {
+        if (seconds <= 0L) return "0s"
+        val mins = seconds / 60L
+        val secs = seconds % 60L
+        return when {
+            mins >= 60L -> {
+                val hrs = mins / 60L
+                val remMins = mins % 60L
+                "${hrs}h ${remMins}m"
+            }
+            mins > 0L -> "${mins}m ${secs}s"
+            else -> "${secs}s"
+        }
+    }
+
+    fun formatLkr(amount: Double): String {
+        return "LKR ${lkrFormatter.format(amount)}"
+    }
+
+    fun formatWeight(grams: Double): String {
+        return "${weightFormatter.format(grams)} g"
+    }
+
+    fun isDateTodayOrOverdue(dateStr: String, today: String = todayDate()): Boolean {
+        val clean = dateStr.trim()
+        if (clean.length < 10) return false
+        val normalized = clean.take(10)
+        return normalized <= today
+    }
+
+    fun isDateOverdue(dateStr: String, today: String = todayDate()): Boolean {
+        val clean = dateStr.trim()
+        if (clean.length < 10) return false
+        val normalized = clean.take(10)
+        return normalized < today
+    }
+
+    fun resolveCompanyForSimHint(companies: List<String>, simHint: String): String {
+        if (simHint.isBlank()) return companies.firstOrNull().orEmpty()
+        return companies.firstOrNull {
+            it.contains("($simHint)", ignoreCase = true) ||
+                it.contains(simHint, ignoreCase = true)
+        } ?: companies.firstOrNull().orEmpty()
+    }
+}

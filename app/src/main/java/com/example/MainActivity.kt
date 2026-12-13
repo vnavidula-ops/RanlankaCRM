@@ -1,0 +1,473 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Diamond
+import androidx.compose.material.icons.outlined.Today
+import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.callcrm.call.CallCaptureBus
+import com.example.callcrm.model.CapturedCall
+import com.example.callcrm.notifications.NotificationHelper
+import com.example.callcrm.service.CallMonitorService
+import com.example.callcrm.ui.CallCrmViewModel
+import com.example.callcrm.ui.MainTab
+import com.example.callcrm.ui.components.CallCrmTopBar
+import com.example.callcrm.ui.components.CancelAppointmentDialog
+import com.example.callcrm.ui.components.CloseDealDialog
+import com.example.callcrm.ui.components.QuickCallEntryBottomSheet
+import com.example.callcrm.ui.components.RecordEditDialog
+import com.example.callcrm.ui.screens.AddScreen
+import com.example.callcrm.ui.screens.BatteryOptimizationPromptDialog
+import com.example.callcrm.ui.screens.OnboardingPermissionsScreen
+import com.example.callcrm.ui.screens.QueueScreen
+import com.example.callcrm.ui.screens.RecentCallsScreen
+import com.example.callcrm.ui.screens.SettingsScreen
+import com.example.callcrm.ui.screens.SummaryScreen
+import com.example.callcrm.ui.screens.TodayScreen
+import com.example.callcrm.ui.screens.requiredRuntimePermissions
+import com.example.callcrm.ui.theme.CallCrmTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: CallCrmViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleIntentPayload(intent)
+
+        setContent {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+            CallCrmTheme(themeMode = settings.themeMode) {
+                CallCrmRoot(viewModel = viewModel)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntentPayload(intent)
+    }
+
+    private fun handleIntentPayload(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(NotificationHelper.EXTRA_OPEN_CALL_CAPTURE, false)) {
+            val call = CapturedCall(
+                callLogId = intent.getStringExtra(NotificationHelper.EXTRA_CALL_LOG_ID).orEmpty(),
+                customerName = intent.getStringExtra(NotificationHelper.EXTRA_CALL_NAME).orEmpty(),
+                phone = intent.getStringExtra(NotificationHelper.EXTRA_CALL_PHONE).orEmpty(),
+                direction = intent.getStringExtra(NotificationHelper.EXTRA_CALL_DIRECTION).orEmpty()
+                    .ifBlank { "Call" },
+                callDate = intent.getStringExtra(NotificationHelper.EXTRA_CALL_DATE).orEmpty(),
+                time = intent.getStringExtra(NotificationHelper.EXTRA_CALL_TIME).orEmpty(),
+                callDuration = intent.getStringExtra(NotificationHelper.EXTRA_CALL_DURATION).orEmpty(),
+                simSlot = intent.getIntExtra(NotificationHelper.EXTRA_CALL_SIM_SLOT, -1),
+                simCompanyHint = intent.getStringExtra(NotificationHelper.EXTRA_CALL_SIM_HINT).orEmpty(),
+                source = intent.getStringExtra(NotificationHelper.EXTRA_CALL_SOURCE).orEmpty()
+                    .ifBlank { "android" }
+            )
+            CallCaptureBus.emitCapturedCall(call)
+            intent.removeExtra(NotificationHelper.EXTRA_OPEN_CALL_CAPTURE)
+        }
+
+        val requestedTab = intent.getStringExtra(NotificationHelper.EXTRA_OPEN_TAB)
+        if (!requestedTab.isNullOrBlank()) {
+            CallCaptureBus.requestTab(requestedTab)
+            intent.removeExtra(NotificationHelper.EXTRA_OPEN_TAB)
+        }
+    }
+}
+
+@Composable
+private fun CallCrmRoot(viewModel: CallCrmViewModel) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val sharedState by viewModel.sharedState.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
+    val recentCalls by viewModel.recentCalls.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val pendingCapturedCall by viewModel.pendingCapturedCall.collectAsStateWithLifecycle()
+    val requestedTab by viewModel.requestedTab.collectAsStateWithLifecycle()
+    val closeDealTarget by viewModel.closeDealTarget.collectAsStateWithLifecycle()
+    val cancelTarget by viewModel.cancelTarget.collectAsStateWithLifecycle()
+    val editTarget by viewModel.editTarget.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showSyncErrorDetail by remember { mutableStateOf(false) }
+    var forceOnboarding by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshDeviceCallLog()
+        viewModel.markPermissionsPromptCompleted()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(settings.permissionsPromptCompleted, settings.callMonitorEnabled) {
+        if (settings.permissionsPromptCompleted && settings.callMonitorEnabled) {
+            CallMonitorService.startSafely(viewModel.getApplication())
+        }
+    }
+
+    LaunchedEffect(requestedTab) {
+        val tab = requestedTab
+        if (!tab.isNullOrBlank()) {
+            viewModel.consumeRequestedTab(tab)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.snackbarEvents.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    if (!settings.permissionsPromptCompleted || forceOnboarding) {
+        OnboardingPermissionsScreen(
+            onFinished = {
+                forceOnboarding = false
+                viewModel.markPermissionsPromptCompleted()
+            }
+        )
+        return
+    }
+
+    if (!settings.batteryPromptShown) {
+        BatteryOptimizationPromptDialog(
+            onDismiss = { viewModel.markBatteryPromptShown() }
+        )
+    }
+
+    if (showSettings) {
+        SettingsScreen(
+            settings = settings,
+            onBack = { viewModel.closeSettings() },
+            onViewAllCallLogs = { viewModel.setShowAllCallLogs(showAll = true, navigateToCalls = true) },
+            onToggleShowAllCallLogs = { viewModel.setShowAllCallLogs(showAll = it) },
+            onAddMemberNumber = { name, phone -> viewModel.addMemberNumber(name, phone) },
+            onRemoveMemberNumber = { phone -> viewModel.removeMemberNumber(phone) },
+            onSaveConnection = { projectId, apiKey ->
+                viewModel.updateConnectionSettings(projectId, apiKey)
+            },
+            onToggleAutoSync = { viewModel.setAutoSync(it) },
+            onToggleReminders = { viewModel.setRemindersEnabled(it) },
+            onSetMorningTime = { h, m -> viewModel.setMorningReminderTime(h, m) },
+            onSetThemeMode = { viewModel.setThemeMode(it) },
+            onToggleCallMonitor = { viewModel.setCallMonitorEnabled(it) },
+            onOpenPermissionsSetup = { forceOnboarding = true }
+        )
+    } else {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                CallCrmTopBar(
+                    syncStatus = syncStatus,
+                    onSyncNow = { viewModel.syncNow(showToast = true) },
+                    onOpenSettings = { viewModel.openSettings() },
+                    onSyncBadgeClick = {
+                        if (!syncStatus.errorMessage.isNullOrBlank()) {
+                            showSyncErrorDetail = true
+                        } else {
+                            viewModel.syncNow(showToast = true)
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ) {
+                    MainTab.entries.forEach { tab ->
+                        val isSelected = selectedTab == tab
+                        val (selectedIcon, unselectedIcon) = when (tab) {
+                            MainTab.TODAY -> Icons.Rounded.Today to Icons.Outlined.Today
+                            MainTab.QUEUE -> Icons.Rounded.Diamond to Icons.Outlined.Diamond
+                            MainTab.ADD -> Icons.Rounded.AddCircle to Icons.Outlined.AddCircleOutline
+                            MainTab.CALLS -> Icons.Rounded.Call to Icons.Outlined.Call
+                            MainTab.SUMMARY -> Icons.Rounded.Analytics to Icons.Outlined.Analytics
+                        }
+                        NavigationBarItem(
+                            selected = isSelected,
+                            onClick = { viewModel.selectTab(tab) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                                    contentDescription = tab.label
+                                )
+                            },
+                            label = { Text(tab.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                            ),
+                            modifier = Modifier.testTag("nav_${tab.route}")
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                Crossfade(targetState = selectedTab, label = "tabCrossfade") { tab ->
+                    when (tab) {
+                        MainTab.TODAY -> TodayScreen(
+                            records = sharedState.records,
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.syncNow() },
+                            onToggleFollowUp = { rec, done -> viewModel.toggleFollowUpDone(rec, done) },
+                            onMarkVisitedOnly = { viewModel.markVisitedOnly(it) },
+                            onOpenCloseDeal = { viewModel.openCloseDeal(it) },
+                            onResolveNoAnswer = { viewModel.resolveFollowUpNoAnswerCancel(it) },
+                            onEditRecord = { viewModel.openEditRecord(it) }
+                        )
+                        MainTab.QUEUE -> QueueScreen(
+                            records = sharedState.records,
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.syncNow() },
+                            onMarkVisitedOnly = { viewModel.markVisitedOnly(it) },
+                            onOpenCloseDeal = { viewModel.openCloseDeal(it) },
+                            onOpenCancel = { viewModel.openCancelDialog(it) },
+                            onEditRecord = { viewModel.openEditRecord(it) }
+                        )
+                        MainTab.ADD -> AddScreen(
+                            webSettings = sharedState.settings,
+                            customFieldsConfig = sharedState.customFieldsConfig,
+                            onSaveCall = { name, phone, company, callType, status, location, branch, apptDate, apptTime, duration, note, detailsShared, customVals, onSuccess ->
+                                viewModel.saveCapturedOrManualCall(
+                                    customerName = name,
+                                    phone = phone,
+                                    company = company,
+                                    callType = callType,
+                                    status = status,
+                                    location = location,
+                                    branch = branch,
+                                    apptDate = apptDate,
+                                    apptTime = apptTime,
+                                    callDate = "",
+                                    time = "",
+                                    callDuration = duration,
+                                    note = note,
+                                    detailsShared = detailsShared,
+                                    source = "android",
+                                    customValues = customVals
+                                ) { _, _ -> onSuccess() }
+                            },
+                            onSaveWalkIn = { name, phone, branch, onSaved ->
+                                viewModel.saveWalkIn(
+                                    customerName = name,
+                                    phone = phone,
+                                    branch = branch,
+                                    onSaved = onSaved
+                                )
+                            }
+                        )
+                        MainTab.CALLS -> RecentCallsScreen(
+                            calls = recentCalls,
+                            showAllCallLogs = settings.showAllCallLogs,
+                            isRefreshing = isRefreshing,
+                            onRefresh = {
+                                viewModel.refreshDeviceCallLog()
+                                viewModel.syncNow()
+                            },
+                            onOpenCallForm = { entry -> viewModel.openQuickCaptureForCallLog(entry) },
+                            onOpenSettings = { viewModel.openSettings() },
+                            onToggleShowTodayOnly = { viewModel.setShowAllCallLogs(showAll = false) },
+                            onRequestPermissions = {
+                                permissionLauncher.launch(requiredRuntimePermissions())
+                            }
+                        )
+                        MainTab.SUMMARY -> SummaryScreen(
+                            records = sharedState.records,
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.syncNow() },
+                            onShowMessage = { viewModel.showMessage(it) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Quick Call Capture Bottom Sheet (from call end, notification tap, or Call Log '+' tap)
+    val activeCall = pendingCapturedCall
+    if (activeCall != null) {
+        QuickCallEntryBottomSheet(
+            capturedCall = activeCall,
+            webSettings = sharedState.settings,
+            customFieldsConfig = sharedState.customFieldsConfig,
+            onDismiss = { viewModel.dismissQuickCapture() },
+            onSave = { name, phone, company, callType, status, location, branch, apptDate, apptTime, duration, note, detailsShared, customVals ->
+                viewModel.saveCapturedOrManualCall(
+                    customerName = name,
+                    phone = phone,
+                    company = company,
+                    callType = callType,
+                    status = status,
+                    location = location,
+                    branch = branch,
+                    apptDate = apptDate,
+                    apptTime = apptTime,
+                    callDate = activeCall.callDate,
+                    time = activeCall.time,
+                    callDuration = duration,
+                    note = note,
+                    detailsShared = detailsShared,
+                    source = activeCall.source,
+                    customValues = customVals
+                ) { _, _ ->
+                    viewModel.dismissQuickCapture()
+                }
+            }
+        )
+    }
+
+    val dealRecord = closeDealTarget
+    if (dealRecord != null) {
+        CloseDealDialog(
+            record = dealRecord,
+            customFieldsConfig = sharedState.customFieldsConfig,
+            onDismiss = { viewModel.dismissCloseDeal() },
+            onConfirm = { nic, showroom, weight, rate, value, note, customVals ->
+                viewModel.submitCloseDeal(
+                    record = dealRecord,
+                    nic = nic,
+                    showroom = showroom,
+                    weightGrams = weight,
+                    ratePerGram = rate,
+                    dealValue = value,
+                    note = note,
+                    customValues = customVals
+                )
+            }
+        )
+    }
+
+    val cancelRecord = cancelTarget
+    if (cancelRecord != null) {
+        CancelAppointmentDialog(
+            record = cancelRecord,
+            onDismiss = { viewModel.dismissCancelDialog() },
+            onConfirm = { reason ->
+                viewModel.submitCancelAppointment(cancelRecord, reason)
+            }
+        )
+    }
+
+    val editingRecord = editTarget
+    if (editingRecord != null) {
+        RecordEditDialog(
+            record = editingRecord,
+            webSettings = sharedState.settings,
+            customFieldsConfig = sharedState.customFieldsConfig,
+            onDismiss = { viewModel.dismissEditRecord() },
+            onOpenCloseDeal = {
+                viewModel.dismissEditRecord()
+                viewModel.openCloseDeal(editingRecord)
+            },
+            onSave = { name, phone, company, location, callType, status, branch, apptDate, apptTime, note, detailsShared, followUpDone, customVals ->
+                viewModel.submitRecordEdit(
+                    record = editingRecord,
+                    customerName = name,
+                    phone = phone,
+                    company = company,
+                    location = location,
+                    callType = callType,
+                    status = status,
+                    branch = branch,
+                    apptDate = apptDate,
+                    apptTime = apptTime,
+                    note = note,
+                    detailsShared = detailsShared,
+                    followUpDone = followUpDone,
+                    customValues = customVals
+                )
+            }
+        )
+    }
+
+    if (showSyncErrorDetail) {
+        AlertDialog(
+            onDismissRequest = { showSyncErrorDetail = false },
+            title = { Text("Sync Error Details") },
+            text = {
+                Text(syncStatus.errorMessage ?: "Unknown sync error")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSyncErrorDetail = false
+                        viewModel.syncNow(showToast = true)
+                    }
+                ) {
+                    Text("Retry Now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSyncErrorDetail = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}

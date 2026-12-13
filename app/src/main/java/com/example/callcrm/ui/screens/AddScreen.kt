@@ -1,0 +1,512 @@
+package com.example.callcrm.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddIcCall
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.callcrm.model.CrmRecord
+import com.example.callcrm.model.CrmWebSettings
+import com.example.callcrm.model.CustomFieldConfig
+import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.ui.components.CustomFieldsSection
+import com.example.callcrm.ui.components.DatePickerField
+import com.example.callcrm.ui.components.DropdownSelector
+import com.example.callcrm.ui.components.SearchableLocationField
+import com.example.callcrm.ui.components.TimePickerField
+import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.util.FormatUtils
+
+@Composable
+fun AddScreen(
+    webSettings: CrmWebSettings,
+    customFieldsConfig: List<CustomFieldConfig>,
+    onSaveCall: (
+        customerName: String,
+        phone: String,
+        company: String,
+        callType: String,
+        status: String,
+        location: String,
+        branch: String,
+        apptDate: String,
+        apptTime: String,
+        callDuration: String,
+        note: String,
+        detailsShared: Boolean,
+        customValues: Map<String, String>,
+        onSuccess: () -> Unit
+    ) -> Unit,
+    onSaveWalkIn: (
+        customerName: String,
+        phone: String,
+        branch: String,
+        onSaved: (CrmRecord) -> Unit
+    ) -> Unit
+) {
+    var selectedMode by remember { mutableIntStateOf(0) } // 0 = New Call, 1 = Direct Walk-In
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+    ) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = if (selectedMode == 0) "➕ Add New Call" else "🚶 Direct Walk-In",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(10.dp))
+
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = selectedMode == 0,
+                onClick = { selectedMode = 0 },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                icon = { Icon(Icons.Rounded.AddIcCall, contentDescription = null) },
+                modifier = Modifier.testTag("mode_new_call")
+            ) {
+                Text("New Call")
+            }
+            SegmentedButton(
+                selected = selectedMode == 1,
+                onClick = { selectedMode = 1 },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                icon = { Icon(Icons.Rounded.DirectionsWalk, contentDescription = null) },
+                modifier = Modifier.testTag("mode_walk_in")
+            ) {
+                Text("Direct Walk-In")
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        AnimatedContent(targetState = selectedMode, label = "addFormSwitch") { mode ->
+            if (mode == 0) {
+                ManualCallForm(
+                    webSettings = webSettings,
+                    customFieldsConfig = customFieldsConfig,
+                    onSaveCall = onSaveCall
+                )
+            } else {
+                DirectWalkInForm(
+                    webSettings = webSettings,
+                    onSaveWalkIn = onSaveWalkIn
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ManualCallForm(
+    webSettings: CrmWebSettings,
+    customFieldsConfig: List<CustomFieldConfig>,
+    onSaveCall: (
+        customerName: String,
+        phone: String,
+        company: String,
+        callType: String,
+        status: String,
+        location: String,
+        branch: String,
+        apptDate: String,
+        apptTime: String,
+        callDuration: String,
+        note: String,
+        detailsShared: Boolean,
+        customValues: Map<String, String>,
+        onSuccess: () -> Unit
+    ) -> Unit
+) {
+    val callTypeOptions = CrmWebSettings.STRICT_CALL_TYPES
+
+    var customerName by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var company by remember(webSettings) {
+        mutableStateOf(webSettings.companies.firstOrNull().orEmpty())
+    }
+    var callType by remember {
+        mutableStateOf(callTypeOptions.first())
+    }
+    // "", "Appointment", or "Will Come" when callType == "Appointment"
+    var appointmentMode by remember { mutableStateOf("") }
+    var status by remember(webSettings) {
+        mutableStateOf("Pending")
+    }
+    var location by remember { mutableStateOf("") }
+    var branch by remember(webSettings) {
+        mutableStateOf(webSettings.branches.firstOrNull().orEmpty())
+    }
+    var apptDate by remember { mutableStateOf(FormatUtils.todayDate()) }
+    var apptTime by remember { mutableStateOf(FormatUtils.currentTimeHm()) }
+    var callDuration by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var detailsShared by remember { mutableStateOf(false) }
+    val customValues = remember { mutableStateMapOf<String, String>() }
+
+    val isAppointmentType = callType.equals("Appointment", ignoreCase = true)
+    val hasScheduleSelection = isAppointmentType &&
+        (appointmentMode == "Appointment" || appointmentMode == "Will Come")
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        OutlinedTextField(
+            value = customerName,
+            onValueChange = { customerName = FormatUtils.capitalizeWordsStart(it) },
+            label = { Text("Customer Name") },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            label = { Text("Phone Number *") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMono),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        DropdownSelector(
+            label = "Company Name",
+            selected = company,
+            options = webSettings.companies,
+            onSelect = { company = it }
+        )
+
+        DropdownSelector(
+            label = "Call Type",
+            selected = callType,
+            options = callTypeOptions,
+            onSelect = { chosen ->
+                callType = chosen
+                if (!chosen.equals("Appointment", ignoreCase = true)) {
+                    appointmentMode = ""
+                    if (status.equals("Appointment", true) || status.equals("Will Come", true)) {
+                        status = "Pending"
+                    }
+                }
+            }
+        )
+
+        if (isAppointmentType) {
+            Text(
+                text = "Appointment or Will Come?",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = appointmentMode == "Appointment",
+                    onClick = {
+                        appointmentMode = if (appointmentMode == "Appointment") "" else "Appointment"
+                        status = if (appointmentMode.isNotBlank()) appointmentMode else "Pending"
+                    },
+                    label = { Text("Appointment") },
+                    modifier = Modifier.testTag("add_chip_appointment")
+                )
+                FilterChip(
+                    selected = appointmentMode == "Will Come",
+                    onClick = {
+                        appointmentMode = if (appointmentMode == "Will Come") "" else "Will Come"
+                        status = if (appointmentMode.isNotBlank()) appointmentMode else "Pending"
+                    },
+                    label = { Text("Will Come") },
+                    modifier = Modifier.testTag("add_chip_will_come")
+                )
+            }
+
+            if (!hasScheduleSelection) {
+                Text(
+                    text = "Tick \"Appointment\" or \"Will Come\" above to enter Location (Branch), Date & Time. If neither is ticked, appointment details are not saved.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                DropdownSelector(
+                    label = "Location (Branch)",
+                    selected = branch,
+                    options = webSettings.branches,
+                    onSelect = { branch = it }
+                )
+                DatePickerField(
+                    label = if (appointmentMode == "Will Come") "Will Come Date" else "Appointment Date",
+                    value = apptDate,
+                    onValueChange = { apptDate = it }
+                )
+                TimePickerField(
+                    label = if (appointmentMode == "Will Come") "Will Come Time" else "Appointment Time",
+                    value = apptTime,
+                    onValueChange = { apptTime = it }
+                )
+            }
+
+            OutlinedTextField(
+                value = callDuration,
+                onValueChange = { callDuration = it },
+                label = { Text("Duration (e.g. 2m 10s)") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            DropdownSelector(
+                label = "Status",
+                selected = status,
+                options = webSettings.statuses.filterNot {
+                    it.equals("Appointment", true) || it.equals("Will Come", true)
+                }.ifEmpty { webSettings.statuses },
+                onSelect = { status = it }
+            )
+
+            SearchableLocationField(
+                value = location,
+                onValueChange = { location = it }
+            )
+
+            OutlinedTextField(
+                value = callDuration,
+                onValueChange = { callDuration = it },
+                label = { Text("Duration (optional, e.g. 2m 10s)") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Details Shared", style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = detailsShared, onCheckedChange = { detailsShared = it })
+            }
+
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = FormatUtils.capitalizeFirst(it) },
+                label = { Text("Note") },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                minLines = 2,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            CustomFieldsSection(
+                configs = customFieldsConfig,
+                targetForm = CustomFieldTarget.CALL_ENTRY,
+                values = customValues,
+                onValueChange = { k, v -> customValues[k] = v }
+            )
+        }
+
+        Button(
+            onClick = {
+                val finalStatus = when {
+                    isAppointmentType && hasScheduleSelection -> appointmentMode
+                    isAppointmentType -> "Pending"
+                    else -> status
+                }
+                onSaveCall(
+                    customerName,
+                    phone,
+                    company,
+                    callType,
+                    finalStatus,
+                    if (isAppointmentType) "" else location,
+                    if (hasScheduleSelection) branch else "",
+                    if (hasScheduleSelection) apptDate else "",
+                    if (hasScheduleSelection) apptTime else "",
+                    callDuration,
+                    if (isAppointmentType) "" else note,
+                    if (isAppointmentType) false else detailsShared,
+                    if (isAppointmentType) emptyMap() else customValues.toMap()
+                ) {
+                    customerName = ""
+                    phone = ""
+                    appointmentMode = ""
+                    location = ""
+                    callDuration = ""
+                    note = ""
+                    detailsShared = false
+                    customValues.clear()
+                }
+            },
+            enabled = phone.isNotBlank() || customerName.isNotBlank(),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("save_manual_call_button")
+        ) {
+            Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+            Text("  Save Call to CRM", fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun DirectWalkInForm(
+    webSettings: CrmWebSettings,
+    onSaveWalkIn: (
+        customerName: String,
+        phone: String,
+        branch: String,
+        onSaved: (CrmRecord) -> Unit
+    ) -> Unit
+) {
+    var branch by remember(webSettings) {
+        mutableStateOf(webSettings.branches.firstOrNull().orEmpty())
+    }
+    var customerName by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Company Name locked ONLY to Ranlanka for Direct Walk-In
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Storefront,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column {
+                    Text(
+                        text = "Company Name",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = "Ranlanka",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        DropdownSelector(
+            label = "Branch / Location",
+            selected = branch,
+            options = webSettings.branches,
+            onSelect = { branch = it }
+        )
+
+        OutlinedTextField(
+            value = customerName,
+            onValueChange = { customerName = FormatUtils.capitalizeWordsStart(it) },
+            label = { Text("Customer Name *") },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            label = { Text("Phone Number") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMono),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Button(
+            onClick = {
+                onSaveWalkIn(
+                    customerName,
+                    phone,
+                    branch
+                ) {
+                    customerName = ""
+                    phone = ""
+                }
+            },
+            enabled = customerName.isNotBlank() || phone.isNotBlank(),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("save_walkin_button")
+        ) {
+            Icon(Icons.Rounded.DirectionsWalk, contentDescription = null)
+            Text(
+                text = "  Save Walk-In to Queue",
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
