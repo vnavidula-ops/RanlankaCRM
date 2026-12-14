@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.example.callcrm.model.CallAttempt
 import com.example.callcrm.model.CallRecordingFile
+import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.util.FormatUtils
 import java.io.File
 import kotlin.math.abs
@@ -19,14 +20,50 @@ object CallRecordingScanner {
 
     private val audioExtensions = setOf("m4a", "amr", "3gp", "mp3", "wav", "aac", "ogg", "opus", "awb")
 
+    private val excludedPathSegments = listOf(
+        "whatsapp",
+        "telegram",
+        "viber",
+        "ringtone",
+        "notification",
+        "alarm",
+        "podcast",
+        "audiobook",
+        "tiktok",
+        "instagram",
+        "snapchat",
+        "download/music"
+    )
+
     private val recordingFolderKeywords = listOf(
-        "call", "record", "callrec", "sound_recorder", "voicerecorder", "miui", "cube", "acr"
+        "recordings/call",
+        "record/call",
+        "call_rec",
+        "callrec",
+        "call recording",
+        "callrecordings",
+        "phonerecord",
+        "sound_recorder/call",
+        "acrcalls",
+        "cubecallrecorder",
+        "/call/"
+    )
+
+    private val genericFolderKeywords = listOf(
+        "call", "record", "sound_recorder", "voicerecorder", "miui", "cube", "acr"
+    )
+
+    private val genericNameStopWords = setOf(
+        "call", "recording", "record", "audio", "voice", "sound", "unknown",
+        "private", "hidden", "customer", "client", "phone", "number", "rec"
     )
 
     private val standardRelativeDirectories = listOf(
         "Recordings/Call",
         "Recordings/Call Recordings",
         "Recordings",
+        "Music/Recordings/Call Recordings",
+        "Documents/CallRecordings",
         "Call",
         "CallRecordings",
         "Sounds/CallRecordings",
@@ -37,6 +74,10 @@ object CallRecordingScanner {
         "CubeCallRecorder/All",
         "ACRCalls"
     )
+
+    private val phoneTokenRegex = Regex("""\+?\d[\d\s\-().]{6,18}\d""")
+    private val dateTime8Regex = Regex("""^20\d{6}$""")
+    private val dateTime14Regex = Regex("""^20\d{10,12}$""")
 
     fun requiredAudioPermission(): String {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -57,40 +98,199 @@ object CallRecordingScanner {
         context: Context,
         phone: String,
         customerName: String,
-        calls: List<CallAttempt>
+        calls: List<CallAttempt>,
+        allRecentCalls: List<DeviceCallLogEntry> = emptyList()
     ): List<CallRecordingFile> {
         if (!hasAudioPermission(context)) return emptyList()
-
         val allAudio = collectCandidateRecordings(context)
-        if (allAudio.isEmpty()) return emptyList()
+        return filterRecordingsForCustomer(
+            candidates = allAudio,
+            phone = phone,
+            customerName = customerName,
+            calls = calls,
+            allRecentCalls = allRecentCalls
+        )
+    }
 
-        val phoneDigits = phone.filter { it.isDigit() }
-        val normalized9 = FormatUtils.normalizePhoneKey(phone)
-        val last7 = if (phoneDigits.length >= 7) phoneDigits.takeLast(7) else phoneDigits
+    internal fun extractPhoneKeysFromFilename(displayName: String): Set<String> {
+        val nameNoExt = displayName.substringBeforeLast('.')
+        val keys = linkedSetOf<String>()
+
+        phoneTokenRegex.findAll(nameNoExt).forEach { match ->
+            val raw = match.value
+            val digits = raw.filter { it.isDigit() }
+            // Ignore obvious timestamps/dates like 20261213 or 20261213100512
+            if (dateTime8Regex.matches(digits) || dateTime14Regex.matches(digits)) {
+                return@forEach
+            }
+            // Also ignore 6-digit YYMMDD or HHMMSS tokens unless separated with spaces/dashes
+            if (digits.length < 7) return@forEach
+            if (digits.length == 8 && (digits.startsWith("19") || digits.startsWith("20"))) {
+                return@forEach
+            }
+            // Ignore clock-time style dot-separated tokens like 10.05.12 or 26.12.13 10.05.12
+            if (raw.count { it == '.' } >= 2) return@forEach
+            // Valid phone numbers in Sri Lanka & international format are typically 9..13 digits
+            if (digits.length in 9..13) {
+                val key = FormatUtils.normalizePhoneKey(digits)
+                if (key.length >= 9) keys.add(key)
+            } else if (digits.length == 7 && !raw.contains('_')) {
+                keys.add(digits)
+            }
+        }
+        return keys
+    }
+
+    internal fun isCallRecordingCandidate(displayName: String, folderPath: String): Boolean {
+        val combinedLower = "${folderPath.lowercase()}/${displayName.lowercase()}"
+        if (excludedPathSegments.any { combinedLower.contains(it) }) {
+            return false
+        }
+        val pathLower = folderPath.lowercase()
+        val nameLower = displayName.lowercase()
+        if (recordingFolderKeywords.any { pathLower.contains(it) }) {
+            return true
+        }
+        if (genericFolderKeywords.any { pathLower.contains(it) || nameLower.contains(it) }) {
+            return true
+        }
+        return extractPhoneKeysFromFilename(displayName).isNotEmpty()
+    }
+
+    internal fun filterRecordingsForCustomer(
+        candidates: List<CallRecordingFile>,
+        phone: String,
+        customerName: String,
+        calls: List<CallAttempt>,
+        allRecentCalls: List<DeviceCallLogEntry> = emptyList()
+    ): List<CallRecordingFile> {
+        if (candidates.isEmpty()) return emptyList()
+
+        val targetKey = FormatUtils.normalizePhoneKey(phone)
         val cleanName = customerName.trim().lowercase()
+        val usableName = cleanName.count { it.isLetter() } >= 3 &&
+            cleanName !in genericNameStopWords
 
-        val matched = allAudio.filter { file ->
-            val nameLower = file.displayName.lowercase()
-            val fileDigits = file.displayName.filter { it.isDigit() }
-
-            val matchesPhone = (normalized9.length >= 7 && fileDigits.contains(normalized9)) ||
-                (last7.length >= 7 && fileDigits.contains(last7))
-
-            val matchesName = cleanName.length >= 3 && nameLower.contains(cleanName)
-
-            val matchesTimestamp = calls.any { attempt ->
-                // Within 10 minutes of call start or end
-                val diff = abs(file.dateAddedMillis - attempt.timestampMillis)
-                val endDiff = abs(file.dateAddedMillis - (attempt.timestampMillis + attempt.durationSeconds * 1000L))
-                diff <= 10 * 60 * 1000L || endDiff <= 10 * 60 * 1000L
+        // Flatten all answered calls across all customers to disambiguate generic timestamp-only filenames
+        val otherAnsweredAttempts: List<Pair<String, CallAttempt>> = allRecentCalls
+            .filter { !FormatUtils.phonesMatch(it.phone, phone) }
+            .flatMap { entry ->
+                val key = FormatUtils.normalizePhoneKey(entry.phone)
+                entry.calls
+                    .filter { it.durationSeconds > 0L && it.timestampMillis > 0L }
+                    .map { attempt -> key to attempt }
             }
 
-            matchesPhone || matchesName || matchesTimestamp
+        val targetAnsweredCalls = calls.filter { it.durationSeconds > 0L && it.timestampMillis > 0L }
+
+        val matched = candidates.filter { file ->
+            val filePhoneKeys = extractPhoneKeysFromFilename(file.displayName)
+
+            val matchesTargetPhone = targetKey.length >= 7 && filePhoneKeys.any { fileKey ->
+                fileKey == targetKey ||
+                    (fileKey.length == 7 && targetKey.endsWith(fileKey)) ||
+                    (targetKey.length == 7 && fileKey.endsWith(targetKey))
+            }
+
+            if (matchesTargetPhone) {
+                return@filter true
+            }
+
+            // CRITICAL: If the recording filename explicitly contains another phone number,
+            // it NEVER belongs to this customer — skip name & timestamp fallback!
+            if (filePhoneKeys.isNotEmpty()) {
+                return@filter false
+            }
+
+            // Second priority: exact customer contact name in filename (e.g. "Call recording Kamal Perera_261213.m4a")
+            val nameNoExtLower = file.displayName.substringBeforeLast('.').lowercase()
+            val matchesTargetName = usableName && matchesCustomerNameInFilename(nameNoExtLower, cleanName)
+            if (matchesTargetName) {
+                return@filter true
+            }
+
+            // If filename matches a DIFFERENT customer's name from the call log, do not steal it via timestamp
+            val matchesOtherCustomerName = allRecentCalls.any { other ->
+                !FormatUtils.phonesMatch(other.phone, phone) &&
+                    other.name.trim().length >= 3 &&
+                    other.name.trim().lowercase() !in genericNameStopWords &&
+                    matchesCustomerNameInFilename(nameNoExtLower, other.name.trim().lowercase())
+            }
+            if (matchesOtherCustomerName) {
+                return@filter false
+            }
+
+            // Third priority: strict timestamp + duration match ONLY for answered calls (> 0s)
+            val bestTargetDistance = bestTimestampDistance(file, targetAnsweredCalls)
+                ?: return@filter false
+
+            // Ensure no other customer has an answered call closer to this recording's timestamp
+            val closerOtherCallExists = otherAnsweredAttempts.any { (_, otherAttempt) ->
+                val otherDist = attemptTimestampDistance(file, otherAttempt)
+                otherDist != null && otherDist < bestTargetDistance
+            }
+
+            !closerOtherCallExists
         }
 
         return matched
             .distinctBy { it.uriString }
             .sortedByDescending { it.dateAddedMillis }
+    }
+
+    private fun matchesCustomerNameInFilename(nameNoExtLower: String, customerNameLower: String): Boolean {
+        val cleanedFile = nameNoExtLower
+            .replace("call recording", " ")
+            .replace('_', ' ')
+            .replace('-', ' ')
+        return cleanedFile.contains(customerNameLower)
+    }
+
+    private fun bestTimestampDistance(
+        file: CallRecordingFile,
+        answeredCalls: List<CallAttempt>
+    ): Long? {
+        var best: Long? = null
+        for (attempt in answeredCalls) {
+            val d = attemptTimestampDistance(file, attempt) ?: continue
+            if (best == null || d < best) {
+                best = d
+            }
+        }
+        return best
+    }
+
+    private fun attemptTimestampDistance(
+        file: CallRecordingFile,
+        attempt: CallAttempt
+    ): Long? {
+        if (attempt.durationSeconds <= 0L || attempt.timestampMillis <= 0L) return null
+        val start = attempt.timestampMillis
+        val end = start + attempt.durationSeconds * 1000L
+        val recTime = file.dateAddedMillis
+
+        // Recording timestamp must be near [start - 20s, end + 45s]
+        if (recTime < start - 20_000L || recTime > end + 45_000L) {
+            return null
+        }
+
+        // If audio duration is known (> 5s), verify it reasonably matches call duration
+        if (attempt.durationSeconds > 5L && file.durationMillis > 5_000L) {
+            val fileDurSec = file.durationMillis / 1000L
+            val diffSec = abs(fileDurSec - attempt.durationSeconds)
+            val allowedDiff = maxOf(20L, attempt.durationSeconds / 2L)
+            if (diffSec > allowedDiff) {
+                return null
+            }
+        }
+
+        // Distance to the call's end timestamp (most recorders finalize file at hang-up),
+        // or 0 if strictly inside [start, end]
+        return when {
+            recTime in start..end -> abs(end - recTime)
+            recTime < start -> (start - recTime) + 10_000L
+            else -> (recTime - end)
+        }
     }
 
     private fun collectCandidateRecordings(context: Context): List<CallRecordingFile> {
@@ -102,6 +302,7 @@ object CallRecordingScanner {
             val projection = mutableListOf(
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.DISPLAY_NAME,
+                MediaStore.Audio.Media.DATE_MODIFIED,
                 MediaStore.Audio.Media.DATE_ADDED,
                 MediaStore.Audio.Media.DURATION
             )
@@ -118,30 +319,28 @@ object CallRecordingScanner {
                 projection.toTypedArray(),
                 null,
                 null,
-                "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+                "${MediaStore.Audio.Media.DATE_MODIFIED} DESC"
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                val dateIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+                val modIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
+                val addIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
                 val durIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 val pathIdx = cursor.getColumnIndex(dataCol)
 
                 var count = 0
-                while (cursor.moveToNext() && count < 400) {
+                while (cursor.moveToNext() && count < 1500) {
                     count++
                     val id = cursor.getLong(idIdx)
                     val displayName = cursor.getString(nameIdx).orEmpty()
-                    val dateSec = cursor.getLong(dateIdx)
+                    val dateModSec = cursor.getLong(modIdx)
+                    val dateAddSec = cursor.getLong(addIdx)
                     val durationMs = cursor.getLong(durIdx)
                     val relOrData = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
 
-                    val looksLikeRecording = recordingFolderKeywords.any { kw ->
-                        relOrData.contains(kw, ignoreCase = true) ||
-                            displayName.contains(kw, ignoreCase = true)
-                    } || displayName.count { it.isDigit() } >= 7
+                    if (!isCallRecordingCandidate(displayName, relOrData)) continue
 
-                    if (!looksLikeRecording) continue
-
+                    val effectiveMillis = (if (dateModSec > 0L) dateModSec else dateAddSec) * 1000L
                     val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                     val filePath = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && relOrData.isNotBlank()) {
                         seenPaths.add(relOrData)
@@ -153,7 +352,7 @@ object CallRecordingScanner {
                             uriString = uri.toString(),
                             filePath = filePath,
                             displayName = displayName.ifBlank { "Recording $id" },
-                            dateAddedMillis = dateSec * 1000L,
+                            dateAddedMillis = effectiveMillis,
                             durationMillis = durationMs
                         )
                     )
@@ -170,7 +369,7 @@ object CallRecordingScanner {
                     dir.listFiles()?.forEach { file ->
                         if (file.isFile && file.extension.lowercase() in audioExtensions) {
                             val absPath = file.absolutePath
-                            if (absPath !in seenPaths) {
+                            if (absPath !in seenPaths && isCallRecordingCandidate(file.name, absPath)) {
                                 seenPaths.add(absPath)
                                 result.add(
                                     CallRecordingFile(

@@ -1,9 +1,13 @@
 package com.example.callcrm
 
+import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.CrmRepository
+import com.example.callcrm.model.CallAttempt
+import com.example.callcrm.model.CallRecordingFile
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.util.FormatUtils
 import com.example.callcrm.util.SummaryReportCalculator
 import org.junit.Assert.assertEquals
@@ -118,5 +122,105 @@ class FirestoreRestCodecTest {
         assertTrue(CustomFieldTarget.BOTH.matches(CustomFieldTarget.WALKIN_FORM))
         assertFalse(CustomFieldTarget.BOTH.matches(CustomFieldTarget.CLOSE_DEAL_FORM))
         assertTrue(CustomFieldTarget.CLOSE_DEAL_FORM.matches(CustomFieldTarget.CLOSE_DEAL_FORM))
+    }
+
+    @Test
+    fun `recording matcher rejects wrong phone numbers, WhatsApp files, and missed calls`() {
+        assertFalse(
+            CallRecordingScanner.isCallRecordingCandidate(
+                displayName = "PTT-20261213-WA0001.opus",
+                folderPath = "WhatsApp/Media/WhatsApp Voice Notes/"
+            )
+        )
+        assertTrue(
+            CallRecordingScanner.isCallRecordingCandidate(
+                displayName = "Call recording 0771234567_261213_100512.m4a",
+                folderPath = "Recordings/Call/"
+            )
+        )
+
+        val baseTime = 1_765_600_000_000L
+        val targetAttempt = CallAttempt(
+            id = "c1",
+            direction = "Incoming",
+            durationText = "1m 0s",
+            durationSeconds = 60L,
+            timestampMillis = baseTime,
+            callDate = "2026-12-13",
+            time = "10:00"
+        )
+        val missedAttempt = CallAttempt(
+            id = "c2",
+            direction = "Missed",
+            durationText = "0s",
+            durationSeconds = 0L,
+            timestampMillis = baseTime + 90_000L,
+            callDate = "2026-12-13",
+            time = "10:01"
+        )
+        val otherCustomerAttempt = CallAttempt(
+            id = "c3",
+            direction = "Outgoing",
+            durationText = "2m 0s",
+            durationSeconds = 120L,
+            timestampMillis = baseTime + 120_000L,
+            callDate = "2026-12-13",
+            time = "10:02"
+        )
+
+        val allEntries = listOf(
+            DeviceCallLogEntry(
+                id = "c1",
+                name = "Kamal Perera",
+                phone = "0771234567",
+                direction = "Incoming",
+                durationText = "1m 0s",
+                durationSeconds = 60L,
+                timestampMillis = baseTime,
+                callDate = "2026-12-13",
+                time = "10:00",
+                calls = listOf(targetAttempt)
+            ),
+            DeviceCallLogEntry(
+                id = "c3",
+                name = "Nimal Silva",
+                phone = "0711234567",
+                direction = "Outgoing",
+                durationText = "2m 0s",
+                durationSeconds = 120L,
+                timestampMillis = baseTime + 120_000L,
+                callDate = "2026-12-13",
+                time = "10:02",
+                calls = listOf(otherCustomerAttempt)
+            )
+        )
+
+        val candidates = listOf(
+            // Belongs to target phone 0771234567
+            CallRecordingFile("u1", null, "Call recording 0771234567_261213_100100.m4a", baseTime + 60_000L, 60_000L),
+            // Belongs to DIFFERENT phone 0711234567 even if within seconds of call
+            CallRecordingFile("u2", null, "Call recording 0711234567_261213_100030.m4a", baseTime + 30_000L, 60_000L),
+            // Generic filename belonging strictly to other customer's call at baseTime + 120s
+            CallRecordingFile("u3", null, "Call_20261213_100400.m4a", baseTime + 240_000L, 120_000L)
+        )
+
+        val matchedForTarget = CallRecordingScanner.filterRecordingsForCustomer(
+            candidates = candidates,
+            phone = "0771234567",
+            customerName = "Kamal Perera",
+            calls = listOf(targetAttempt),
+            allRecentCalls = allEntries
+        )
+        assertEquals(listOf("u1"), matchedForTarget.map { it.uriString })
+
+        // Missed 0s call must NOT steal Nimal's recording u3
+        val matchedForMissed = CallRecordingScanner.filterRecordingsForCustomer(
+            candidates = candidates,
+            phone = "0769998888",
+            customerName = "Saman",
+            calls = listOf(missedAttempt),
+            allRecentCalls = allEntries
+        )
+        assertTrue(matchedForMissed.isEmpty())
     }
 }

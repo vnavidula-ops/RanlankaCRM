@@ -292,14 +292,17 @@ fun RecentCallsScreen(
 
     val detailEntry = selectedCustomerEntry
     if (detailEntry != null) {
-        CallCustomerDetailSheet(
-            entry = detailEntry,
-            onDismiss = { selectedCustomerEntry = null },
-            onOpenCallForm = {
-                selectedCustomerEntry = null
-                onOpenCallForm(detailEntry)
-            }
-        )
+        androidx.compose.runtime.key("${detailEntry.phone}_${detailEntry.id}") {
+            CallCustomerDetailSheet(
+                entry = detailEntry,
+                allRecentCalls = calls,
+                onDismiss = { selectedCustomerEntry = null },
+                onOpenCallForm = {
+                    selectedCustomerEntry = null
+                    onOpenCallForm(detailEntry)
+                }
+            )
+        }
     }
 }
 
@@ -433,6 +436,7 @@ private fun RecentCallCard(
 @Composable
 private fun CallCustomerDetailSheet(
     entry: DeviceCallLogEntry,
+    allRecentCalls: List<DeviceCallLogEntry>,
     onDismiss: () -> Unit,
     onOpenCallForm: () -> Unit
 ) {
@@ -442,8 +446,8 @@ private fun CallCustomerDetailSheet(
     var hasAudioPermission by remember {
         mutableStateOf(CallRecordingScanner.hasAudioPermission(context))
     }
-    var recordings by remember { mutableStateOf<List<CallRecordingFile>>(emptyList()) }
-    var scanningRecordings by remember { mutableStateOf(false) }
+    var recordings by remember(entry) { mutableStateOf<List<CallRecordingFile>>(emptyList()) }
+    var scanningRecordings by remember(entry) { mutableStateOf(false) }
 
     val audioPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -451,7 +455,7 @@ private fun CallCustomerDetailSheet(
         hasAudioPermission = granted
     }
 
-    LaunchedEffect(entry, hasAudioPermission) {
+    LaunchedEffect(entry, hasAudioPermission, allRecentCalls) {
         if (hasAudioPermission) {
             scanningRecordings = true
             recordings = withContext(Dispatchers.IO) {
@@ -459,7 +463,8 @@ private fun CallCustomerDetailSheet(
                     context = context,
                     phone = entry.phone,
                     customerName = entry.name,
-                    calls = entry.calls
+                    calls = entry.calls,
+                    allRecentCalls = allRecentCalls
                 )
             }
             scanningRecordings = false
