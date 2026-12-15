@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneLocked
@@ -71,6 +73,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.callcrm.call.CallerIdNotificationListener
 import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.model.CallRecordingFile
@@ -110,7 +116,27 @@ fun RecentCallsScreen(
     onRequestPermissions: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val hasPermission = remember(calls) { DeviceCallLogReader.hasCallLogPermission(context) }
+
+    var isTruecallerInstalled by remember {
+        mutableStateOf(CallerIdNotificationListener.isTruecallerInstalled(context))
+    }
+    var hasNotifAccess by remember {
+        mutableStateOf(CallerIdNotificationListener.isNotificationAccessEnabled(context))
+    }
+    var dismissTruecallerBanner by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isTruecallerInstalled = CallerIdNotificationListener.isTruecallerInstalled(context)
+                hasNotifAccess = CallerIdNotificationListener.isNotificationAccessEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(CallLogFilter.ALL) }
@@ -195,6 +221,61 @@ fun RecentCallsScreen(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
+                }
+            }
+
+            if (isTruecallerInstalled && !hasNotifAccess && !dismissTruecallerBanner) {
+                Spacer(Modifier.height(8.dp))
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = StatusBlue.copy(alpha = 0.10f)),
+                    border = BorderStroke(1.dp, StatusBlue.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = StatusBlue
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Enable Truecaller Name Auto-Suggest",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = StatusBlue
+                            )
+                            Text(
+                                text = "Turn on Notification Access for CallCRM so Truecaller caller names auto-fill here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = { CallerIdNotificationListener.openNotificationAccessSettings(context) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("enable_truecaller_access_button")
+                        ) {
+                            Text("Enable")
+                        }
+                        IconButton(
+                            onClick = { dismissTruecallerBanner = true },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -396,6 +477,11 @@ private fun RecentCallCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (entry.nameSource == "Truecaller") {
+                        InfoChip(text = "Truecaller", tint = StatusBlue)
+                    } else if (entry.nameSource == "CRM") {
+                        InfoChip(text = "CRM", tint = GoldAccent)
+                    }
                     if (entry.simSlot >= 0 && entry.simCompanyHint.isNotBlank()) {
                         InfoChip(
                             text = "SIM ${entry.simSlot + 1} • ${entry.simCompanyHint}",
@@ -585,6 +671,11 @@ private fun CallCustomerDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (entry.nameSource == "Truecaller") {
+                    InfoChip(text = "Truecaller Suggested", tint = StatusBlue)
+                } else if (entry.nameSource == "CRM") {
+                    InfoChip(text = "CRM Match", tint = GoldAccent)
+                }
                 InfoChip(
                     text = "Last Call: ${entry.direction}",
                     tint = if (entry.direction == "Incoming") StatusGreen else StatusBlue

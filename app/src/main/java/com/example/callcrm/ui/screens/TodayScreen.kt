@@ -185,7 +185,7 @@ fun TodayScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Will Come & Appointment visits scheduled for today appear here.",
+                            text = "Positive calls, Appointments, Will Come, and manually marked follow-ups appear here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -200,11 +200,12 @@ fun TodayScreen(
                     items(todayItems, key = { it.id.ifBlank { "${it.phone}_${it.time}" } }) { record ->
                         val isRegular = FormatUtils.normalizePhoneKey(record.phone) in regularKeys
                         val isFollowUp = CrmRepository.needsFollowUp(record, today)
+                        val isEligible = CrmRepository.isFollowUpEligible(record)
 
                         CrmRecordCard(
                             record = record,
                             isRegular = isRegular,
-                            showFollowUpCheckbox = true,
+                            showFollowUpCheckbox = isEligible,
                             onToggleFollowUp = { checked -> onToggleFollowUp(record, checked) },
                             onClick = { onEditRecord(record) }
                         ) {

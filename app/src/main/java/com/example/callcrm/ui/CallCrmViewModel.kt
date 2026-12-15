@@ -52,6 +52,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     val syncStatus: StateFlow<SyncStatusState> = repository.syncStatus
     val settings: StateFlow<AppSettingsState> = repository.preferences.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsState())
+    private val callerIdCache: StateFlow<Map<String, String>> = repository.preferences.callerIdCacheFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     val pendingCapturedCall: StateFlow<CapturedCall?> = CallCaptureBus.pendingCapturedCall
     val requestedTab: StateFlow<String?> = CallCaptureBus.requestedTab
@@ -84,10 +86,15 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
-            sharedState.combine(settings) { state, cfg ->
-                Triple(state.records, cfg.showAllCallLogs, cfg.memberNumbers)
-            }.collect { (records, showAll, members) ->
-                refreshDeviceCallLog(records, showAll, members)
+            combine(sharedState, settings, callerIdCache) { state, cfg, suggested ->
+                QuadCallLogInputs(state.records, cfg.showAllCallLogs, cfg.memberNumbers, suggested)
+            }.collect { input ->
+                refreshDeviceCallLog(
+                    records = input.records,
+                    showAllLogs = input.showAll,
+                    memberNumbers = input.members,
+                    suggestedCallerNames = input.suggested
+                )
             }
         }
         startPollingLoop()
@@ -109,7 +116,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     fun onAppResumed() {
         viewModelScope.launch {
             val cfg = settings.value
-            refreshDeviceCallLog(sharedState.value.records, cfg.showAllCallLogs, cfg.memberNumbers)
+            refreshDeviceCallLog(
+                records = sharedState.value.records,
+                showAllLogs = cfg.showAllCallLogs,
+                memberNumbers = cfg.memberNumbers,
+                suggestedCallerNames = callerIdCache.value
+            )
             if (cfg.autoSyncEnabled) {
                 repository.syncNow()
             }
@@ -148,7 +160,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             _isRefreshing.value = true
             val ok = repository.syncNow()
             val cfg = settings.value
-            refreshDeviceCallLog(sharedState.value.records, cfg.showAllCallLogs, cfg.memberNumbers)
+            refreshDeviceCallLog(
+                records = sharedState.value.records,
+                showAllLogs = cfg.showAllCallLogs,
+                memberNumbers = cfg.memberNumbers,
+                suggestedCallerNames = callerIdCache.value
+            )
             _isRefreshing.value = false
             if (showToast) {
                 val msg = when {
@@ -164,7 +181,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     fun refreshDeviceCallLog(
         records: List<CrmRecord> = sharedState.value.records,
         showAllLogs: Boolean = settings.value.showAllCallLogs,
-        memberNumbers: List<MemberNumber> = settings.value.memberNumbers
+        memberNumbers: List<MemberNumber> = settings.value.memberNumbers,
+        suggestedCallerNames: Map<String, String> = callerIdCache.value
     ) {
         viewModelScope.launch {
             val entries = withContext(Dispatchers.IO) {
@@ -172,7 +190,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     context = app,
                     crmRecords = records,
                     showAllLogs = showAllLogs,
-                    memberNumbers = memberNumbers
+                    memberNumbers = memberNumbers,
+                    suggestedCallerNames = suggestedCallerNames
                 )
             }
             _recentCalls.value = entries
@@ -184,6 +203,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             CapturedCall(
                 callLogId = entry.id,
                 customerName = entry.name,
+                nameSource = entry.nameSource,
                 phone = entry.phone,
                 direction = entry.direction, // LAST call direction
                 callDate = entry.callDate,
@@ -226,6 +246,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             val isCancelled = status.equals("Cancelled", true) ||
                 status.equals("Appointment Cancelled", true)
 
+            val cleanBranch = FormatUtils.normalizeShowroom(branch).ifBlank { branch.trim() }
             val record = CrmRecord(
                 id = FormatUtils.generateRecordId(),
                 callDate = callDate.ifBlank { FormatUtils.todayDate() },
@@ -235,8 +256,13 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 phone = phone.trim(),
                 location = FormatUtils.capitalizeWordsStart(location.trim()),
                 callType = callType,
-                status = status,
-                branch = branch,
+                status = status.ifBlank { callType.ifBlank { "Logged" } },
+                branch = cleanBranch,
+                showroom = if (cleanBranch.equals("Nawala", true) || cleanBranch.equals("Mount Lavinia", true)) {
+                    cleanBranch
+                } else {
+                    ""
+                },
                 apptDate = apptDate.trim(),
                 apptTime = apptTime.trim(),
                 callDuration = callDuration.trim(),
@@ -426,14 +452,15 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val isCancelled = status.equals("Cancelled", true) ||
                 status.equals("Appointment Cancelled", true)
-            val overlay = mapOf(
+            val cleanBranch = FormatUtils.normalizeShowroom(branch).ifBlank { branch.trim() }
+            val overlay = mutableMapOf<String, Any?>(
                 "customerName" to FormatUtils.capitalizeWordsStart(customerName.trim()),
                 "phone" to phone.trim(),
                 "company" to company,
                 "location" to FormatUtils.capitalizeWordsStart(location.trim()),
                 "callType" to callType,
                 "status" to status,
-                "branch" to branch,
+                "branch" to cleanBranch,
                 "apptDate" to apptDate.trim(),
                 "apptTime" to apptTime.trim(),
                 "note" to FormatUtils.capitalizeFirst(note.trim()),
@@ -441,10 +468,13 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 "followUpDone" to (followUpDone || isCancelled),
                 "cancelled" to isCancelled
             )
+            if (cleanBranch.equals("Nawala", true) || cleanBranch.equals("Mount Lavinia", true)) {
+                overlay["showroom"] = cleanBranch
+            }
             val outcome = repository.updateRecordFields(
                 recordId = record.id,
                 overlayFields = overlay,
-                customValuesOverlay = customValues.filterValues { it.isNotBlank() }
+                customValuesOverlay = customValues
             )
             _editTarget.value = null
             emitOutcomeSnackbar(outcome)
@@ -576,4 +606,11 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
         _snackbarEvents.tryEmit(msg)
     }
+
+    private data class QuadCallLogInputs(
+        val records: List<CrmRecord>,
+        val showAll: Boolean,
+        val members: List<MemberNumber>,
+        val suggested: Map<String, String>
+    )
 }

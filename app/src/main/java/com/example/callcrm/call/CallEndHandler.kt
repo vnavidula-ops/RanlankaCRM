@@ -52,6 +52,12 @@ object CallEndHandler {
         newState: Int,
         fallbackNumber: String = ""
     ) {
+        if (newState == TelephonyManager.CALL_STATE_RINGING || newState == TelephonyManager.CALL_STATE_OFFHOOK) {
+            if (fallbackNumber.isNotBlank()) {
+                CallerIdTracker.recordActivePhone(fallbackNumber)
+            }
+        }
+
         stateMutex.withLock {
             val app = context.applicationContext as? CallCrmApplication ?: return
             val prefs = app.repository.preferences
@@ -63,15 +69,38 @@ object CallEndHandler {
 
             if (!callEnded) return@withLock
 
-            // Give Android CallLog provider a moment to commit the just-finished call row
+            // Give Android CallLog provider & Truecaller notification a moment to commit
             delay(1300L)
 
-            val latestCall = DeviceCallLogReader.readLatestCall(context)
-                ?: CapturedCall(
+            val suggestedCache = prefs.getCallerIdCache()
+            val crmRecords = app.repository.sharedState.value.records
+
+            val rawLatest = DeviceCallLogReader.readLatestCall(
+                context = context,
+                crmRecords = crmRecords,
+                suggestedCallerNames = suggestedCache
+            )
+            val latestCall = if (rawLatest != null) {
+                rawLatest
+            } else {
+                val contactName = FormatUtils.capitalizeWordsStart(
+                    DeviceCallLogReader.lookupContactName(context, fallbackNumber)
+                )
+                val phoneKey = FormatUtils.normalizePhoneKey(fallbackNumber)
+                val truecallerName = suggestedCache[phoneKey].orEmpty()
+                val crmName = crmRecords.firstOrNull {
+                    it.customerName.isNotBlank() && FormatUtils.phonesMatch(it.phone, fallbackNumber)
+                }?.customerName.orEmpty()
+                val resolvedName = contactName.ifBlank { truecallerName.ifBlank { crmName } }
+                val resolvedSource = when {
+                    contactName.isNotBlank() -> "Contact"
+                    truecallerName.isNotBlank() -> "Truecaller"
+                    crmName.isNotBlank() -> "CRM"
+                    else -> ""
+                }
+                CapturedCall(
                     callLogId = "fallback_${System.currentTimeMillis()}",
-                    customerName = FormatUtils.capitalizeWordsStart(
-                        DeviceCallLogReader.lookupContactName(context, fallbackNumber)
-                    ),
+                    customerName = FormatUtils.capitalizeWordsStart(resolvedName),
                     phone = fallbackNumber,
                     direction = if (prevState == TelephonyManager.CALL_STATE_RINGING) "Missed" else "Call",
                     callDate = FormatUtils.todayDate(),
@@ -79,8 +108,10 @@ object CallEndHandler {
                     callDuration = "0s",
                     simSlot = -1,
                     simCompanyHint = "",
-                    source = "android"
+                    source = if (contactName.isNotBlank()) "phone_contact" else "android",
+                    nameSource = resolvedSource
                 )
+            }
 
             val dedupKey = "${latestCall.callLogId}|${latestCall.phone}|${latestCall.callDate}|${latestCall.time}"
             val lastKey = prefs.getLastHandledCallKey()

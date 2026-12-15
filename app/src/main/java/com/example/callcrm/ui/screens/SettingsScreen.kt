@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
@@ -50,6 +51,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +64,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.callcrm.call.CallerIdNotificationListener
 import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.theme.JetBrainsMono
@@ -89,12 +95,27 @@ fun SettingsScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var projectId by remember(settings.projectId) { mutableStateOf(settings.projectId) }
     var apiKey by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
     var showTimePicker by remember { mutableStateOf(false) }
 
     var memberName by remember { mutableStateOf("") }
     var memberPhone by remember { mutableStateOf("") }
+
+    var hasCallerIdNotifAccess by remember {
+        mutableStateOf(CallerIdNotificationListener.isNotificationAccessEnabled(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCallerIdNotifAccess = CallerIdNotificationListener.isNotificationAccessEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val isIgnoringBattery = remember {
         val pm = context.getSystemService(PowerManager::class.java)
@@ -143,6 +164,28 @@ fun SettingsScreen(
                     subtitle = "Default shows today's calls only",
                     checked = settings.showAllCallLogs,
                     onCheckedChange = onToggleShowAllCallLogs
+                )
+
+                OutlinedButton(
+                    onClick = { CallerIdNotificationListener.openNotificationAccessSettings(context) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_truecaller_access_button")
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
+                    Text(
+                        if (hasCallerIdNotifAccess) {
+                            "  Truecaller Name Auto-Suggest: Active ✓"
+                        } else {
+                            "  Enable Truecaller Name Auto-Suggest"
+                        }
+                    )
+                }
+                Text(
+                    text = "Reads caller names from Truecaller Caller-ID notifications when Notification Access is enabled.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 HorizontalDivider()

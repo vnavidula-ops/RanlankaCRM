@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
             val call = CapturedCall(
                 callLogId = intent.getStringExtra(NotificationHelper.EXTRA_CALL_LOG_ID).orEmpty(),
                 customerName = intent.getStringExtra(NotificationHelper.EXTRA_CALL_NAME).orEmpty(),
+                nameSource = intent.getStringExtra(NotificationHelper.EXTRA_CALL_NAME_SOURCE).orEmpty(),
                 phone = intent.getStringExtra(NotificationHelper.EXTRA_CALL_PHONE).orEmpty(),
                 direction = intent.getStringExtra(NotificationHelper.EXTRA_CALL_DIRECTION).orEmpty()
                     .ifBlank { "Call" },

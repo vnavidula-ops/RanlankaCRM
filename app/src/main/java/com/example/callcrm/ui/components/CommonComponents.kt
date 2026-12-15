@@ -797,12 +797,13 @@ fun StatusBadgeChip(status: String) {
     val norm = status.trim().lowercase()
     val color = when {
         norm == "closed" || norm == "business closed" || norm == "closed business" -> StatusGreen
-        norm == "appointment" || norm == "will come" -> StatusBlue
+        norm == "appointment" || norm == "will come" || norm == "positive" -> StatusBlue
         norm == "visited only" -> GoldAccent
-        norm == "cancelled" || norm == "appointment cancelled" -> StatusRed
+        norm == "cancelled" || norm == "appointment cancelled" || norm == "wrong" -> StatusRed
+        norm == "price asking" || norm == "price asking only" || norm == "follow-up" -> StatusGreen
         else -> StatusAmber
     }
-    InfoChip(text = status.ifBlank { "Pending" }, tint = color)
+    InfoChip(text = status.ifBlank { "Logged" }, tint = color)
 }
 
 @Composable

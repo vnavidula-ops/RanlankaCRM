@@ -340,19 +340,47 @@ class CrmRepository(private val context: Context) {
                 .toSet()
         }
 
+        private val FOLLOW_UP_VALUES = setOf(
+            "positive",
+            "appointment",
+            "will come",
+            "follow-up",
+            "follow up"
+        )
+
         /**
-         * Requirement 6: Today Follow-up ONLY shows Will Come or Appointment customers
-         * scheduled for TODAY (never yesterday/past or future).
+         * Requirement 2: Only show a call in Follow-Ups when it is Positive / Appointment / Will Come
+         * (or explicitly marked for follow-up via manualFollowUp) — NEVER every Pending/unclosed call.
          */
+        fun isFollowUpEligible(record: CrmRecord): Boolean {
+            if (record.customValues["manualFollowUp"].equals("true", ignoreCase = true)) {
+                return true
+            }
+            val normStatus = record.status.trim().lowercase()
+            val normType = record.callType.trim().lowercase()
+            return normStatus in FOLLOW_UP_VALUES || normType in FOLLOW_UP_VALUES
+        }
+
         fun needsFollowUp(record: CrmRecord, today: String = FormatUtils.todayDate()): Boolean {
             if (record.isCancelledStatus() || record.followUpDone || record.isClosedBusiness()) return false
-            if (record.status.equals("Visited Only", ignoreCase = true)) return false
-            val apptStatuses = setOf("will come", "appointment")
-            val matchesState = record.status.trim().lowercase() in apptStatuses ||
-                record.callType.trim().lowercase() in apptStatuses
-            if (!matchesState) return false
-            val scheduled = record.apptDate.take(10)
-            return scheduled == today
+            if (record.status.equals("Visited Only", ignoreCase = true) ||
+                record.status.equals("Without Call Visit", ignoreCase = true)
+            ) return false
+
+            if (!isFollowUpEligible(record)) return false
+
+            val normStatus = record.status.trim().lowercase()
+            val normType = record.callType.trim().lowercase()
+            val isApptOrWillCome = normStatus == "will come" || normStatus == "appointment" ||
+                normType == "will come" || normType == "appointment"
+            val scheduled = record.apptDate.trim().take(10)
+
+            return if (isApptOrWillCome) {
+                scheduled.isEmpty() || scheduled == today
+            } else {
+                // Positive or manually marked follow-up: keep visible until marked done (or future scheduled date arrives)
+                scheduled.isEmpty() || scheduled <= today
+            }
         }
 
         fun isExpiredUncompletedAppointment(

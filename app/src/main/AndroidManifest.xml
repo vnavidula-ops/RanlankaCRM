@@ -17,6 +17,11 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <queries>
+        <package android:name="com.truecaller" />
+        <package android:name="com.truecaller.debug" />
+    </queries>
+
     <application
         android:name=".callcrm.CallCrmApplication"
         android:allowBackup="true"
@@ -55,6 +60,16 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".callcrm.call.CallerIdNotificationListener"
+            android:label="CallCRM Truecaller Name Sync"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".callcrm.receiver.PhoneStateReceiver"

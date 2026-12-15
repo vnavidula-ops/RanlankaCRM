@@ -18,11 +18,31 @@ import com.example.callcrm.model.CrmWebSettings
 import java.io.File
 import java.io.FileOutputStream
 
+enum class CallSummaryCategory {
+    POSITIVE,
+    LONG_DISTANCE,
+    MONEY_EX,
+    TESTING_REPORT,
+    WRONG,
+    GEM,
+    PAWN,
+    DIAMOND_ONLY,
+    OTHER_NEGATIVE
+}
+
 data class DailySummaryData(
     val date: String,
     val totalCalls: Int,
     val positiveCalls: Int,
     val negativeCalls: Int,
+    val longDistanceCount: Int,
+    val moneyExCount: Int,
+    val testingReportCount: Int,
+    val wrongCount: Int,
+    val gemCount: Int,
+    val pawnCount: Int,
+    val diamondOnlyCount: Int,
+    val otherNegativeCount: Int,
     val closedBusinessCount: Int,
     val visitedOnlyCount: Int,
     val dealTotalLkr: Double,
@@ -36,30 +56,110 @@ data class DailySummaryData(
 
 object SummaryReportCalculator {
 
+    fun classifyCallCategory(record: CrmRecord): CallSummaryCategory {
+        val rawType = record.callType.trim().lowercase()
+        val rawStatus = record.status.trim().lowercase()
+
+        fun matchCategory(token: String): CallSummaryCategory? {
+            return when {
+                token in setOf("long distance", "long_distance", "longdistance", "outstation") ->
+                    CallSummaryCategory.LONG_DISTANCE
+                token in setOf("money ex", "money exchange", "moneyex", "money_ex", "currency exchange") ->
+                    CallSummaryCategory.MONEY_EX
+                token in setOf("testing report", "testing_report", "testing", "test report", "carat check", "assay") ->
+                    CallSummaryCategory.TESTING_REPORT
+                token in setOf("wrong", "wrong number", "wrong_number", "mistake") ->
+                    CallSummaryCategory.WRONG
+                token in setOf("gem", "gems", "gemstone") ->
+                    CallSummaryCategory.GEM
+                token in setOf("pawn", "pwn", "pawning") ->
+                    CallSummaryCategory.PAWN
+                token in setOf("diamond only", "diamond_only", "diamond") ->
+                    CallSummaryCategory.DIAMOND_ONLY
+                token in CrmWebSettings.POSITIVE_CALL_TYPES ||
+                    token.contains("price asking") ||
+                    token == "appointment" ||
+                    token == "will come" ||
+                    token == "positive" ->
+                    CallSummaryCategory.POSITIVE
+                token in setOf("not interested", "pending", "cancelled", "appointment cancelled", "no answer", "other") ->
+                    CallSummaryCategory.OTHER_NEGATIVE
+                else -> null
+            }
+        }
+
+        // Prioritize explicit callType first so outcomes like Closed/Cancelled don't alter call category,
+        // and fallback to status only if callType was empty/unrecognized (never defaulting blanks/Pending to Positive).
+        return matchCategory(rawType)
+            ?: matchCategory(rawStatus)
+            ?: CallSummaryCategory.OTHER_NEGATIVE
+    }
+
     fun isNegativeCall(record: CrmRecord): Boolean {
-        val type = record.callType.trim().lowercase()
-        return type in CrmWebSettings.NEGATIVE_CALL_TYPES || record.isCancelledStatus()
+        return classifyCallCategory(record) != CallSummaryCategory.POSITIVE
     }
 
     fun calculate(records: List<CrmRecord>, selectedDate: String): DailySummaryData {
         val target = selectedDate.take(10)
-        val recordsForDate = records.filter {
-            it.callDate.take(10) == target || it.apptDate.take(10) == target
-        }.distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
-
-        val callsForDate = records.filter { !it.isWalkIn && it.callDate.take(10) == target }
-        val negativeCalls = callsForDate.count { isNegativeCall(it) }
-        val positiveCalls = callsForDate.size - negativeCalls
-
-        val closedForDate = recordsForDate.filter { it.isClosedBusiness() }
-        val visitedOnlyCount = recordsForDate.count {
-            it.status.equals("Visited Only", ignoreCase = true) ||
-                it.status.equals("Without Call Visit", ignoreCase = true)
+        val distinctRecords = records.distinctBy {
+            it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" }
         }
+
+        val recordsForDate = distinctRecords.filter {
+            it.callDate.take(10) == target || it.apptDate.take(10) == target
+        }
+
+        val callsForDate = distinctRecords.filter { !it.isWalkIn && it.callDate.take(10) == target }
+
+        var positiveCalls = 0
+        var longDistanceCount = 0
+        var moneyExCount = 0
+        var testingReportCount = 0
+        var wrongCount = 0
+        var gemCount = 0
+        var pawnCount = 0
+        var diamondOnlyCount = 0
+        var otherNegativeCount = 0
+
+        for (call in callsForDate) {
+            when (classifyCallCategory(call)) {
+                CallSummaryCategory.POSITIVE -> positiveCalls++
+                CallSummaryCategory.LONG_DISTANCE -> longDistanceCount++
+                CallSummaryCategory.MONEY_EX -> moneyExCount++
+                CallSummaryCategory.TESTING_REPORT -> testingReportCount++
+                CallSummaryCategory.WRONG -> wrongCount++
+                CallSummaryCategory.GEM -> gemCount++
+                CallSummaryCategory.PAWN -> pawnCount++
+                CallSummaryCategory.DIAMOND_ONLY -> diamondOnlyCount++
+                CallSummaryCategory.OTHER_NEGATIVE -> otherNegativeCount++
+            }
+        }
+
+        val negativeCalls = longDistanceCount +
+            moneyExCount +
+            testingReportCount +
+            wrongCount +
+            gemCount +
+            pawnCount +
+            diamondOnlyCount +
+            otherNegativeCount
+
+        // Use visit/appointment date when present (falling back to callDate) for visit/closed outcomes
+        // so cross-day appointments are counted cleanly on the actual visit/close date.
+        val closedForDate = distinctRecords.filter { rec ->
+            rec.isClosedBusiness() &&
+                rec.apptDate.take(10).ifBlank { rec.callDate.take(10) } == target
+        }
+        val visitedOnlyCount = distinctRecords.count { rec ->
+            val isVisited = rec.status.equals("Visited Only", ignoreCase = true) ||
+                rec.status.equals("Without Call Visit", ignoreCase = true)
+            isVisited && rec.apptDate.take(10).ifBlank { rec.callDate.take(10) } == target
+        }
+
         val dealTotalLkr = closedForDate.sumOf { it.dealValue }
         val totalWeightGrams = closedForDate.sumOf { it.weightGrams }
 
-        val appointmentsCount = records.count {
+        val appointmentsCount = distinctRecords.count {
             !it.isCancelledStatus() &&
                 (it.status.equals("Appointment", true) || it.status.equals("Will Come", true) ||
                     it.callType.equals("Appointment", true) || it.callType.equals("Will Come", true)) &&
@@ -75,16 +175,24 @@ object SummaryReportCalculator {
 
         val byBranch = recordsForDate
             .filter { it.branch.isNotBlank() }
-            .groupBy { it.branch }
+            .groupBy { FormatUtils.normalizeShowroom(it.branch).ifBlank { it.branch } }
             .mapValues { it.value.size }
             .entries
             .sortedByDescending { it.value }
 
         return DailySummaryData(
             date = target,
-            totalCalls = callsForDate.size,
+            totalCalls = positiveCalls + negativeCalls,
             positiveCalls = positiveCalls,
             negativeCalls = negativeCalls,
+            longDistanceCount = longDistanceCount,
+            moneyExCount = moneyExCount,
+            testingReportCount = testingReportCount,
+            wrongCount = wrongCount,
+            gemCount = gemCount,
+            pawnCount = pawnCount,
+            diamondOnlyCount = diamondOnlyCount,
+            otherNegativeCount = otherNegativeCount,
             closedBusinessCount = closedForDate.size,
             visitedOnlyCount = visitedOnlyCount,
             dealTotalLkr = dealTotalLkr,
@@ -95,6 +203,29 @@ object SummaryReportCalculator {
             byBranch = byBranch,
             dayRecords = recordsForDate.sortedBy { it.time }
         )
+    }
+
+    fun buildWhatsAppReport(summary: DailySummaryData): String {
+        val ddMmYyyy = FormatUtils.formatDdMmYyyy(summary.date)
+        return buildString {
+            appendLine("ran lanka kohuwala calls update* - ($ddMmYyyy)")
+            appendLine()
+            appendLine("Positive calls - ${summary.positiveCalls}")
+            appendLine("(Price asking) ")
+            appendLine()
+            appendLine("Other/Negative calls \uD83D\uDC47")
+            appendLine("Long distance - ${summary.longDistanceCount}")
+            appendLine("Money ex - ${summary.moneyExCount}")
+            appendLine("Testing report - ${summary.testingReportCount}")
+            appendLine("Wrong - ${summary.wrongCount}")
+            appendLine("Gem - ${summary.gemCount}")
+            appendLine("Pawn - ${summary.pawnCount}")
+            appendLine("Diamond only - ${summary.diamondOnlyCount}")
+            appendLine("------------------------------------")
+            appendLine(" *Total calls*- ${summary.totalCalls}")
+            appendLine(" *Closed* - ${summary.closedBusinessCount}")
+            append(" *Visited only* - ${summary.visitedOnlyCount}")
+        }
     }
 }
 
@@ -295,21 +426,26 @@ object SummaryPdfExporter {
             y += 64f
         }
 
-        // Company & Branch Breakdown
-        if (summary.byCompany.isNotEmpty() || summary.byBranch.isNotEmpty()) {
-            y += 6f
-            canvas.drawText("Breakdown", margin, y, sectionPaint)
-            y += 16f
-            if (summary.byCompany.isNotEmpty()) {
-                val companiesText = summary.byCompany.joinToString("  |  ") { "${it.key}: ${it.value}" }
-                canvas.drawText("Companies: $companiesText", margin, y, bodyPaint)
-                y += 15f
-            }
-            if (summary.byBranch.isNotEmpty()) {
-                val branchText = summary.byBranch.joinToString("  |  ") { "${it.key}: ${it.value}" }
-                canvas.drawText("Branches: $branchText", margin, y, bodyPaint)
-                y += 18f
-            }
+        // Breakdown (Other/Negative, Company, Branch)
+        y += 6f
+        canvas.drawText("Call Category Breakdown", margin, y, sectionPaint)
+        y += 16f
+        val negBreakdown = "Long distance: ${summary.longDistanceCount}  |  Money ex: ${summary.moneyExCount}  |  Testing report: ${summary.testingReportCount}  |  Wrong: ${summary.wrongCount}"
+        canvas.drawText(negBreakdown, margin, y, bodyPaint)
+        y += 14f
+        val negBreakdown2 = "Gem: ${summary.gemCount}  |  Pawn: ${summary.pawnCount}  |  Diamond only: ${summary.diamondOnlyCount}" +
+            if (summary.otherNegativeCount > 0) "  |  Other: ${summary.otherNegativeCount}" else ""
+        canvas.drawText(negBreakdown2, margin, y, bodyPaint)
+        y += 16f
+        if (summary.byCompany.isNotEmpty()) {
+            val companiesText = summary.byCompany.joinToString("  |  ") { "${it.key}: ${it.value}" }
+            canvas.drawText("Companies: $companiesText", margin, y, bodyPaint)
+            y += 15f
+        }
+        if (summary.byBranch.isNotEmpty()) {
+            val branchText = summary.byBranch.joinToString("  |  ") { "${it.key}: ${it.value}" }
+            canvas.drawText("Branches: $branchText", margin, y, bodyPaint)
+            y += 18f
         }
 
         // Records Table

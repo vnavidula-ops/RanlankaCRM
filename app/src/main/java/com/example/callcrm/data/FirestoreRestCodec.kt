@@ -56,6 +56,7 @@ object FirestoreRestCodec {
             }
         }
 
+        val parsedCallType = readString(fields.optJSONObject("callType"))
         return CrmRecord(
             id = readString(fields.optJSONObject("id")),
             callDate = readString(fields.optJSONObject("callDate")),
@@ -64,8 +65,10 @@ object FirestoreRestCodec {
             customerName = readString(fields.optJSONObject("customerName")),
             phone = readString(fields.optJSONObject("phone")),
             location = readString(fields.optJSONObject("location")),
-            callType = readString(fields.optJSONObject("callType")),
-            status = readString(fields.optJSONObject("status")).ifBlank { "Pending" },
+            callType = parsedCallType,
+            status = readString(fields.optJSONObject("status")).ifBlank {
+                parsedCallType.ifBlank { "Logged" }
+            },
             branch = readString(fields.optJSONObject("branch")),
             apptDate = readString(fields.optJSONObject("apptDate")),
             apptTime = readString(fields.optJSONObject("apptTime")),
@@ -208,13 +211,15 @@ object FirestoreRestCodec {
             .ifEmpty { CrmWebSettings.DEFAULT_COMPANIES }
         val companies = (parsedCompanies + "Gold Brothers").distinct()
 
-        // Enforce strict 11 Call Types (removes separate "Will Come" and duplicate "Price Asking Only")
-        val callTypes = CrmWebSettings.STRICT_CALL_TYPES
+        val callTypes = CrmWebSettings.CALL_TYPES
 
-        val statuses = readStringList(fields.optJSONObject("statuses"))
+        val parsedStatuses = readStringList(fields.optJSONObject("statuses"))
             .ifEmpty { CrmWebSettings.DEFAULT_STATUSES }
-        val branches = readStringList(fields.optJSONObject("branches"))
+        val statuses = (parsedStatuses + CrmWebSettings.DEFAULT_STATUSES).distinct()
+
+        val parsedBranches = readStringList(fields.optJSONObject("branches"))
             .ifEmpty { CrmWebSettings.DEFAULT_BRANCHES }
+        val branches = (CrmWebSettings.SHOWROOM_BRANCHES + parsedBranches).distinct()
 
         return CrmWebSettings(
             companies = companies,

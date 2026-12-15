@@ -82,7 +82,12 @@ fun QuickCallEntryBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val callTypeOptions = remember(webSettings.callTypes) {
-        CrmWebSettings.STRICT_CALL_TYPES
+        CrmWebSettings.CALL_TYPES
+    }
+    val showroomOptions = remember(webSettings.branches) {
+        (CrmWebSettings.SHOWROOM_BRANCHES + webSettings.branches.map { FormatUtils.normalizeShowroom(it) })
+            .filter { it.isNotBlank() }
+            .distinct()
     }
 
     var customerName by remember(capturedCall) {
@@ -97,14 +102,12 @@ fun QuickCallEntryBottomSheet(
     var callType by remember(capturedCall) {
         mutableStateOf(callTypeOptions.first())
     }
-    // Only used when callType == "Appointment": "", "Appointment", or "Will Come"
-    var appointmentMode by remember(capturedCall) { mutableStateOf("") }
-    var status by remember(webSettings) {
-        mutableStateOf("Pending")
-    }
+    var bookAppointment by remember(capturedCall) { mutableStateOf(false) }
+    var appointmentMode by remember(capturedCall) { mutableStateOf("Appointment") }
+    var markForFollowUp by remember(capturedCall) { mutableStateOf(false) }
     var location by remember { mutableStateOf("") }
-    var branch by remember(webSettings) {
-        mutableStateOf(webSettings.branches.firstOrNull().orEmpty())
+    var branch by remember(showroomOptions) {
+        mutableStateOf(showroomOptions.firstOrNull().orEmpty().ifBlank { "Nawala" })
     }
     var apptDate by remember { mutableStateOf(FormatUtils.todayDate()) }
     var apptTime by remember { mutableStateOf(FormatUtils.currentTimeHm()) }
@@ -113,9 +116,23 @@ fun QuickCallEntryBottomSheet(
     var detailsShared by remember { mutableStateOf(false) }
     val customValues = remember(capturedCall) { mutableStateMapOf<String, String>() }
 
-    val isAppointmentType = callType.equals("Appointment", ignoreCase = true)
-    val hasScheduleSelection = isAppointmentType &&
-        (appointmentMode == "Appointment" || appointmentMode == "Will Come")
+    val isPositivePriceType = callType.equals("Positive / Price asking", ignoreCase = true)
+    val isAppointmentType = callType.equals("Appointment", ignoreCase = true) ||
+        (isPositivePriceType && bookAppointment)
+
+    val derivedCallType = when {
+        isAppointmentType -> "Appointment"
+        isPositivePriceType && markForFollowUp -> "Positive"
+        isPositivePriceType -> "Price asking"
+        else -> callType
+    }
+    val derivedStatus = when {
+        isAppointmentType -> appointmentMode
+        isPositivePriceType && markForFollowUp -> "Positive"
+        isPositivePriceType -> "Price asking"
+        markForFollowUp -> "Follow-Up"
+        else -> callType
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -188,6 +205,23 @@ fun QuickCallEntryBottomSheet(
                 value = customerName,
                 onValueChange = { customerName = FormatUtils.capitalizeWordsStart(it) },
                 label = { Text("Customer Name") },
+                supportingText = when (capturedCall.nameSource) {
+                    "Truecaller" -> ({
+                        Text(
+                            text = "Auto-suggested via Truecaller",
+                            color = StatusBlue,
+                            fontWeight = FontWeight.Medium
+                        )
+                    })
+                    "CRM" -> ({
+                        Text(
+                            text = "Matched from saved CRM history",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    })
+                    else -> null
+                },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
@@ -218,14 +252,39 @@ fun QuickCallEntryBottomSheet(
                 options = callTypeOptions,
                 onSelect = { chosen ->
                     callType = chosen
-                    if (!chosen.equals("Appointment", ignoreCase = true)) {
-                        appointmentMode = ""
-                        if (status.equals("Appointment", true) || status.equals("Will Come", true)) {
-                            status = "Pending"
-                        }
+                    if (chosen.equals("Appointment", ignoreCase = true)) {
+                        bookAppointment = true
+                        markForFollowUp = false
+                    } else {
+                        bookAppointment = false
+                        markForFollowUp = false
                     }
                 }
             )
+
+            if (isPositivePriceType) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Book Appointment / Will Come", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = "Record showroom visit (Nawala / Mount Lavinia)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = bookAppointment,
+                        onCheckedChange = { checked ->
+                            bookAppointment = checked
+                            if (checked) markForFollowUp = false
+                        }
+                    )
+                }
+            }
 
             if (isAppointmentType) {
                 Text(
@@ -239,48 +298,46 @@ fun QuickCallEntryBottomSheet(
                 ) {
                     FilterChip(
                         selected = appointmentMode == "Appointment",
-                        onClick = {
-                            appointmentMode = if (appointmentMode == "Appointment") "" else "Appointment"
-                            status = if (appointmentMode.isNotBlank()) appointmentMode else "Pending"
-                        },
+                        onClick = { appointmentMode = "Appointment" },
                         label = { Text("Appointment") },
                         modifier = Modifier.testTag("quick_chip_appointment")
                     )
                     FilterChip(
                         selected = appointmentMode == "Will Come",
-                        onClick = {
-                            appointmentMode = if (appointmentMode == "Will Come") "" else "Will Come"
-                            status = if (appointmentMode.isNotBlank()) appointmentMode else "Pending"
-                        },
+                        onClick = { appointmentMode = "Will Come" },
                         label = { Text("Will Come") },
                         modifier = Modifier.testTag("quick_chip_will_come")
                     )
                 }
 
-                if (!hasScheduleSelection) {
-                    Text(
-                        text = "Tick \"Appointment\" or \"Will Come\" above to fill schedule details. If neither is ticked, appointment details will not be saved.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    DropdownSelector(
-                        label = "Location (Branch)",
-                        selected = branch,
-                        options = webSettings.branches,
-                        onSelect = { branch = it }
-                    )
-                    DatePickerField(
-                        label = if (appointmentMode == "Will Come") "Will Come Date" else "Appointment Date",
-                        value = apptDate,
-                        onValueChange = { apptDate = it }
-                    )
-                    TimePickerField(
-                        label = if (appointmentMode == "Will Come") "Will Come Time" else "Appointment Time",
-                        value = apptTime,
-                        onValueChange = { apptTime = it }
-                    )
+                Text(
+                    text = "Showroom / Branch",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    showroomOptions.forEach { sr ->
+                        FilterChip(
+                            selected = branch.equals(sr, ignoreCase = true),
+                            onClick = { branch = sr },
+                            label = { Text(sr) }
+                        )
+                    }
                 }
+
+                DatePickerField(
+                    label = if (appointmentMode == "Will Come") "Will Come Date" else "Appointment Date",
+                    value = apptDate,
+                    onValueChange = { apptDate = it }
+                )
+                TimePickerField(
+                    label = if (appointmentMode == "Will Come") "Will Come Time" else "Appointment Time",
+                    value = apptTime,
+                    onValueChange = { apptTime = it }
+                )
 
                 OutlinedTextField(
                     value = duration,
@@ -291,14 +348,37 @@ fun QuickCallEntryBottomSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             } else {
-                DropdownSelector(
-                    label = "Status",
-                    selected = status,
-                    options = webSettings.statuses.filterNot {
-                        it.equals("Appointment", true) || it.equals("Will Come", true)
-                    }.ifEmpty { webSettings.statuses },
-                    onSelect = { status = it }
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = if (isPositivePriceType) "Add to Follow-Ups (Positive)" else "Mark for Follow-Up",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Off by default so non-follow-up calls won't clutter Follow-Ups",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = markForFollowUp,
+                        onCheckedChange = { markForFollowUp = it },
+                        modifier = Modifier.testTag("quick_manual_followup_switch")
+                    )
+                }
+
+                if (markForFollowUp) {
+                    DatePickerField(
+                        label = "Follow-Up Date",
+                        value = apptDate,
+                        onValueChange = { apptDate = it }
+                    )
+                }
 
                 SearchableLocationField(
                     value = location,
@@ -345,6 +425,23 @@ fun QuickCallEntryBottomSheet(
                 )
             }
 
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = buildString {
+                        append("Auto Status: $derivedStatus")
+                        if (isAppointmentType && branch.isNotBlank()) append(" • $branch")
+                        if (!isAppointmentType && !markForFollowUp) append(" (No follow-up clutter)")
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -360,25 +457,26 @@ fun QuickCallEntryBottomSheet(
                 }
                 Button(
                     onClick = {
-                        val finalStatus = when {
-                            isAppointmentType && hasScheduleSelection -> appointmentMode
-                            isAppointmentType -> "Pending"
-                            else -> status
+                        val finalCustomValues = customValues.toMutableMap()
+                        if (markForFollowUp && !isAppointmentType) {
+                            finalCustomValues["manualFollowUp"] = "true"
+                        } else {
+                            finalCustomValues.remove("manualFollowUp")
                         }
                         onSave(
                             customerName,
                             phone,
                             company,
-                            callType,
-                            finalStatus,
+                            derivedCallType,
+                            derivedStatus,
                             if (isAppointmentType) "" else location,
-                            if (hasScheduleSelection) branch else "",
-                            if (hasScheduleSelection) apptDate else "",
-                            if (hasScheduleSelection) apptTime else "",
+                            if (isAppointmentType) branch else "",
+                            if (isAppointmentType || markForFollowUp) apptDate else "",
+                            if (isAppointmentType) apptTime else "",
                             duration,
                             if (isAppointmentType) "" else note,
                             if (isAppointmentType) false else detailsShared,
-                            if (isAppointmentType) emptyMap() else customValues.toMap()
+                            if (isAppointmentType) emptyMap() else finalCustomValues.toMap()
                         )
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -663,6 +761,9 @@ fun RecordEditDialog(
     var note by remember(record) { mutableStateOf(FormatUtils.capitalizeFirst(record.note)) }
     var detailsShared by remember(record) { mutableStateOf(record.detailsShared) }
     var followUpDone by remember(record) { mutableStateOf(record.followUpDone) }
+    var manualFollowUp by remember(record) {
+        mutableStateOf(record.customValues["manualFollowUp"].equals("true", ignoreCase = true))
+    }
     val customValues = remember(record) {
         mutableStateMapOf<String, String>().apply { putAll(record.customValues) }
     }
@@ -704,13 +805,17 @@ fun RecordEditDialog(
                 DropdownSelector(
                     label = "Call Type",
                     selected = callType,
-                    options = (CrmWebSettings.STRICT_CALL_TYPES + listOf("Walk-In")).distinct(),
+                    options = (CrmWebSettings.CALL_TYPES + listOf(record.callType, "Walk-In"))
+                        .filter { it.isNotBlank() }
+                        .distinct(),
                     onSelect = { callType = it }
                 )
                 DropdownSelector(
                     label = "Status",
                     selected = status,
-                    options = (webSettings.statuses + listOf("Business Closed", "Appointment Cancelled")).distinct(),
+                    options = (webSettings.statuses + listOf("Business Closed", "Appointment Cancelled", record.status))
+                        .filter { it.isNotBlank() }
+                        .distinct(),
                     onSelect = { status = it }
                 )
                 SearchableLocationField(
@@ -718,9 +823,11 @@ fun RecordEditDialog(
                     onValueChange = { location = it }
                 )
                 DropdownSelector(
-                    label = "Branch",
+                    label = "Showroom / Branch",
                     selected = branch,
-                    options = webSettings.branches,
+                    options = (CrmWebSettings.SHOWROOM_BRANCHES + webSettings.branches + listOf(record.branch))
+                        .filter { it.isNotBlank() }
+                        .distinct(),
                     onSelect = { branch = it }
                 )
                 DatePickerField(
@@ -749,6 +856,25 @@ fun RecordEditDialog(
                 ) {
                     Text("Details Shared", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = detailsShared, onCheckedChange = { detailsShared = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Mark for Follow-Up", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = manualFollowUp,
+                        onCheckedChange = { checked ->
+                            manualFollowUp = checked
+                            if (checked) {
+                                customValues["manualFollowUp"] = "true"
+                                followUpDone = false
+                            } else {
+                                customValues["manualFollowUp"] = "false"
+                            }
+                        }
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

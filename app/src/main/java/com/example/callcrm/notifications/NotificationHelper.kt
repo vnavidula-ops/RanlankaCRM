@@ -41,6 +41,7 @@ object NotificationHelper {
     const val EXTRA_CALL_SOURCE = "extra_call_source"
     const val EXTRA_CALL_SIM_SLOT = "extra_call_sim_slot"
     const val EXTRA_CALL_SIM_HINT = "extra_call_sim_hint"
+    const val EXTRA_CALL_NAME_SOURCE = "extra_call_name_source"
     const val EXTRA_OPEN_TAB = "extra_open_tab"
 
     fun createNotificationChannels(context: Context) {
@@ -124,6 +125,7 @@ object NotificationHelper {
             putExtra(EXTRA_CALL_SOURCE, call.source)
             putExtra(EXTRA_CALL_SIM_SLOT, call.simSlot)
             putExtra(EXTRA_CALL_SIM_HINT, call.simCompanyHint)
+            putExtra(EXTRA_CALL_NAME_SOURCE, call.nameSource)
         }
 
         val pi = PendingIntent.getActivity(
@@ -136,6 +138,9 @@ object NotificationHelper {
         val callerLabel = call.customerName.ifBlank { call.phone.ifBlank { "Unknown number" } }
         val details = buildString {
             append(callerLabel)
+            if (call.customerName.isNotBlank() && call.nameSource == "Truecaller") {
+                append(" (Truecaller)")
+            }
             if (call.customerName.isNotBlank() && call.phone.isNotBlank()) {
                 append(" (${call.phone})")
             }

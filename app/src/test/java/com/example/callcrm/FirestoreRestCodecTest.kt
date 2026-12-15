@@ -1,5 +1,6 @@
 package com.example.callcrm
 
+import com.example.callcrm.call.CallerIdParser
 import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CallAttempt
@@ -12,6 +13,7 @@ import com.example.callcrm.util.FormatUtils
 import com.example.callcrm.util.SummaryReportCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,30 +37,75 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `strict call types list contains exact 11 types`() {
-        assertEquals(11, CrmWebSettings.STRICT_CALL_TYPES.size)
-        assertEquals(11, CrmWebSettings.STRICT_CALL_TYPES.distinct().size)
-        assertFalse(CrmWebSettings.STRICT_CALL_TYPES.contains("Will Come"))
+    fun `call types include Positive Price asking, Appointment, and all Other Negative categories`() {
+        assertEquals(9, CrmWebSettings.CALL_TYPES.size)
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Positive / Price asking"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Appointment"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Long distance"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Money ex"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Testing report"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Wrong"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Gem"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Pawn"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Diamond only"))
         assertTrue(CrmWebSettings.DEFAULT_COMPANIES.contains("Gold Brothers"))
+        assertEquals(listOf("Nawala", "Mount Lavinia"), CrmWebSettings.SHOWROOM_BRANCHES)
     }
 
     @Test
-    fun `follow up rule matches ONLY today scheduled Will Come or Appointment`() {
-        val today = "2026-12-12"
+    fun `follow up rule includes only Positive, Appointment, Will Come, or explicitly flagged calls`() {
+        val today = "2026-12-15"
         val dueToday = CrmRecord(
             id = "rec_1",
             status = "Will Come",
-            apptDate = "2026-12-12",
+            apptDate = today,
             followUpDone = false,
             cancelled = false
         )
-        val yesterday = dueToday.copy(id = "rec_2", apptDate = "2026-12-11")
+        val positiveCall = CrmRecord(
+            id = "rec_pos",
+            callType = "Positive",
+            status = "Positive",
+            callDate = today
+        )
+        val priceAskingOnly = CrmRecord(
+            id = "rec_price",
+            callType = "Price asking",
+            status = "Price asking",
+            callDate = today
+        )
+        val pendingLegacy = CrmRecord(
+            id = "rec_pending",
+            callType = "Pending",
+            status = "Pending",
+            callDate = today
+        )
+        val wrongCall = CrmRecord(
+            id = "rec_wrong",
+            callType = "Wrong",
+            status = "Wrong",
+            callDate = today
+        )
+        val pawnFlagged = CrmRecord(
+            id = "rec_pawn_flagged",
+            callType = "Pawn",
+            status = "Follow-Up",
+            callDate = today,
+            customValues = mapOf("manualFollowUp" to "true")
+        )
+        val yesterday = dueToday.copy(id = "rec_2", apptDate = "2026-12-14")
         val done = dueToday.copy(id = "rec_3", followUpDone = true)
         val cancelled = dueToday.copy(id = "rec_4", status = "Appointment Cancelled", cancelled = true)
-        val future = dueToday.copy(id = "rec_5", apptDate = "2026-12-13")
+        val future = dueToday.copy(id = "rec_5", apptDate = "2026-12-16")
         val visited = dueToday.copy(id = "rec_6", status = "Visited Only")
 
         assertTrue(CrmRepository.needsFollowUp(dueToday, today))
+        assertTrue(CrmRepository.needsFollowUp(positiveCall, today))
+        assertTrue(CrmRepository.needsFollowUp(pawnFlagged, today))
+
+        assertFalse(CrmRepository.needsFollowUp(priceAskingOnly, today))
+        assertFalse(CrmRepository.needsFollowUp(pendingLegacy, today))
+        assertFalse(CrmRepository.needsFollowUp(wrongCall, today))
         assertFalse(CrmRepository.needsFollowUp(yesterday, today))
         assertFalse(CrmRepository.needsFollowUp(done, today))
         assertFalse(CrmRepository.needsFollowUp(cancelled, today))
@@ -96,23 +143,58 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `daily summary calculator separates positive, negative, closed, visited, and deal total`() {
-        val date = "2026-12-12"
+    fun `daily summary calculator separates Positive from all Other Negative categories without inflation`() {
+        val date = "2026-12-15"
         val records = listOf(
-            CrmRecord(id = "1", callDate = date, callType = "Price Asking Only", status = "Pending"),
-            CrmRecord(id = "2", callDate = date, callType = "Wrong", status = "Pending"),
-            CrmRecord(id = "3", callDate = date, callType = "Not Interested", status = "Pending"),
-            CrmRecord(id = "4", callDate = date, callType = "Appointment", status = "Visited Only"),
-            CrmRecord(id = "5", callDate = date, callType = "Appointment", status = "Business Closed", dealValue = 250000.0),
-            CrmRecord(id = "6", callDate = "2026-12-11", callType = "Price Asking Only", status = "Business Closed", dealValue = 99000.0)
+            CrmRecord(id = "1", callDate = date, callType = "Price asking", status = "Price asking"),
+            CrmRecord(id = "2", callDate = date, callType = "Appointment", status = "Will Come", apptDate = date, branch = "Nawala"),
+            CrmRecord(id = "3", callDate = date, callType = "Long distance", status = "Long distance"),
+            CrmRecord(id = "4", callDate = date, callType = "Money ex", status = "Money ex"),
+            CrmRecord(id = "5", callDate = date, callType = "Testing report", status = "Testing report"),
+            CrmRecord(id = "6", callDate = date, callType = "Wrong", status = "Wrong"),
+            CrmRecord(id = "7", callDate = date, callType = "Gem", status = "Gem"),
+            CrmRecord(id = "8", callDate = date, callType = "PWN", status = "Pawn"),
+            CrmRecord(id = "9", callDate = date, callType = "Diamond only", status = "Diamond only"),
+            CrmRecord(id = "10", callDate = date, callType = "Appointment", status = "Business Closed", apptDate = date, dealValue = 250000.0),
+            CrmRecord(id = "11", callDate = date, callType = "Walk-In", status = "Visited Only", apptDate = date, isWalkIn = true),
+            CrmRecord(id = "12", callDate = "2026-12-14", callType = "Price Asking Only", status = "Business Closed", dealValue = 99000.0)
         )
         val summary = SummaryReportCalculator.calculate(records, date)
-        assertEquals(5, summary.totalCalls)
+        assertEquals(10, summary.totalCalls)
         assertEquals(3, summary.positiveCalls)
-        assertEquals(2, summary.negativeCalls)
+        assertEquals(7, summary.negativeCalls)
+        assertEquals(1, summary.longDistanceCount)
+        assertEquals(1, summary.moneyExCount)
+        assertEquals(1, summary.testingReportCount)
+        assertEquals(1, summary.wrongCount)
+        assertEquals(1, summary.gemCount)
+        assertEquals(1, summary.pawnCount)
+        assertEquals(1, summary.diamondOnlyCount)
+        assertEquals(0, summary.otherNegativeCount)
         assertEquals(1, summary.closedBusinessCount)
         assertEquals(1, summary.visitedOnlyCount)
         assertEquals(250000.0, summary.dealTotalLkr, 0.01)
+
+        val expectedWhatsApp = """
+            ran lanka kohuwala calls update* - (15/12/2026)
+
+            Positive calls - 3
+            (Price asking) 
+
+            Other/Negative calls 👇
+            Long distance - 1
+            Money ex - 1
+            Testing report - 1
+            Wrong - 1
+            Gem - 1
+            Pawn - 1
+            Diamond only - 1
+            ------------------------------------
+             *Total calls*- 10
+             *Closed* - 1
+             *Visited only* - 1
+        """.trimIndent()
+        assertEquals(expectedWhatsApp, SummaryReportCalculator.buildWhatsAppReport(summary))
     }
 
     @Test
@@ -222,5 +304,43 @@ class FirestoreRestCodecTest {
             allRecentCalls = allEntries
         )
         assertTrue(matchedForMissed.isEmpty())
+    }
+
+    @Test
+    fun `truecaller parser extracts suggested name and phone and ignores status strings`() {
+        val fromBanner = CallerIdParser.parseCallerIdFromTexts(
+            title = "kamal perera • Mobile",
+            text = "+94 77 456 7890 • Colombo"
+        )
+        assertEquals(FormatUtils.normalizePhoneKey("0774567890"), fromBanner?.phoneKey)
+        assertEquals("Kamal Perera", fromBanner?.suggestedName)
+
+        val fromMissedNotif = CallerIdParser.parseCallerIdFromTexts(
+            title = "Missed call from Nimal Silva",
+            text = "0719876543"
+        )
+        assertEquals(FormatUtils.normalizePhoneKey("0719876543"), fromMissedNotif?.phoneKey)
+        assertEquals("Nimal Silva", fromMissedNotif?.suggestedName)
+
+        val usingActivePhoneFallback = CallerIdParser.parseCallerIdFromTexts(
+            title = "Ruwan Jewellery",
+            text = "Identified by Truecaller",
+            activePhoneFallback = "+94761112222"
+        )
+        assertEquals(FormatUtils.normalizePhoneKey("0761112222"), usingActivePhoneFallback?.phoneKey)
+        assertEquals("Ruwan Jewellery", usingActivePhoneFallback?.suggestedName)
+
+        assertNull(
+            CallerIdParser.parseCallerIdFromTexts(
+                title = "Searching...",
+                text = "+94 77 123 4567"
+            )
+        )
+        assertNull(
+            CallerIdParser.parseCallerIdFromTexts(
+                title = "0771234567",
+                text = "Likely Spam"
+            )
+        )
     }
 }

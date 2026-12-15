@@ -117,7 +117,11 @@ object DeviceCallLogReader {
         }
     }
 
-    fun readLatestCall(context: Context): CapturedCall? {
+    fun readLatestCall(
+        context: Context,
+        crmRecords: List<CrmRecord> = emptyList(),
+        suggestedCallerNames: Map<String, String> = emptyMap()
+    ): CapturedCall? {
         if (!hasCallLogPermission(context)) return null
         val slotMap = buildAccountIdToSimSlotMap(context)
         return runCatching {
@@ -148,14 +152,29 @@ object DeviceCallLogReader {
 
                 val simSlot = resolveSimSlot(phoneAccountId, slotMap)
                 val simHint = simCompanyHintForSlot(simSlot)
-                val contactName = FormatUtils.capitalizeWordsStart(
-                    cachedName.ifBlank { lookupContactName(context, number) }
+                val phoneKey = FormatUtils.normalizePhoneKey(number)
+                val contactName = cachedName.ifBlank { lookupContactName(context, number) }
+                val truecallerName = if (phoneKey.isNotEmpty()) suggestedCallerNames[phoneKey].orEmpty() else ""
+                val crmName = if (phoneKey.isNotEmpty()) {
+                    crmRecords.firstOrNull {
+                        it.customerName.isNotBlank() && FormatUtils.normalizePhoneKey(it.phone) == phoneKey
+                    }?.customerName.orEmpty()
+                } else ""
+
+                val resolvedName = FormatUtils.capitalizeWordsStart(
+                    contactName.ifBlank { truecallerName.ifBlank { crmName } }
                 )
+                val resolvedNameSource = when {
+                    contactName.isNotBlank() -> "Contact"
+                    truecallerName.isNotBlank() -> "Truecaller"
+                    crmName.isNotBlank() -> "CRM"
+                    else -> ""
+                }
                 val source = if (contactName.isNotBlank()) "phone_contact" else "android"
 
                 CapturedCall(
                     callLogId = id,
-                    customerName = contactName,
+                    customerName = resolvedName,
                     phone = number,
                     direction = callTypeLabel(typeInt),
                     callDate = FormatUtils.formatDateFromMillis(dateMillis),
@@ -163,7 +182,8 @@ object DeviceCallLogReader {
                     callDuration = FormatUtils.formatDurationSeconds(durationSec),
                     simSlot = simSlot,
                     simCompanyHint = simHint,
-                    source = source
+                    source = source,
+                    nameSource = resolvedNameSource
                 )
             }
         }.getOrNull()
@@ -187,6 +207,7 @@ object DeviceCallLogReader {
         crmRecords: List<CrmRecord>,
         showAllLogs: Boolean = false,
         memberNumbers: List<MemberNumber> = emptyList(),
+        suggestedCallerNames: Map<String, String> = emptyMap(),
         limit: Int = 250
     ): List<DeviceCallLogEntry> {
         if (!hasCallLogPermission(context)) return emptyList()
@@ -199,6 +220,13 @@ object DeviceCallLogReader {
             .toSet()
 
         val closedKeys = CrmRepository.regularPhoneKeys(crmRecords)
+        val crmNamesByPhone = linkedMapOf<String, String>()
+        for (rec in crmRecords) {
+            val key = FormatUtils.normalizePhoneKey(rec.phone)
+            if (key.isNotEmpty() && rec.customerName.isNotBlank() && key !in crmNamesByPhone) {
+                crmNamesByPhone[key] = rec.customerName
+            }
+        }
         val crmByPhoneAndDate = crmRecords
             .mapNotNull { rec ->
                 val key = FormatUtils.normalizePhoneKey(rec.phone)
@@ -287,14 +315,24 @@ object DeviceCallLogReader {
                 val simAttempt = attempts.firstOrNull { it.simSlot >= 0 } ?: lastCall
 
                 val cached = attempts.firstOrNull { it.cachedName.isNotBlank() }?.cachedName.orEmpty()
+                val contactName = cached.ifBlank {
+                    if (contactLookupBudget > 0) {
+                        contactLookupBudget--
+                        lookupContactName(context, lastCall.phone)
+                    } else ""
+                }
+                val truecallerName = if (phoneKey.isNotEmpty()) suggestedCallerNames[phoneKey].orEmpty() else ""
+                val crmName = if (phoneKey.isNotEmpty()) crmNamesByPhone[phoneKey].orEmpty() else ""
+
                 val resolvedName = FormatUtils.capitalizeWordsStart(
-                    cached.ifBlank {
-                        if (contactLookupBudget > 0) {
-                            contactLookupBudget--
-                            lookupContactName(context, lastCall.phone)
-                        } else ""
-                    }
+                    contactName.ifBlank { truecallerName.ifBlank { crmName } }
                 )
+                val nameSource = when {
+                    contactName.isNotBlank() -> "Contact"
+                    truecallerName.isNotBlank() -> "Truecaller"
+                    crmName.isNotBlank() -> "CRM"
+                    else -> ""
+                }
 
                 val isClosed = phoneKey in closedKeys
                 val inCrm = (lastCall.callDate.isNotBlank() && "$phoneKey|${lastCall.callDate}" in crmByPhoneAndDate) ||
@@ -327,6 +365,7 @@ object DeviceCallLogReader {
                         },
                         simSlot = simAttempt.simSlot,
                         simCompanyHint = simAttempt.simHint,
+                        nameSource = nameSource,
                         isInCrm = inCrm,
                         isClosedCustomer = isClosed,
                         isRegularCustomer = isClosed

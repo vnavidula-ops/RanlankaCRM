@@ -62,52 +62,76 @@ data class CrmWebSettings(
             "Gold Brothers",
             "3CX"
         )
-        val STRICT_CALL_TYPES = listOf(
-            "Price Asking Only",
-            "Location Asking",
+        val CALL_TYPES = listOf(
+            "Positive / Price asking",
             "Appointment",
-            "Pending",
+            "Long distance",
+            "Money ex",
+            "Testing report",
             "Wrong",
-            "Not Interested",
-            "PWN",
-            "Jewellery Availability Check",
-            "Watch",
-            "Coin Customer",
-            "Long Distance"
+            "Gem",
+            "Pawn",
+            "Diamond only"
         )
+        val STRICT_CALL_TYPES = CALL_TYPES
         val DEFAULT_STATUSES = listOf(
-            "Pending",
+            "Price asking",
+            "Positive",
             "Will Come",
             "Appointment",
             "Visited Only",
             "Business Closed",
             "Without Call Visit",
-            "Appointment Cancelled"
+            "Appointment Cancelled",
+            "Follow-Up",
+            "Long distance",
+            "Money ex",
+            "Testing report",
+            "Wrong",
+            "Gem",
+            "Pawn",
+            "Diamond only"
         )
         val DEFAULT_BRANCHES = listOf(
-            "Nawala Branch (RNL)",
-            "Mount Lavinia Branch (RNL)",
-            "Colombo Main",
-            "Nugegoda Branch"
+            "Nawala",
+            "Mount Lavinia"
+        )
+        val SHOWROOM_BRANCHES = listOf(
+            "Nawala",
+            "Mount Lavinia"
         )
 
         val POSITIVE_CALL_TYPES = setOf(
+            "positive / price asking",
+            "positive/price asking",
+            "price asking",
             "price asking only",
+            "positive",
+            "positive / appointment",
             "location asking",
             "appointment",
             "will come",
-            "pwn",
             "jewellery availability check",
             "watch",
-            "coin customer",
-            "long distance",
-            "positive",
-            "walk-in"
+            "coin customer"
         )
 
         val NEGATIVE_CALL_TYPES = setOf(
+            "long distance",
+            "long_distance",
+            "money ex",
+            "money exchange",
+            "money_ex",
+            "testing report",
+            "testing_report",
             "wrong",
+            "gem",
+            "pawn",
+            "pwn",
+            "diamond only",
+            "diamond_only",
             "not interested",
+            "pending",
             "cancelled",
             "appointment cancelled"
         )
@@ -210,7 +234,8 @@ data class CapturedCall(
     val callDuration: String = "",
     val simSlot: Int = -1, // 0 -> SIM 1 (CMG), 1 -> SIM 2 (JE), -1 -> Unknown
     val simCompanyHint: String = "", // "CMG" or "JE"
-    val source: String = "android"
+    val source: String = "android",
+    val nameSource: String = "" // "", "Contact", "Truecaller", "CRM"
 )
 
 data class CallAttempt(
@@ -241,6 +266,7 @@ data class DeviceCallLogEntry(
     val calls: List<CallAttempt> = emptyList(),
     val simSlot: Int = -1,
     val simCompanyHint: String = "",
+    val nameSource: String = "", // "", "Contact", "Truecaller", "CRM"
     val isInCrm: Boolean = false,
     val isClosedCustomer: Boolean = false,
     val isRegularCustomer: Boolean = false

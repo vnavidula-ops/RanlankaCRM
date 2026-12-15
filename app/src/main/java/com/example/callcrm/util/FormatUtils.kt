@@ -143,4 +143,23 @@ object FormatUtils {
                 it.contains(simHint, ignoreCase = true)
         } ?: companies.firstOrNull().orEmpty()
     }
+
+    fun formatDdMmYyyy(isoDate: String): String {
+        val clean = isoDate.trim().take(10)
+        val parts = clean.split("-")
+        return if (parts.size == 3 && parts[0].length == 4) {
+            "${parts[2]}/${parts[1]}/${parts[0]}"
+        } else {
+            clean
+        }
+    }
+
+    fun normalizeShowroom(branchOrShowroom: String): String {
+        val lower = branchOrShowroom.trim().lowercase()
+        return when {
+            lower.contains("nawala") -> "Nawala"
+            lower.contains("mount") -> "Mount Lavinia"
+            else -> branchOrShowroom.trim()
+        }
+    }
 }

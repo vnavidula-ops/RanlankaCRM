@@ -43,6 +43,7 @@ class AppPreferences(private val context: Context) {
         val LAST_HANDLED_CALL_KEY = stringPreferencesKey("last_handled_call_key")
         val SHOW_ALL_CALL_LOGS = booleanPreferencesKey("show_all_call_logs")
         val MEMBER_NUMBERS_JSON = stringPreferencesKey("member_numbers_json")
+        val CALLER_ID_CACHE_JSON = stringPreferencesKey("caller_id_cache_json")
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.callCrmDataStore.data.map { prefs ->
@@ -70,6 +71,10 @@ class AppPreferences(private val context: Context) {
 
     val pendingQueueFlow: Flow<List<PendingMutation>> = context.callCrmDataStore.data.map { prefs ->
         decodeQueue(prefs[Keys.PENDING_QUEUE_JSON] ?: "")
+    }
+
+    val callerIdCacheFlow: Flow<Map<String, String>> = context.callCrmDataStore.data.map { prefs ->
+        decodeCallerIdCache(prefs[Keys.CALLER_ID_CACHE_JSON] ?: "")
     }
 
     suspend fun getSettings(): AppSettingsState = settingsFlow.first()
@@ -210,6 +215,27 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun getCallerIdCache(): Map<String, String> {
+        val raw = context.callCrmDataStore.data.first()[Keys.CALLER_ID_CACHE_JSON] ?: ""
+        return decodeCallerIdCache(raw)
+    }
+
+    suspend fun saveSuggestedCallerName(phoneKey: String, suggestedName: String) {
+        if (phoneKey.length < 7 || suggestedName.isBlank()) return
+        context.callCrmDataStore.edit { prefs ->
+            val current = decodeCallerIdCache(prefs[Keys.CALLER_ID_CACHE_JSON] ?: "").toMutableMap()
+            // Remove and re-insert so most recent stays at end
+            current.remove(phoneKey)
+            current[phoneKey] = suggestedName
+            // Keep max 300 most recent entries
+            while (current.size > 300) {
+                val oldestKey = current.keys.firstOrNull() ?: break
+                current.remove(oldestKey)
+            }
+            prefs[Keys.CALLER_ID_CACHE_JSON] = encodeCallerIdCache(current)
+        }
+    }
+
     private fun encodeQueue(list: List<PendingMutation>): String {
         val arr = JSONArray()
         for (item in list) {
@@ -323,6 +349,29 @@ class AppPreferences(private val context: Context) {
             val phone = obj.optString("phone", "")
             if (phone.isNotBlank()) {
                 out.add(MemberNumber(name = obj.optString("name", ""), phone = phone))
+            }
+        }
+        return out
+    }
+
+    private fun encodeCallerIdCache(map: Map<String, String>): String {
+        val obj = JSONObject()
+        for ((k, v) in map) {
+            obj.put(k, v)
+        }
+        return obj.toString()
+    }
+
+    private fun decodeCallerIdCache(raw: String): Map<String, String> {
+        if (raw.isBlank()) return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val out = linkedMapOf<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k, "")
+            if (k.isNotBlank() && v.isNotBlank()) {
+                out[k] = v
             }
         }
         return out

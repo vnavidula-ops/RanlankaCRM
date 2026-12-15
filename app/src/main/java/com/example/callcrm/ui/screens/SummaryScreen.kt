@@ -15,12 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Share
@@ -242,20 +246,20 @@ fun SummaryScreen(
                 )
             }
 
-            // Row 2: Positive Calls + Negative Calls separately
+            // Row 2: Positive Calls (Price asking) + Other/Negative Calls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 KpiCard(
-                    title = "Positive Calls",
+                    title = "Positive (Price asking)",
                     value = summary.positiveCalls.toString(),
                     icon = Icons.Rounded.ThumbUp,
                     tint = StatusGreen,
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
-                    title = "Negative Calls",
+                    title = "Other/Negative Calls",
                     value = summary.negativeCalls.toString(),
                     icon = Icons.Rounded.ThumbDown,
                     tint = StatusRed,
@@ -282,6 +286,27 @@ fun SummaryScreen(
                     tint = MaroonPrimary,
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            // Copy WhatsApp Report (primary daily export)
+            Button(
+                onClick = {
+                    val reportText = SummaryReportCalculator.buildWhatsAppReport(summary)
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("CallCRM WhatsApp Summary", reportText))
+                    onShowMessage("WhatsApp report copied for ${FormatUtils.formatDdMmYyyy(summary.date)}")
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = StatusGreen
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("copy_whatsapp_report_button")
+            ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null)
+                Text("  Copy WhatsApp Report", fontWeight = FontWeight.Bold)
             }
 
             // Clean Download / Export PDF Report buttons
@@ -349,6 +374,35 @@ fun SummaryScreen(
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null)
                     Text(" Share")
+                }
+            }
+
+            // Other/Negative Calls Detailed Breakdown
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "📋 Other/Negative Calls ($selectedDate)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    StatLineRow("Long distance", "${summary.longDistanceCount}")
+                    StatLineRow("Money ex", "${summary.moneyExCount}")
+                    StatLineRow("Testing report", "${summary.testingReportCount}")
+                    StatLineRow("Wrong", "${summary.wrongCount}")
+                    StatLineRow("Gem", "${summary.gemCount}")
+                    StatLineRow("Pawn", "${summary.pawnCount}")
+                    StatLineRow("Diamond only", "${summary.diamondOnlyCount}")
+                    if (summary.otherNegativeCount > 0) {
+                        StatLineRow("Other / Legacy", "${summary.otherNegativeCount}")
+                    }
                 }
             }
 
