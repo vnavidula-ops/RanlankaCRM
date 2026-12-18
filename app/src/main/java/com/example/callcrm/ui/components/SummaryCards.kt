@@ -364,40 +364,53 @@ fun LuxuryCompanyBreakdownCard(
                         color = Color.White.copy(alpha = 0.68f)
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = LuxuryEmerald.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = FormatUtils.formatLkr(company.dealVolumeLkr),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF6EE7B7),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                if (company.dealVolumeLkr > 0.0) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = LuxuryEmerald.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = FormatUtils.formatLkr(company.dealVolumeLkr),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF6EE7B7),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
 
-            HorizontalDivider(color = GoldAccent.copy(alpha = 0.2f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MiniCompanyMetric("Total Calls", "${company.totalCalls}", Color.White, Modifier.weight(1f))
-                MiniCompanyMetric("Positive", "${company.positiveCalls}", Color(0xFF6EE7B7), Modifier.weight(1f))
-                MiniCompanyMetric("Negative", "${company.negativeCalls}", Color(0xFFFCA5A5), Modifier.weight(1f))
-                MiniCompanyMetric("Special Item", "${company.specialItemCalls}", GoldBright, Modifier.weight(1f))
+            val nonZeroMetrics = buildList {
+                if (company.totalCalls > 0) add(Triple("Total Calls", "${company.totalCalls}", Color.White))
+                if (company.positiveCalls > 0) add(Triple("Positive", "${company.positiveCalls}", Color(0xFF6EE7B7)))
+                if (company.negativeCalls > 0) add(Triple("Negative", "${company.negativeCalls}", Color(0xFFFCA5A5)))
+                if (company.enquiriesCalls > 0) add(Triple("Enquiries", "${company.enquiriesCalls}", GoldBright))
+                if (company.appointments > 0) add(Triple("Appointments", "${company.appointments}", Color(0xFF93C5FD)))
+                if (company.visits > 0) add(Triple("Visits", "${company.visits}", Color(0xFFFDBA74)))
+                if (company.closedBusiness > 0) add(Triple("Closed", "${company.closedBusiness}", Color(0xFF6EE7B7)))
+                if (company.dealVolumeLkr > 0.0) add(Triple("Deal Volume", FormatUtils.formatLkr(company.dealVolumeLkr), GoldBright))
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MiniCompanyMetric("Appointments", "${company.appointments}", Color(0xFF93C5FD), Modifier.weight(1f))
-                MiniCompanyMetric("Visits", "${company.visits}", Color(0xFFFDBA74), Modifier.weight(1f))
-                MiniCompanyMetric("Closed", "${company.closedBusiness}", Color(0xFF6EE7B7), Modifier.weight(1f))
-                MiniCompanyMetric("Deal Volume", FormatUtils.formatLkr(company.dealVolumeLkr), GoldBright, Modifier.weight(1.3f))
+
+            if (nonZeroMetrics.isNotEmpty()) {
+                HorizontalDivider(color = GoldAccent.copy(alpha = 0.2f))
+                val colsPerRow = if (nonZeroMetrics.size <= 3) nonZeroMetrics.size else 4
+                nonZeroMetrics.chunked(colsPerRow).forEach { rowMetrics ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowMetrics.forEach { (lbl, value, color) ->
+                            val weight = if (lbl == "Deal Volume" && rowMetrics.size > 1) 1.35f else 1f
+                            MiniCompanyMetric(
+                                label = lbl,
+                                value = value,
+                                valueColor = color,
+                                modifier = Modifier.weight(weight)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

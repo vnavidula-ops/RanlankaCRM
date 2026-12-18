@@ -270,7 +270,7 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `daily summary calculator separates Positive, Negative, Special Items, FollowUp outcomes, Closed tiers, and company filters`() {
+    fun `daily summary calculator separates Positive, Negative, Jewellery Enquiries, Closed tiers, and company filters`() {
         val prevDate = "2026-12-14"
         val date = "2026-12-15"
         val records = listOf(
@@ -293,7 +293,7 @@ class FirestoreRestCodecTest {
                 apptDate = prevDate,
                 dealValue = 99000.0
             ),
-            // Target date calls (14 calls)
+            // Target date calls (16 calls + 1 walk-in)
             CrmRecord(id = "rec_2001_a", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000001", callType = "Price asking", status = "Price asking"),
             CrmRecord(id = "rec_2002_b", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000002", callType = "Appointment", status = "Will Come", apptDate = date, branch = "Nawala"),
             CrmRecord(id = "rec_2003_c", callDate = date, company = "Jewell Exchange (JE)", phone = "0773000003", callType = "Watch", status = "Watch"),
@@ -307,7 +307,7 @@ class FirestoreRestCodecTest {
             CrmRecord(id = "rec_2011_k", callDate = date, company = "Ran Lanka - Nawala (RNLNWL)", phone = "0773000011", callType = "Gem", status = "Gem"),
             CrmRecord(id = "rec_2012_l", callDate = date, company = "Ran Lanka - Mount Lavinia (RNLMLV)", phone = "0773000012", callType = "PWN", status = "Pawn"),
             CrmRecord(id = "rec_2013_m", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000013", callType = "Diamond only", status = "Diamond only"),
-            // 3 closed deals on target date (Regular Caller, Regular Customer, New Customer)
+            // 3 closed deals / outcomes on target date (Regular Caller, Regular Customer, Visited/NotVisited)
             CrmRecord(
                 id = "rec_2014_n",
                 callDate = date,
@@ -334,7 +334,7 @@ class FirestoreRestCodecTest {
                 id = "rec_2016_p",
                 callDate = date,
                 company = "Cash My Gold (CMG)",
-                phone = "0779990000", // first time -> New Customer
+                phone = "0779990000",
                 callType = "Appointment",
                 status = "Visited Only",
                 apptDate = date,
@@ -355,21 +355,24 @@ class FirestoreRestCodecTest {
 
         val summary = SummaryReportCalculator.calculate(records, date, SummaryPeriod.DAILY)
         assertEquals(16, summary.totalCalls)
-        assertEquals(9, summary.positiveCalls) // Price asking + 2 Appt/Will Come + Watch + Silver + Coin Buy + Coin Sell + Visited/NotVisited Appts
-        assertEquals(7, summary.negativeCalls)
-        assertEquals(1, summary.watchCount)
-        assertEquals(1, summary.silverCount)
+        // Positive = Coin Buy (1) + Coin Sell (1) + Appointment (4) + Other Positive / Price asking (1) = 7
+        assertEquals(7, summary.positiveCalls)
         assertEquals(1, summary.coinBuyCount)
         assertEquals(1, summary.coinSellCount)
-        assertEquals(1, summary.diamondOnlyCount)
+        assertEquals(4, summary.appointmentWillComeCount)
+        assertEquals(1, summary.otherPositiveCount)
+        // Negative = Long Distance (1) + Money Exchange (1) + Pawn (1) + Other [Testing report + Wrong] (2) = 5
+        assertEquals(5, summary.negativeCalls)
+        assertEquals(1, summary.longDistanceCount)
+        assertEquals(1, summary.moneyExCount)
+        assertEquals(1, summary.pawnCount)
+        assertEquals(2, summary.otherNegativeCount)
+        // Enquiries = Watch (1) + Silver (1) + Gem (1) + Diamond (1) = 4 (NOT added to negativeCalls)
+        assertEquals(4, summary.enquiriesTotal)
+        assertEquals(1, summary.watchCount)
+        assertEquals(1, summary.silverCount)
+        assertEquals(1, summary.diamondCount)
         assertEquals(1, summary.gemCount)
-
-        // Follow-up cohort on target date: rec_2002 (Pending), rec_2014 (Closed), rec_2016 (Visited Only), rec_2017 (Not Visited / Not Answer)
-        assertEquals(4, summary.followUpTotalCount)
-        assertEquals(1, summary.followUpPendingCount)
-        assertEquals(1, summary.followUpClosedCount)
-        assertEquals(1, summary.followUpVisitedOnlyCount)
-        assertEquals(1, summary.followUpNotVisitedNoAnswerCount)
 
         // Closed customer tiers
         assertEquals(2, summary.closedBusinessCount)
@@ -391,6 +394,9 @@ class FirestoreRestCodecTest {
             selectedCompanyCodes = setOf("CMG")
         )
         assertEquals(10, cmgSummary.totalCalls)
+        assertEquals(5, cmgSummary.positiveCalls)
+        assertEquals(4, cmgSummary.negativeCalls)
+        assertEquals(1, cmgSummary.enquiriesTotal)
         assertEquals(1, cmgSummary.closedBusinessCount)
         assertEquals(1, cmgSummary.closedRegularCallerCount)
 
@@ -401,7 +407,14 @@ class FirestoreRestCodecTest {
         assertTrue(whatsAppText.startsWith("CMG Daily Desk Report - (15/12/2026)"))
         assertTrue(whatsAppText.contains("Companies: CMG"))
         assertTrue(whatsAppText.contains("*Total calls* - 10"))
-        assertTrue(whatsAppText.contains("Regular Customer: 0 | Regular Caller: 1 | New Customer: 0"))
+        assertTrue(whatsAppText.contains("JEWELLERY & ITEM ENQUIRIES"))
+        assertTrue(whatsAppText.contains("Diamond - 1"))
+        assertFalse(whatsAppText.contains("Coin Buy")) // 0-count auto-hidden
+        assertFalse(whatsAppText.contains("Pawn")) // 0-count auto-hidden
+        assertFalse(whatsAppText.contains("Follow-Up"))
+        assertFalse(whatsAppText.contains("Special Item"))
+        assertTrue(whatsAppText.contains("Regular Caller: 1"))
+        assertFalse(whatsAppText.contains("New Customer: 0"))
     }
 
     @Test
@@ -588,7 +601,7 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `broken jewellery is excluded from positive calls and special items while availability check is counted`() {
+    fun `broken jewellery is excluded from positive calls and enquiries while availability check is counted in enquiries only`() {
         val date = "2026-12-15"
         val records = listOf(
             CrmRecord(
@@ -610,18 +623,18 @@ class FirestoreRestCodecTest {
         )
         val summary = SummaryReportCalculator.calculate(records, date, SummaryPeriod.DAILY)
         assertEquals(2, summary.totalCalls)
-        assertEquals(1, summary.positiveCalls) // Only Availability Check; Broken Jewellery excluded
-        assertEquals(0, summary.negativeCalls)
-        assertEquals(1, summary.brokenJewelleryCount)
+        assertEquals(0, summary.positiveCalls) // Neither Availability Check nor Broken Jewellery are in Positive
+        assertEquals(1, summary.negativeCalls) // Broken Jewellery falls under Negative Other; Availability Check excluded
+        assertEquals(1, summary.otherNegativeCount)
+        assertEquals(1, summary.enquiriesTotal)
         assertEquals(1, summary.jewelleryAvailabilityCount)
 
-        val specialItems = SummaryReportCalculator.calculateSpecialItems(records, date, SummaryPeriod.DAILY)
-        assertEquals(1, specialItems.totalSpecialCalls)
-        assertEquals(1, specialItems.jewelleryAvailabilityCalls)
-
         val reportText = SummaryReportCalculator.buildWhatsAppReport(summary)
-        assertFalse(reportText.contains("Broken Jewellery", ignoreCase = true))
-        assertTrue(reportText.contains("Jewellery availability check - 1"))
+        assertFalse(reportText.contains("Positive Calls Breakdown", ignoreCase = true)) // Hidden because positiveCalls == 0
+        assertFalse(reportText.contains("Coin Buy"))
+        assertTrue(reportText.contains("Other - 1"))
+        assertTrue(reportText.contains("JEWELLERY & ITEM ENQUIRIES"))
+        assertTrue(reportText.contains("Jewellery Availability Check - 1"))
 
         val dupMatch = CrmRepository.findSameDayDuplicateRecord(
             records = records,
@@ -817,17 +830,20 @@ class FirestoreRestCodecTest {
 
         val rnl = summary.companyBreakdowns.first { it.companyCode == "RNL" }
         assertEquals(1, rnl.totalCalls)
-        assertEquals(1, rnl.specialItemCalls)
+        assertEquals(1, rnl.enquiriesCalls)
+        assertEquals(0, rnl.negativeCalls)
 
-        // Special Item Calls independent Yesterday filter hits day1 (Gem = 1)
-        val specialYesterday = SummaryReportCalculator.calculateSpecialItems(
+        // Zero-activity companies are hidden automatically for day1 (only RNL had activity)
+        val summaryDay1 = SummaryReportCalculator.calculate(
             records = records,
-            selectedDate = day2,
-            period = SummaryPeriod.YESTERDAY
+            selectedDate = day1,
+            period = SummaryPeriod.TODAY,
+            configuredCompanies = configuredCompanies
         )
-        assertEquals(day1, specialYesterday.startDate)
-        assertEquals(1, specialYesterday.gemCalls)
-        assertEquals(0, specialYesterday.watchCalls)
+        assertEquals(listOf("RNL"), summaryDay1.companyBreakdowns.map { it.companyCode })
+        assertEquals(1, summaryDay1.gemCount)
+        assertEquals(1, summaryDay1.enquiriesTotal)
+        assertEquals(0, summaryDay1.negativeCalls)
 
         // Role scoping restricts Staff to assigned company only
         val accessConfig = CrmAccessControlConfig(
