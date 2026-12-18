@@ -19,7 +19,10 @@ object FirestoreRestCodec {
         val fields = root.optJSONObject("fields") ?: JSONObject()
 
         val records = parseRecordsArray(fields.optJSONObject("records"))
-        val settings = parseSettings(fields.optJSONObject("settings"))
+        val accessMapFields = fields.optJSONObject("accessControl")?.optJSONObject("mapValue")?.optJSONObject("fields")
+        val schemaVersion = accessMapFields?.let { readDouble(it.optJSONObject("companiesSchemaVersion")).toInt() } ?: 0
+        val respectSavedCompanies = schemaVersion >= CrmAccessControlConfig.CURRENT_COMPANIES_SCHEMA_VERSION
+        val settings = parseSettings(fields.optJSONObject("settings"), respectSavedCompanies = respectSavedCompanies)
         val accessControl = parseAccessControl(fields.optJSONObject("accessControl"), settings)
         val customFields = parseCustomFieldsConfig(fields.optJSONObject("customFieldsConfig"))
 
@@ -230,40 +233,57 @@ object FirestoreRestCodec {
                 bossCompanies = defaultMerged,
                 managerCompanies = defaultMerged,
                 staffCompanies = defaultMerged,
-                configured = false
+                configured = false,
+                companiesSchemaVersion = 0
             )
 
         val configured = if (fields.has("configured")) readBoolean(fields.optJSONObject("configured")) else true
+        val schemaVersion = readDouble(fields.optJSONObject("companiesSchemaVersion")).toInt()
+        val respectAdminList = schemaVersion >= CrmAccessControlConfig.CURRENT_COMPANIES_SCHEMA_VERSION
+
         val parsedCompanies = readStringList(fields.optJSONObject("companies"))
         val normalizedParsed = if (parsedCompanies.isNotEmpty()) {
             FormatUtils.normalizeRanLankaCompanyList(parsedCompanies, fallbackToDefaults = false)
         } else {
             emptyList()
         }
-        val missingDefaults = defaultMerged.filter { def ->
-            normalizedParsed.none { existing -> existing.equals(def, ignoreCase = true) }
-        }
-        val companies = if (normalizedParsed.isNotEmpty()) {
-            // Preserve the configured order while restoring any default companies absent from legacy 2-company docs
-            (normalizedParsed + missingDefaults).distinct()
+
+        val companies: List<String>
+        val missingDefaults: List<String>
+        if (respectAdminList && normalizedParsed.isNotEmpty()) {
+            // Admin explicitly saved this exact list (respect deletions and additions permanently)
+            companies = normalizedParsed
+            missingDefaults = emptyList()
         } else {
-            defaultMerged
+            // Legacy doc (schema < 2): merge the 7 defaults once and deduplicate Ran Lanka variants
+            missingDefaults = defaultMerged.filter { def ->
+                normalizedParsed.none { existing -> existing.equals(def, ignoreCase = true) }
+            }
+            companies = if (normalizedParsed.isNotEmpty()) {
+                (normalizedParsed + missingDefaults).distinct()
+            } else {
+                defaultMerged
+            }
         }
+
         val bossList = if (fields.has("bossCompanies")) {
             val raw = FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("bossCompanies")), fallbackToDefaults = false)
-            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct()
+                .filter { r -> companies.any { it.equals(r, ignoreCase = true) } }
+            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct().filter { r -> companies.any { it.equals(r, ignoreCase = true) } }
         } else {
             companies
         }
         val managerList = if (fields.has("managerCompanies")) {
             val raw = FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("managerCompanies")), fallbackToDefaults = false)
-            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct()
+                .filter { r -> companies.any { it.equals(r, ignoreCase = true) } }
+            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct().filter { r -> companies.any { it.equals(r, ignoreCase = true) } }
         } else {
             companies
         }
         val staffList = if (fields.has("staffCompanies")) {
             val raw = FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("staffCompanies")), fallbackToDefaults = false)
-            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct()
+                .filter { r -> companies.any { it.equals(r, ignoreCase = true) } }
+            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct().filter { r -> companies.any { it.equals(r, ignoreCase = true) } }
         } else {
             companies
         }
@@ -278,7 +298,8 @@ object FirestoreRestCodec {
             staffCompanies = staffList,
             adminEmail = adminEmail,
             adminPasswordChanged = adminPasswordChanged,
-            configured = configured
+            configured = configured,
+            companiesSchemaVersion = schemaVersion
         )
     }
 
@@ -286,23 +307,34 @@ object FirestoreRestCodec {
         config: CrmAccessControlConfig,
         currentSettings: CrmWebSettings
     ): String {
-        val mergedCompanies = (config.companies + currentSettings.companies)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
+        val cleanCompanies = FormatUtils.normalizeRanLankaCompanyList(
+            config.companies,
+            fallbackToDefaults = false
+        ).ifEmpty {
+            FormatUtils.normalizeRanLankaCompanyList(currentSettings.companies, fallbackToDefaults = true)
+        }
+        val allowedSet = cleanCompanies.map { it.lowercase() }.toSet()
+        fun filterRoleList(items: List<String>): List<String> =
+            FormatUtils.normalizeRanLankaCompanyList(items, fallbackToDefaults = false)
+                .filter { it.lowercase() in allowedSet }
 
         val accessFields = JSONObject().apply {
-            put("companies", stringArrayVal(config.companies))
-            put("bossCompanies", stringArrayVal(config.bossCompanies))
-            put("managerCompanies", stringArrayVal(config.managerCompanies))
-            put("staffCompanies", stringArrayVal(config.staffCompanies))
+            put("companies", stringArrayVal(cleanCompanies))
+            put("bossCompanies", stringArrayVal(filterRoleList(config.bossCompanies)))
+            put("managerCompanies", stringArrayVal(filterRoleList(config.managerCompanies)))
+            put("staffCompanies", stringArrayVal(filterRoleList(config.staffCompanies)))
             put("adminEmail", stringVal(config.adminEmail.ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL }))
             put("adminPasswordChanged", boolVal(config.adminPasswordChanged))
             put("configured", boolVal(true))
+            put(
+                "companiesSchemaVersion",
+                JSONObject().put("integerValue", CrmAccessControlConfig.CURRENT_COMPANIES_SCHEMA_VERSION.toString())
+            )
         }
 
+        // Write exact saved company list to settings.companies too so deleted companies never resurrect
         val settingsFields = JSONObject().apply {
-            put("companies", stringArrayVal(mergedCompanies))
+            put("companies", stringArrayVal(cleanCompanies))
         }
 
         val fields = JSONObject().apply {
@@ -320,14 +352,20 @@ object FirestoreRestCodec {
         return JSONObject().put("arrayValue", JSONObject().put("values", arr))
     }
 
-    private fun parseSettings(settingsField: JSONObject?): CrmWebSettings {
+    private fun parseSettings(
+        settingsField: JSONObject?,
+        respectSavedCompanies: Boolean = false
+    ): CrmWebSettings {
         val fields = settingsField?.optJSONObject("mapValue")?.optJSONObject("fields")
             ?: return CrmWebSettings()
 
         val parsedCompanies = readStringList(fields.optJSONObject("companies"))
-        val companies = FormatUtils.normalizeRanLankaCompanyList(
-            parsedCompanies + CrmWebSettings.DEFAULT_COMPANIES
-        )
+        val companies = if (respectSavedCompanies && parsedCompanies.isNotEmpty()) {
+            FormatUtils.normalizeRanLankaCompanyList(parsedCompanies, fallbackToDefaults = false)
+                .ifEmpty { CrmWebSettings.DEFAULT_COMPANIES }
+        } else {
+            FormatUtils.normalizeRanLankaCompanyList(parsedCompanies + CrmWebSettings.DEFAULT_COMPANIES)
+        }
 
         val callTypes = CrmWebSettings.CALL_TYPES
 

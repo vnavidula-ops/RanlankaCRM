@@ -224,36 +224,53 @@ object FormatUtils {
         return if (parsed.isFinite() && parsed >= 0.0) parsed else 0.0
     }
 
+    fun normalizeCompanyName(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val code = extractCompanyCode(trimmed)
+        val lower = trimmed.lowercase()
+        val compact = lower.replace(Regex("""[\s\-_–—/]+"""), "")
+        val hasMount = lower.contains("mount") || Regex("""\bmlv\b""").containsMatchIn(lower) ||
+            Regex("""\bmvl\b""").containsMatchIn(lower) || compact.contains("rnlmlv") || compact.contains("rnlmvl")
+        val hasNawala = lower.contains("nawala") || Regex("""\bnwl\b""").containsMatchIn(lower) ||
+            compact.contains("rnlnwl")
+        return when {
+            code == "CMG" || lower.contains("cash my gold") ->
+                "Cash My Gold (CMG)"
+            code == "JE" || lower.contains("jewell exchange") || lower.contains("jewel exchange") ->
+                "Jewell Exchange (JE)"
+            code == "C4G" || lower.contains("cash for gold") ->
+                "Cash For Gold (C4G)"
+            code == "GB" || lower.contains("gold brothers") ->
+                "Gold Brothers (GB)"
+            code == "3CX" || compact == "3cx" ->
+                "3CX"
+            code == "RNLMLV" || code == "RNLMVL" || code == "MLV" || code == "MVL" ||
+                hasMount || compact == "mountlavinia" ->
+                "Ran Lanka - Mount Lavinia (RNLMLV)"
+            code == "RNLNWL" || code == "NWL" || hasNawala || compact == "nawala" ->
+                "Ran Lanka - Nawala (RNLNWL)"
+            code == "RNL" || compact == "ranlanka" || compact == "rnl" ->
+                "Ran Lanka - Mount Lavinia (RNLMLV)"
+            else -> trimmed
+        }
+    }
+
     fun normalizeRanLankaCompanyList(
         rawCompanies: List<String>,
         fallbackToDefaults: Boolean = true
     ): List<String> {
-        val mapped = rawCompanies.mapNotNull { raw ->
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return@mapNotNull null
-            val code = extractCompanyCode(trimmed)
-            val lower = trimmed.lowercase()
-            when {
-                code == "CMG" || lower.contains("cash my gold") ->
-                    "Cash My Gold (CMG)"
-                code == "JE" || lower.contains("jewell exchange") || lower.contains("jewel exchange") ->
-                    "Jewell Exchange (JE)"
-                code == "C4G" || lower.contains("cash for gold") ->
-                    "Cash For Gold (C4G)"
-                code == "GB" || lower.contains("gold brothers") ->
-                    "Gold Brothers (GB)"
-                code == "3CX" || lower == "3cx" ->
-                    "3CX"
-                code == "RNLMLV" || (lower.contains("ran lanka") && (lower.contains("mount") || lower.contains("mlv"))) ->
-                    "Ran Lanka - Mount Lavinia (RNLMLV)"
-                code == "RNLNWL" || (lower.contains("ran lanka") && (lower.contains("nawala") || lower.contains("nwl"))) ->
-                    "Ran Lanka - Nawala (RNLNWL)"
-                code == "RNL" || lower.contains("ran lanka") || lower.contains("ranlanka") ->
-                    "Ran Lanka - Mount Lavinia (RNLMLV)"
-                else -> trimmed
+        val seenKeys = LinkedHashSet<String>()
+        val result = ArrayList<String>()
+        for (raw in rawCompanies) {
+            val normalized = normalizeCompanyName(raw)
+            if (normalized.isEmpty()) continue
+            val dedupKey = normalized.lowercase()
+            if (seenKeys.add(dedupKey)) {
+                result.add(normalized)
             }
-        }.distinct()
-        return if (mapped.isEmpty() && fallbackToDefaults) {
+        }
+        return if (result.isEmpty() && fallbackToDefaults) {
             listOf(
                 "Cash My Gold (CMG)",
                 "Jewell Exchange (JE)",
@@ -264,7 +281,7 @@ object FormatUtils {
                 "3CX"
             )
         } else {
-            mapped
+            result
         }
     }
 
@@ -272,25 +289,33 @@ object FormatUtils {
         val parenMatch = Regex("""\(([A-Za-z0-9]+)\)""").find(companyDisplay)
         if (parenMatch != null) {
             val code = parenMatch.groupValues[1].uppercase()
-            if (code == "RNL") {
-                val lower = companyDisplay.trim().lowercase()
-                return when {
-                    lower.contains("nawala") || lower.contains("nwl") -> "RNLNWL"
-                    lower.contains("mount") || lower.contains("mlv") -> "RNLMLV"
-                    else -> "RNL"
+            return when (code) {
+                "RNLMVL", "MLV", "MVL" -> "RNLMLV"
+                "NWL" -> "RNLNWL"
+                "RNL" -> {
+                    val lower = companyDisplay.trim().lowercase()
+                    when {
+                        lower.contains("nawala") || lower.contains("nwl") -> "RNLNWL"
+                        lower.contains("mount") || lower.contains("mlv") || lower.contains("mvl") -> "RNLMLV"
+                        else -> "RNL"
+                    }
                 }
+                else -> code
             }
-            return code
         }
         val lower = companyDisplay.trim().lowercase()
+        val compact = lower.replace(Regex("""[\s\-_–—/]+"""), "")
         return when {
             lower.contains("cash my gold") || lower.contains("cmg") -> "CMG"
             lower.contains("jewell exchange") || lower.contains("jewel exchange") -> "JE"
             lower.contains("cash for gold") || lower.contains("c4g") -> "C4G"
             lower.contains("gold brothers") || lower == "gb" -> "GB"
-            lower.contains("ran lanka") && lower.contains("nawala") -> "RNLNWL"
-            lower.contains("ran lanka") && (lower.contains("mount") || lower.contains("mlv")) -> "RNLMLV"
-            lower.contains("ran lanka") || lower.contains("ranlanka") -> "RNL"
+            compact.contains("rnlnwl") || (lower.contains("ran") && (lower.contains("nawala") || Regex("""\bnwl\b""").containsMatchIn(lower))) ||
+                compact == "nwl" || compact == "nawala" -> "RNLNWL"
+            compact.contains("rnlmlv") || compact.contains("rnlmvl") ||
+                (lower.contains("ran") && (lower.contains("mount") || Regex("""\bmlv\b|\bmvl\b""").containsMatchIn(lower))) ||
+                compact == "mlv" || compact == "mvl" || compact == "mountlavinia" -> "RNLMLV"
+            compact == "ranlanka" || compact == "rnl" -> "RNL"
             lower.contains("3cx") -> "3CX"
             else -> companyDisplay.trim().uppercase()
         }
@@ -318,7 +343,8 @@ object FormatUtils {
                 compLower.contains("ranlanka") ||
                 Regex("""\brnl\b""").containsMatchIn(compLower) ||
                 compLower.contains("(rnl)") ||
-                compLower.contains("rnlmlv")
+                compLower.contains("rnlmlv") ||
+                compLower.contains("rnlmvl")
             val isNawala = locLower.contains("nawala") || locLower.contains("rnlnwl")
             if (isRanLanka && !isNawala) return true
         }
@@ -344,9 +370,9 @@ object FormatUtils {
                 c.contains("(je)") ||
                 c.contains("jewell exchange") ||
                 c.contains("jewel exchange")
-            "RNL" -> (c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)") || c.contains("rnlmlv")) &&
+            "RNL" -> (c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)") || c.contains("rnlmlv") || c.contains("rnlmvl")) &&
                 !loc.contains("nawala") && !c.contains("rnlnwl")
-            "RNLMLV" -> c.contains("rnlmlv") ||
+            "RNLMLV", "RNLMVL" -> c.contains("rnlmlv") || c.contains("rnlmvl") ||
                 ((c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)")) &&
                     (loc.contains("mount") || loc.contains("mlv") || (!loc.contains("nawala") && !loc.contains("nwl") && !c.contains("rnlnwl"))))
             "RNLNWL" -> c.contains("rnlnwl") ||

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddBusiness
@@ -51,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -63,6 +65,7 @@ import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusGreen
+import com.example.callcrm.util.FormatUtils
 import com.example.callcrm.ui.theme.StatusRed
 
 @Composable
@@ -432,12 +435,37 @@ fun AdminCompanyAndRoleConfigCard(
     accessControl: CrmAccessControlConfig,
     onSaveConfig: (CrmAccessControlConfig, (Result<Unit>) -> Unit) -> Unit
 ) {
-    var companies by remember(accessControl.companies) { mutableStateOf(accessControl.companies) }
-    var bossCompanies by remember(accessControl.bossCompanies) { mutableStateOf(accessControl.bossCompanies.toSet()) }
-    var managerCompanies by remember(accessControl.managerCompanies) { mutableStateOf(accessControl.managerCompanies.toSet()) }
-    var staffCompanies by remember(accessControl.staffCompanies) { mutableStateOf(accessControl.staffCompanies.toSet()) }
+    var companies by remember(accessControl.companies, accessControl.companiesSchemaVersion) {
+        mutableStateOf(FormatUtils.normalizeRanLankaCompanyList(accessControl.companies, fallbackToDefaults = false))
+    }
+    var bossCompanies by remember(accessControl.bossCompanies, accessControl.companiesSchemaVersion) {
+        mutableStateOf(accessControl.bossCompanies.toSet())
+    }
+    var managerCompanies by remember(accessControl.managerCompanies, accessControl.companiesSchemaVersion) {
+        mutableStateOf(accessControl.managerCompanies.toSet())
+    }
+    var staffCompanies by remember(accessControl.staffCompanies, accessControl.companiesSchemaVersion) {
+        mutableStateOf(accessControl.staffCompanies.toSet())
+    }
     var newCompanyName by remember { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    fun addPendingCompany(raw: String): Boolean {
+        val normalized = FormatUtils.normalizeCompanyName(raw)
+        if (normalized.isEmpty()) return false
+        val alreadyExists = companies.any { it.equals(normalized, ignoreCase = true) }
+        if (alreadyExists) {
+            statusMessage = false to "\"$normalized\" is already in the list."
+            newCompanyName = ""
+            return false
+        }
+        companies = companies + normalized
+        bossCompanies = bossCompanies + normalized
+        newCompanyName = ""
+        statusMessage = true to "Added \"$normalized\". Tap Save below to apply to Firebase."
+        return true
+    }
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -461,7 +489,7 @@ fun AdminCompanyAndRoleConfigCard(
                 )
             }
             Text(
-                text = "Configure companies dynamically and assign which companies Boss, Manager, and Staff can see on Summary & CRM.",
+                text = "Add or remove companies and assign which companies Boss, Manager, and Staff can see on Summary & CRM.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -474,35 +502,62 @@ fun AdminCompanyAndRoleConfigCard(
                 OutlinedTextField(
                     value = newCompanyName,
                     onValueChange = { newCompanyName = it },
-                    label = { Text("Add Company (e.g. Ran Lanka – Kandy (RNLKDY))") },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    label = { Text("Add Company (e.g. Ran Lanka - Kandy (RNLKDY))") },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { addPendingCompany(newCompanyName) }
+                    ),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_add_company_input")
                 )
                 OutlinedButton(
                     enabled = newCompanyName.trim().isNotEmpty(),
-                    onClick = {
-                        val clean = newCompanyName.trim()
-                        if (clean.isNotEmpty() && companies.none { it.equals(clean, ignoreCase = true) }) {
-                            companies = companies + clean
-                            bossCompanies = bossCompanies + clean
-                        }
-                        newCompanyName = ""
-                    },
+                    onClick = { addPendingCompany(newCompanyName) },
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.height(52.dp)
+                    modifier = Modifier
+                        .height(52.dp)
+                        .testTag("admin_add_company_button")
                 ) {
                     Icon(Icons.Rounded.AddBusiness, contentDescription = "Add company")
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Active Companies (${companies.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Active Companies (${companies.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(
+                        onClick = {
+                            val missing = CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG.filter { def ->
+                                companies.none { it.equals(def, ignoreCase = true) }
+                            }
+                            if (missing.isEmpty()) {
+                                statusMessage = true to "All 7 default companies are already present."
+                            } else {
+                                companies = companies + missing
+                                bossCompanies = bossCompanies + missing
+                                managerCompanies = managerCompanies + missing
+                                staffCompanies = staffCompanies + missing
+                                statusMessage = true to "Restored ${missing.size} default company(ies). Tap Save below."
+                            }
+                        }
+                    ) {
+                        Text("Restore 7 Defaults", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 companies.forEach { comp ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -524,11 +579,13 @@ fun AdminCompanyAndRoleConfigCard(
                             if (companies.size > 1) {
                                 IconButton(
                                     onClick = {
-                                        companies = companies.filterNot { it == comp }
-                                        bossCompanies = bossCompanies - comp
-                                        managerCompanies = managerCompanies - comp
-                                        staffCompanies = staffCompanies - comp
-                                    }
+                                        companies = companies.filterNot { it.equals(comp, ignoreCase = true) }
+                                        bossCompanies = bossCompanies.filterNot { it.equals(comp, ignoreCase = true) }.toSet()
+                                        managerCompanies = managerCompanies.filterNot { it.equals(comp, ignoreCase = true) }.toSet()
+                                        staffCompanies = staffCompanies.filterNot { it.equals(comp, ignoreCase = true) }.toSet()
+                                        statusMessage = true to "Removed \"$comp\". Tap Save below to update Firebase."
+                                    },
+                                    modifier = Modifier.testTag("delete_company_$comp")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
@@ -569,20 +626,40 @@ fun AdminCompanyAndRoleConfigCard(
                 }
             )
 
+            statusMessage?.let { (ok, msg) ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (ok) StatusGreen else StatusRed
+                )
+            }
+
             Button(
                 enabled = !isSaving,
                 onClick = {
+                    if (newCompanyName.trim().isNotEmpty()) {
+                        addPendingCompany(newCompanyName)
+                    }
                     isSaving = true
+                    statusMessage = null
+                    val finalCompanies = FormatUtils.normalizeRanLankaCompanyList(companies, fallbackToDefaults = false)
                     onSaveConfig(
                         accessControl.copy(
-                            companies = companies,
-                            bossCompanies = companies.filter { it in bossCompanies },
-                            managerCompanies = companies.filter { it in managerCompanies },
-                            staffCompanies = companies.filter { it in staffCompanies },
-                            configured = true
+                            companies = finalCompanies,
+                            bossCompanies = finalCompanies.filter { c -> bossCompanies.any { it.equals(c, ignoreCase = true) } },
+                            managerCompanies = finalCompanies.filter { c -> managerCompanies.any { it.equals(c, ignoreCase = true) } },
+                            staffCompanies = finalCompanies.filter { c -> staffCompanies.any { it.equals(c, ignoreCase = true) } },
+                            configured = true,
+                            companiesSchemaVersion = CrmAccessControlConfig.CURRENT_COMPANIES_SCHEMA_VERSION
                         )
-                    ) {
+                    ) { result ->
                         isSaving = false
+                        statusMessage = if (result.isSuccess) {
+                            true to "✓ Saved ${finalCompanies.size} company(ies) to Firebase."
+                        } else {
+                            false to (result.exceptionOrNull()?.message ?: "Failed to save company list to Firebase.")
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = MaroonPrimary),

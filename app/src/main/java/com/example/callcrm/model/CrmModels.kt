@@ -262,7 +262,8 @@ data class CrmAccessControlConfig(
     val staffCompanies: List<String> = DEFAULT_COMPANIES_CONFIG,
     val adminEmail: String = DEFAULT_ADMIN_EMAIL,
     val adminPasswordChanged: Boolean = false,
-    val configured: Boolean = false
+    val configured: Boolean = false,
+    val companiesSchemaVersion: Int = 0
 ) {
     fun companiesForRole(role: CrmUserRole): List<String> = when (role) {
         CrmUserRole.ADMIN -> companies
@@ -273,6 +274,7 @@ data class CrmAccessControlConfig(
 
     companion object {
         const val DEFAULT_ADMIN_EMAIL = "admin@ranlankacrm.com"
+        const val CURRENT_COMPANIES_SCHEMA_VERSION = 2
         val DEFAULT_COMPANIES_CONFIG = listOf(
             "Cash My Gold (CMG)",
             "Jewell Exchange (JE)",

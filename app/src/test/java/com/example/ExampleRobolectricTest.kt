@@ -36,7 +36,7 @@ class ExampleRobolectricTest {
     )
     val patchJson = FirestoreRestCodec.buildAccessControlPatchBody(accessConfig, CrmWebSettings())
     assertTrue(patchJson.contains("accessControl"))
-    assertTrue(patchJson.contains("Ran Lanka – Mount Lavinia (RNL)"))
+    assertTrue(patchJson.contains("Ran Lanka - Mount Lavinia (RNLMLV)"))
     assertFalse(patchJson.contains("\"records\""))
   }
 
@@ -232,6 +232,65 @@ class ExampleRobolectricTest {
     assertEquals(
       listOf("Ran Lanka - Mount Lavinia (RNLMLV)"),
       parsedRestricted.accessControl.companiesForRole(com.example.callcrm.model.CrmUserRole.STAFF)
+    )
+  }
+
+  @Test
+  fun `ran lanka variants deduplicate to 2 entries and admin schema v2 persists deletes and custom branches`() {
+    val messy = listOf(
+      "RNLMLV",
+      "rnlmvl",
+      "Ran Lanka - Mount Lavinia (RNLMLV)",
+      "Ran Lanka – Mount Lavinia (RNL)",
+      "RNLNWL",
+      "rnl - nwl",
+      "Ran Lanka - Nawala (RNLNWL)",
+      "Ran Lanka - Kandy (RNLKDY)",
+      "Cash My Gold (CMG)",
+      "CMG"
+    )
+    val cleaned = com.example.callcrm.util.FormatUtils.normalizeRanLankaCompanyList(messy, fallbackToDefaults = false)
+    assertEquals(
+      listOf(
+        "Ran Lanka - Mount Lavinia (RNLMLV)",
+        "Ran Lanka - Nawala (RNLNWL)",
+        "Ran Lanka - Kandy (RNLKDY)",
+        "Cash My Gold (CMG)"
+      ),
+      cleaned
+    )
+
+    // Schema v2 save where Admin deleted GB, C4G, 3CX and added Ran Lanka - Kandy (RNLKDY)
+    val savedPatch = FirestoreRestCodec.buildAccessControlPatchBody(
+      config = CrmAccessControlConfig(
+        companies = listOf(
+          "Cash My Gold (CMG)",
+          "Jewell Exchange (JE)",
+          "Ran Lanka - Mount Lavinia (RNLMLV)",
+          "Ran Lanka - Nawala (RNLNWL)",
+          "Ran Lanka - Kandy (RNLKDY)"
+        ),
+        bossCompanies = listOf(
+          "Cash My Gold (CMG)",
+          "Ran Lanka - Kandy (RNLKDY)"
+        ),
+        managerCompanies = listOf("Cash My Gold (CMG)"),
+        staffCompanies = listOf("Ran Lanka - Nawala (RNLNWL)"),
+        configured = true,
+        companiesSchemaVersion = CrmAccessControlConfig.CURRENT_COMPANIES_SCHEMA_VERSION
+      ),
+      currentSettings = CrmWebSettings() // Still contains all 7 old companies
+    )
+    val wrappedDoc = """{"updateTime":"2026-12-18T00:00:00Z","fields":${org.json.JSONObject(savedPatch).getJSONObject("fields")}}"""
+    val reparsed = FirestoreRestCodec.parseDocumentResponse(wrappedDoc)
+    assertEquals(5, reparsed.accessControl.companies.size)
+    assertEquals(5, reparsed.settings.companies.size)
+    assertFalse(reparsed.accessControl.companies.any { it.contains("3CX") })
+    assertFalse(reparsed.settings.companies.any { it.contains("Gold Brothers") })
+    assertTrue(reparsed.accessControl.companies.contains("Ran Lanka - Kandy (RNLKDY)"))
+    assertEquals(
+      listOf("Ran Lanka - Nawala (RNLNWL)"),
+      reparsed.accessControl.companiesForRole(com.example.callcrm.model.CrmUserRole.STAFF)
     )
   }
 }
