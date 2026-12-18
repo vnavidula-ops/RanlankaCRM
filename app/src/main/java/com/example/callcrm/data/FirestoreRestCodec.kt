@@ -235,26 +235,35 @@ object FirestoreRestCodec {
 
         val configured = if (fields.has("configured")) readBoolean(fields.optJSONObject("configured")) else true
         val parsedCompanies = readStringList(fields.optJSONObject("companies"))
-        val companies = if (parsedCompanies.isNotEmpty()) {
-            FormatUtils.normalizeRanLankaCompanyList(parsedCompanies)
+        val normalizedParsed = if (parsedCompanies.isNotEmpty()) {
+            FormatUtils.normalizeRanLankaCompanyList(parsedCompanies, fallbackToDefaults = false)
+        } else {
+            emptyList()
+        }
+        val missingDefaults = defaultMerged.filter { def ->
+            normalizedParsed.none { existing -> existing.equals(def, ignoreCase = true) }
+        }
+        val companies = if (normalizedParsed.isNotEmpty()) {
+            // Preserve the configured order while restoring any default companies absent from legacy 2-company docs
+            (normalizedParsed + missingDefaults).distinct()
         } else {
             defaultMerged
         }
         val bossList = if (fields.has("bossCompanies")) {
-            FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("bossCompanies")), fallbackToDefaults = false)
-                .ifEmpty { companies }
+            val raw = FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("bossCompanies")), fallbackToDefaults = false)
+            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct()
         } else {
             companies
         }
         val managerList = if (fields.has("managerCompanies")) {
-            FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("managerCompanies")), fallbackToDefaults = false)
-                .ifEmpty { companies }
+            val raw = FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("managerCompanies")), fallbackToDefaults = false)
+            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct()
         } else {
             companies
         }
         val staffList = if (fields.has("staffCompanies")) {
-            FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("staffCompanies")), fallbackToDefaults = false)
-                .ifEmpty { companies }
+            val raw = FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("staffCompanies")), fallbackToDefaults = false)
+            if (raw.isEmpty()) companies else (raw + missingDefaults).distinct()
         } else {
             companies
         }

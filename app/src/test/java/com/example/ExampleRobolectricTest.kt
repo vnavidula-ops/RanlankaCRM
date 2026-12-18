@@ -122,4 +122,116 @@ class ExampleRobolectricTest {
     val meta = context.getSharedPreferences("callcrm_appcheck_meta", Context.MODE_PRIVATE)
     assertTrue(meta.getBoolean("harness_debug_token_active", false))
   }
+
+  @Test
+  fun `legacy 2-company firestore accessControl restores all 7 companies while preserving intentional restrictions`() {
+    val legacyDoc = """
+      {
+        "updateTime": "2026-12-18T00:00:00Z",
+        "fields": {
+          "settings": {
+            "mapValue": {
+              "fields": {
+                "companies": {
+                  "arrayValue": {
+                    "values": [
+                      {"stringValue": "Ran Lanka - Mount Lavinia (RNLMLV)"},
+                      {"stringValue": "Ran Lanka - Nawala (RNLNWL)"}
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "accessControl": {
+            "mapValue": {
+              "fields": {
+                "configured": {"booleanValue": true},
+                "companies": {
+                  "arrayValue": {
+                    "values": [
+                      {"stringValue": "Ran Lanka - Mount Lavinia (RNLMLV)"},
+                      {"stringValue": "Ran Lanka - Nawala (RNLNWL)"}
+                    ]
+                  }
+                },
+                "bossCompanies": {
+                  "arrayValue": {
+                    "values": [
+                      {"stringValue": "Ran Lanka - Mount Lavinia (RNLMLV)"},
+                      {"stringValue": "Ran Lanka - Nawala (RNLNWL)"}
+                    ]
+                  }
+                },
+                "managerCompanies": {
+                  "arrayValue": {
+                    "values": [
+                      {"stringValue": "Ran Lanka - Mount Lavinia (RNLMLV)"},
+                      {"stringValue": "Ran Lanka - Nawala (RNLNWL)"}
+                    ]
+                  }
+                },
+                "staffCompanies": {
+                  "arrayValue": {
+                    "values": [
+                      {"stringValue": "Ran Lanka - Mount Lavinia (RNLMLV)"},
+                      {"stringValue": "Ran Lanka - Nawala (RNLNWL)"}
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    """.trimIndent()
+
+    val parsedLegacy = FirestoreRestCodec.parseDocumentResponse(legacyDoc)
+    val expectedCodes = setOf("CMG", "JE", "RNLMLV", "RNLNWL", "C4G", "GB", "3CX")
+    assertEquals(expectedCodes, parsedLegacy.settings.companies.map { com.example.callcrm.util.FormatUtils.extractCompanyCode(it) }.toSet())
+    assertEquals(expectedCodes, parsedLegacy.accessControl.companies.map { com.example.callcrm.util.FormatUtils.extractCompanyCode(it) }.toSet())
+    assertEquals(expectedCodes, parsedLegacy.accessControl.companiesForRole(com.example.callcrm.model.CrmUserRole.BOSS).map { com.example.callcrm.util.FormatUtils.extractCompanyCode(it) }.toSet())
+    assertEquals(expectedCodes, parsedLegacy.accessControl.companiesForRole(com.example.callcrm.model.CrmUserRole.MANAGER).map { com.example.callcrm.util.FormatUtils.extractCompanyCode(it) }.toSet())
+    assertEquals(expectedCodes, parsedLegacy.accessControl.companiesForRole(com.example.callcrm.model.CrmUserRole.STAFF).map { com.example.callcrm.util.FormatUtils.extractCompanyCode(it) }.toSet())
+
+    val restrictedStaffDoc = """
+      {
+        "updateTime": "2026-12-18T00:00:00Z",
+        "fields": {
+          "accessControl": {
+            "mapValue": {
+              "fields": {
+                "configured": {"booleanValue": true},
+                "companies": {
+                  "arrayValue": {
+                    "values": [
+                      {"stringValue": "Cash My Gold (CMG)"},
+                      {"stringValue": "Jewell Exchange (JE)"},
+                      {"stringValue": "Ran Lanka - Mount Lavinia (RNLMLV)"},
+                      {"stringValue": "Ran Lanka - Nawala (RNLNWL)"},
+                      {"stringValue": "Cash For Gold (C4G)"},
+                      {"stringValue": "Gold Brothers (GB)"},
+                      {"stringValue": "3CX"}
+                    ]
+                  }
+                },
+                "staffCompanies": {
+                  "arrayValue": {
+                    "values": [
+                      {"stringValue": "Ran Lanka - Mount Lavinia (RNLMLV)"}
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    """.trimIndent()
+    val parsedRestricted = FirestoreRestCodec.parseDocumentResponse(restrictedStaffDoc)
+    assertEquals(
+      listOf("Ran Lanka - Mount Lavinia (RNLMLV)"),
+      parsedRestricted.accessControl.companiesForRole(com.example.callcrm.model.CrmUserRole.STAFF)
+    )
+  }
 }

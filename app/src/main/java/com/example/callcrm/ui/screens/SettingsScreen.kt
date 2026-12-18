@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -191,7 +193,7 @@ fun SettingsScreen(
         ) {
             // Active Role & Access Card
             SettingsCard(title = "👤 CRM Role & Access") {
-                val assignedCount = accessControl.companiesForRole(activeRole).size
+                val assignedCompanies = accessControl.companiesForRole(activeRole)
                 Text(
                     text = "Current Role: ${activeRole.badgeEmoji} ${activeRole.displayName}",
                     style = MaterialTheme.typography.titleSmall,
@@ -200,13 +202,34 @@ fun SettingsScreen(
                 )
                 Text(
                     text = if (isAdmin) {
-                        "Full Admin privileges unlocked: Companies, Staff/Boss/Manager visibility, Password Management, and Firebase Connection."
+                        "Full Admin privileges unlocked: Companies (${assignedCompanies.size}), Staff/Boss/Manager visibility, Password Management, and Firebase Connection."
                     } else {
-                        "Assigned companies: $assignedCount. Admin Settings & Password Management are restricted to Admin only."
+                        "Assigned companies (${assignedCompanies.size}). Admin Settings & Password Management are restricted to Admin only."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (assignedCompanies.isNotEmpty()) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        assignedCompanies.forEach { companyName ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            ) {
+                                Text(
+                                    text = companyName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 Button(
                     onClick = { showRoleDialog = true },
                     shape = RoundedCornerShape(12.dp),
