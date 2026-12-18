@@ -9,7 +9,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.callcrm.model.AppSettingsState
+import com.example.callcrm.model.AuthSessionState
+import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
+import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.MemberNumber
 import com.example.callcrm.model.PendingMutation
 import com.example.callcrm.model.VoipCallLogEntry
@@ -49,6 +52,13 @@ class AppPreferences(private val context: Context) {
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val VOIP_CALLS_JSON = stringPreferencesKey("voip_calls_json")
+        val ACTIVE_ROLE = stringPreferencesKey("active_role")
+        val ADMIN_VERIFIED = booleanPreferencesKey("admin_verified")
+        val ADMIN_EMAIL = stringPreferencesKey("admin_email")
+        val ADMIN_ID_TOKEN = stringPreferencesKey("admin_id_token")
+        val ADMIN_REFRESH_TOKEN = stringPreferencesKey("admin_refresh_token")
+        val ADMIN_LOCAL_ID = stringPreferencesKey("admin_local_id")
+        val DEVICE_UID = stringPreferencesKey("device_uid")
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.callCrmDataStore.data.map { prefs ->
@@ -86,6 +96,59 @@ class AppPreferences(private val context: Context) {
 
     val voipCallsFlow: Flow<List<VoipCallLogEntry>> = context.callCrmDataStore.data.map { prefs ->
         decodeVoipCalls(prefs[Keys.VOIP_CALLS_JSON] ?: "")
+    }
+
+    val authSessionFlow: Flow<AuthSessionState> = context.callCrmDataStore.data.map { prefs ->
+        val roleName = prefs[Keys.ACTIVE_ROLE] ?: CrmUserRole.STAFF.name
+        val role = runCatching { CrmUserRole.valueOf(roleName) }.getOrDefault(CrmUserRole.STAFF)
+        AuthSessionState(
+            activeRole = role,
+            adminVerified = prefs[Keys.ADMIN_VERIFIED] ?: false,
+            adminEmail = prefs[Keys.ADMIN_EMAIL] ?: CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL,
+            adminIdToken = prefs[Keys.ADMIN_ID_TOKEN] ?: "",
+            adminRefreshToken = prefs[Keys.ADMIN_REFRESH_TOKEN] ?: "",
+            adminLocalId = prefs[Keys.ADMIN_LOCAL_ID] ?: "",
+            deviceUid = prefs[Keys.DEVICE_UID] ?: ""
+        )
+    }
+
+    suspend fun ensureDeviceUid(): String {
+        val current = context.callCrmDataStore.data.first()[Keys.DEVICE_UID].orEmpty()
+        if (current.isNotBlank()) return current
+        val generated = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        context.callCrmDataStore.edit { prefs ->
+            val existing = prefs[Keys.DEVICE_UID].orEmpty()
+            if (existing.isBlank()) {
+                prefs[Keys.DEVICE_UID] = generated
+            }
+        }
+        return context.callCrmDataStore.data.first()[Keys.DEVICE_UID].orEmpty().ifBlank { generated }
+    }
+
+    suspend fun updateAuthSession(transform: (AuthSessionState) -> AuthSessionState) {
+        context.callCrmDataStore.edit { prefs ->
+            val roleName = prefs[Keys.ACTIVE_ROLE] ?: CrmUserRole.STAFF.name
+            val deviceUid = prefs[Keys.DEVICE_UID].orEmpty().ifBlank {
+                java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+            }
+            val current = AuthSessionState(
+                activeRole = runCatching { CrmUserRole.valueOf(roleName) }.getOrDefault(CrmUserRole.STAFF),
+                adminVerified = prefs[Keys.ADMIN_VERIFIED] ?: false,
+                adminEmail = prefs[Keys.ADMIN_EMAIL] ?: CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL,
+                adminIdToken = prefs[Keys.ADMIN_ID_TOKEN] ?: "",
+                adminRefreshToken = prefs[Keys.ADMIN_REFRESH_TOKEN] ?: "",
+                adminLocalId = prefs[Keys.ADMIN_LOCAL_ID] ?: "",
+                deviceUid = deviceUid
+            )
+            val updated = transform(current)
+            prefs[Keys.ACTIVE_ROLE] = updated.activeRole.name
+            prefs[Keys.ADMIN_VERIFIED] = updated.adminVerified
+            prefs[Keys.ADMIN_EMAIL] = updated.adminEmail
+            prefs[Keys.ADMIN_ID_TOKEN] = updated.adminIdToken
+            prefs[Keys.ADMIN_REFRESH_TOKEN] = updated.adminRefreshToken
+            prefs[Keys.ADMIN_LOCAL_ID] = updated.adminLocalId
+            prefs[Keys.DEVICE_UID] = updated.deviceUid.ifBlank { deviceUid }
+        }
     }
 
     suspend fun getSettings(): AppSettingsState = settingsFlow.first()

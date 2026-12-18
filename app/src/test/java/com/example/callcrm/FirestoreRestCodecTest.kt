@@ -3,9 +3,14 @@ package com.example.callcrm
 import com.example.callcrm.call.CallerIdParser
 import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.CrmRepository
+import com.example.callcrm.data.FirebaseAuthRestClient
+import com.example.callcrm.data.FirebaseStorageRestClient
+import com.example.callcrm.data.FirestoreRestCodec
 import com.example.callcrm.model.CallAttempt
 import com.example.callcrm.model.CallRecordingFile
+import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
+import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldTarget
 import com.example.callcrm.model.CustomerHistoryTag
@@ -583,7 +588,7 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `broken jewellery and availability check summary counts and same-day deduplication work correctly`() {
+    fun `broken jewellery is excluded from positive calls and special items while availability check is counted`() {
         val date = "2026-12-15"
         val records = listOf(
             CrmRecord(
@@ -605,9 +610,18 @@ class FirestoreRestCodecTest {
         )
         val summary = SummaryReportCalculator.calculate(records, date, SummaryPeriod.DAILY)
         assertEquals(2, summary.totalCalls)
-        assertEquals(2, summary.positiveCalls)
+        assertEquals(1, summary.positiveCalls) // Only Availability Check; Broken Jewellery excluded
+        assertEquals(0, summary.negativeCalls)
         assertEquals(1, summary.brokenJewelleryCount)
         assertEquals(1, summary.jewelleryAvailabilityCount)
+
+        val specialItems = SummaryReportCalculator.calculateSpecialItems(records, date, SummaryPeriod.DAILY)
+        assertEquals(1, specialItems.totalSpecialCalls)
+        assertEquals(1, specialItems.jewelleryAvailabilityCalls)
+
+        val reportText = SummaryReportCalculator.buildWhatsAppReport(summary)
+        assertFalse(reportText.contains("Broken Jewellery", ignoreCase = true))
+        assertTrue(reportText.contains("Jewellery availability check - 1"))
 
         val dupMatch = CrmRepository.findSameDayDuplicateRecord(
             records = records,
@@ -722,5 +736,206 @@ class FirestoreRestCodecTest {
             "rec_phone_1",
             CrmRepository.findSameDayDuplicateRecord(records, "+94 77 123 4567", "Unknown", date)?.id
         )
+    }
+
+    @Test
+    fun `advanced summary deduplicates closed customers, computes company KPIs, Colombo timezone, and role scoping`() {
+        assertEquals("Asia/Colombo", FormatUtils.COLOMBO_TIME_ZONE.id)
+        assertEquals("LKR 11,971,808", FormatUtils.formatLkr(11971808.0))
+
+        val day1 = "2026-12-16"
+        val day2 = "2026-12-17"
+        val records = listOf(
+            // Same customer (0771234567) closed twice on day2 -> counts as 1 unique closed customer (Regular Customer), 2 deals
+            CrmRecord(
+                id = "r_c1",
+                callDate = day2,
+                company = "Cash My Gold (CMG)",
+                customerName = "Amal",
+                phone = "0771234567",
+                callType = "Appointment",
+                status = "Business Closed",
+                apptDate = day2,
+                dealValue = 500_000.0
+            ),
+            CrmRecord(
+                id = "r_c2",
+                callDate = day2,
+                company = "Cash My Gold (CMG)",
+                customerName = "Amal",
+                phone = "+94 77 123 4567",
+                callType = "Walk-In",
+                status = "Business Closed",
+                apptDate = day2,
+                isWalkIn = true,
+                dealValue = 700_000.0
+            ),
+            // Ran Lanka Mount Lavinia Watch + Appointment + Testing Report
+            CrmRecord(
+                id = "r_rnl1",
+                callDate = day2,
+                company = "Ran Lanka – Mount Lavinia (RNL)",
+                customerName = "Ruwan",
+                phone = "0714445555",
+                callType = "Watch",
+                status = "Watch"
+            ),
+            CrmRecord(
+                id = "r_rnl2",
+                callDate = day1,
+                company = "Ran Lanka - Mount Lavinia (RNLMLV)",
+                customerName = "Kamani",
+                phone = "0768889999",
+                callType = "Gem",
+                status = "Gem"
+            )
+        )
+
+        val configuredCompanies = listOf(
+            "Cash My Gold (CMG)",
+            "Ran Lanka – Mount Lavinia (RNL)"
+        )
+        val summary = SummaryReportCalculator.calculate(
+            records = records,
+            selectedDate = day2,
+            period = SummaryPeriod.TODAY,
+            configuredCompanies = configuredCompanies
+        )
+
+        // Unique closed customers = 1 (Amal), even though Amal has 2 closed deals totaling 1,200,000
+        assertEquals(1, summary.closedUniqueCustomersCount)
+        assertEquals(2, summary.closedBusinessCount)
+        assertEquals(1, summary.closedRegularCustomerCount)
+        assertEquals(0, summary.closedRegularCallerCount)
+        assertEquals(0, summary.closedNewCustomerCount)
+        assertEquals(1_200_000.0, summary.dealTotalLkr, 0.01)
+
+        val cmg = summary.companyBreakdowns.first { it.companyCode == "CMG" }
+        assertEquals(1, cmg.totalCalls) // r_c2 is Walk-In
+        assertEquals(2, cmg.closedBusiness)
+        assertEquals(1_200_000.0, cmg.dealVolumeLkr, 0.01)
+
+        val rnl = summary.companyBreakdowns.first { it.companyCode == "RNL" }
+        assertEquals(1, rnl.totalCalls)
+        assertEquals(1, rnl.specialItemCalls)
+
+        // Special Item Calls independent Yesterday filter hits day1 (Gem = 1)
+        val specialYesterday = SummaryReportCalculator.calculateSpecialItems(
+            records = records,
+            selectedDate = day2,
+            period = SummaryPeriod.YESTERDAY
+        )
+        assertEquals(day1, specialYesterday.startDate)
+        assertEquals(1, specialYesterday.gemCalls)
+        assertEquals(0, specialYesterday.watchCalls)
+
+        // Role scoping restricts Staff to assigned company only
+        val accessConfig = CrmAccessControlConfig(
+            companies = configuredCompanies,
+            bossCompanies = configuredCompanies,
+            managerCompanies = listOf("Cash My Gold (CMG)"),
+            staffCompanies = listOf("Ran Lanka – Mount Lavinia (RNL)"),
+            configured = true
+        )
+        val staffRecords = SummaryReportCalculator.filterRecordsByRoleCompanies(
+            records = records,
+            role = CrmUserRole.STAFF,
+            accessControl = accessConfig
+        )
+        assertEquals(2, staffRecords.size)
+        assertTrue(staffRecords.all { it.company.contains("Ran Lanka", ignoreCase = true) })
+
+        val adminRecords = SummaryReportCalculator.filterRecordsByRoleCompanies(
+            records = records,
+            role = CrmUserRole.ADMIN,
+            accessControl = accessConfig
+        )
+        assertEquals(4, adminRecords.size)
+
+        // Snapshot all-time totals
+        val snapshotAll = SummaryReportCalculator.calculateOverallSnapshot(records, summary, allTime = true)
+        assertEquals(4, snapshotAll.totalRecords)
+        assertEquals(1, snapshotAll.closedUniqueCustomers)
+        assertEquals(1, snapshotAll.regularCustomersCount)
+        assertEquals(1_200_000.0, snapshotAll.dealVolumeLkr, 0.01)
+
+        // Initial bootstrap password digest check
+        assertTrue(FirebaseAuthRestClient.matchesInitialSetupPassword("123"))
+        assertFalse(FirebaseAuthRestClient.matchesInitialSetupPassword("1234"))
+    }
+
+    @Test
+    fun `photo closed business duplicate blocker and role-based private storage access work accurately`() {
+        val existingClosed = CrmRecord(
+            id = "rec_9001_ab12",
+            callDate = "2026-12-18",
+            apptDate = "2026-12-18",
+            company = "Cash My Gold (CMG)",
+            customerName = "Kamal Perera",
+            phone = "0771234567",
+            status = "Business Closed",
+            dealValue = 450_000.0,
+            customValues = mapOf(
+                "transactionDate" to "2026-12-18",
+                "photoSha256" to "abc123deadbeef",
+                "photoStoragePath" to "closed_business_slips/CMG/rec_9001_ab12.jpg"
+            )
+        )
+        val records = listOf(existingClosed)
+
+        // Exact photo hash blocks duplicate even if customer text edited
+        assertEquals(
+            "rec_9001_ab12",
+            CrmRepository.findDuplicateClosedBusiness(
+                records = records,
+                phone = "0719999999",
+                customerName = "Different Name",
+                transactionDate = "2026-12-19",
+                totalAmountLkr = 100_000.0,
+                slipSha256 = "abc123deadbeef"
+            )?.id
+        )
+
+        // Matching customer (+94 format) + date + same deal amount blocks duplicate
+        assertEquals(
+            "rec_9001_ab12",
+            CrmRepository.findDuplicateClosedBusiness(
+                records = records,
+                phone = "+94 77 123 4567",
+                customerName = "Kamal Perera",
+                transactionDate = "2026-12-18",
+                totalAmountLkr = 450_000.0,
+                slipSha256 = "different_hash"
+            )?.id
+        )
+
+        // Different amount on same day (2nd transaction by same customer) is allowed
+        assertNull(
+            CrmRepository.findDuplicateClosedBusiness(
+                records = records,
+                phone = "0771234567",
+                customerName = "Kamal Perera",
+                transactionDate = "2026-12-18",
+                totalAmountLkr = 225_000.0,
+                slipSha256 = "different_hash"
+            )
+        )
+
+        // Private Storage path uses company code + record ID, never public URLs
+        val objectPath = FirebaseStorageRestClient.buildObjectPath("Cash My Gold (CMG)", "rec_9001_ab12")
+        assertEquals("closed_business_slips/CMG/rec_9001_ab12.jpg", objectPath)
+        assertFalse(objectPath.contains("http"))
+
+        // Role-based access check for private slip viewing
+        val accessConfig = CrmAccessControlConfig(
+            companies = listOf("Cash My Gold (CMG)", "Ran Lanka – Mount Lavinia (RNL)"),
+            bossCompanies = listOf("Cash My Gold (CMG)", "Ran Lanka – Mount Lavinia (RNL)"),
+            managerCompanies = listOf("Cash My Gold (CMG)"),
+            staffCompanies = listOf("Ran Lanka – Mount Lavinia (RNL)"),
+            configured = true
+        )
+        assertTrue(SummaryReportCalculator.canUserAccessRecord(existingClosed, CrmUserRole.ADMIN, accessConfig))
+        assertTrue(SummaryReportCalculator.canUserAccessRecord(existingClosed, CrmUserRole.MANAGER, accessConfig))
+        assertFalse(SummaryReportCalculator.canUserAccessRecord(existingClosed, CrmUserRole.STAFF, accessConfig))
     }
 }

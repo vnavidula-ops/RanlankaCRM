@@ -48,6 +48,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.callcrm.ai.configureAppCheck
 import com.example.callcrm.call.CallCaptureBus
 import com.example.callcrm.model.CapturedCall
 import com.example.callcrm.notifications.NotificationHelper
@@ -62,6 +63,7 @@ import com.example.callcrm.ui.components.FollowUpOutcomeDialog
 import com.example.callcrm.ui.components.NotVisitedNoAnswerDialog
 import com.example.callcrm.ui.components.QuickCallEntryBottomSheet
 import com.example.callcrm.ui.components.RecordEditDialog
+import com.example.callcrm.ui.components.RecordSlipPhotoDialog
 import com.example.callcrm.ui.components.RescheduleFollowUpDialog
 import com.example.callcrm.ui.components.VisitedOnlyReasonDialog
 import com.example.callcrm.ui.screens.AddScreen
@@ -75,6 +77,7 @@ import com.example.callcrm.ui.screens.TodayScreen
 import com.example.callcrm.ui.screens.requiredRuntimePermissions
 import com.example.callcrm.ui.theme.CallCrmTheme
 import com.example.callcrm.update.AppUpdateManager
+import com.example.callcrm.util.SummaryReportCalculator
 
 class MainActivity : ComponentActivity() {
 
@@ -82,6 +85,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         handleIntentPayload(intent)
 
@@ -134,6 +138,7 @@ class MainActivity : ComponentActivity() {
 private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val sharedState by viewModel.sharedState.collectAsStateWithLifecycle()
+    val authSession by viewModel.authSession.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
@@ -150,6 +155,9 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val editTarget by viewModel.editTarget.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val addScreenMode by viewModel.addScreenMode.collectAsStateWithLifecycle()
+    val photoClosedState by viewModel.photoClosedState.collectAsStateWithLifecycle()
+    val slipPhotoViewer by viewModel.slipPhotoViewer.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showSyncErrorDetail by remember { mutableStateOf(false) }
@@ -208,10 +216,27 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         )
     }
 
+    val activeRole = authSession.effectiveRole
+    val roleFilteredRecords = remember(sharedState.records, activeRole, sharedState.accessControl) {
+        SummaryReportCalculator.filterRecordsByRoleCompanies(
+            records = sharedState.records,
+            role = activeRole,
+            accessControl = sharedState.accessControl
+        )
+    }
+
     if (showSettings) {
         SettingsScreen(
             settings = settings,
             updateState = updateState,
+            authSession = authSession,
+            accessControl = sharedState.accessControl,
+            onSelectNonAdminRole = { viewModel.selectNonAdminRole(it) },
+            onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) },
+            onChangeAdminPassword = { email, cur, next, cb ->
+                viewModel.changeAdminPassword(email, cur, next, cb)
+            },
+            onSaveAccessControlConfig = { cfg, cb -> viewModel.saveAccessControlConfig(cfg, cb) },
             onBack = { viewModel.closeSettings() },
             onViewAllCallLogs = { viewModel.setShowAllCallLogs(showAll = true, navigateToCalls = true) },
             onToggleShowAllCallLogs = { viewModel.setShowAllCallLogs(showAll = it) },
@@ -300,7 +325,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 Crossfade(targetState = selectedTab, label = "tabCrossfade") { tab ->
                     when (tab) {
                         MainTab.TODAY -> TodayScreen(
-                            records = sharedState.records,
+                            records = roleFilteredRecords,
                             pendingRecordIds = sharedState.pendingRecordIds,
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel.syncNow() },
@@ -313,20 +338,56 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             onEditRecord = { viewModel.openEditRecord(it) }
                         )
                         MainTab.QUEUE -> QueueScreen(
-                            records = sharedState.records,
+                            records = roleFilteredRecords,
                             pendingRecordIds = sharedState.pendingRecordIds,
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel.syncNow() },
                             onMarkVisitedOnly = { viewModel.openVisitedOnlyDialog(it) },
                             onOpenCloseDeal = { viewModel.openCloseDeal(it) },
                             onOpenCancel = { viewModel.openCancelDialog(it) },
-                            onEditRecord = { viewModel.openEditRecord(it) }
+                            onEditRecord = { viewModel.openEditRecord(it) },
+                            onOpenPhotoClose = { viewModel.openPhotoClosedEntry() },
+                            canViewSlipPhoto = { rec ->
+                                SummaryReportCalculator.canUserAccessRecord(
+                                    record = rec,
+                                    role = activeRole,
+                                    accessControl = sharedState.accessControl
+                                )
+                            },
+                            onViewSlipPhoto = { rec -> viewModel.openSlipPhotoViewer(rec) }
                         )
                         MainTab.ADD -> AddScreen(
-                            records = sharedState.records,
+                            records = roleFilteredRecords,
                             pendingRecordIds = sharedState.pendingRecordIds,
                             webSettings = sharedState.settings,
                             customFieldsConfig = sharedState.customFieldsConfig,
+                            accessControl = sharedState.accessControl,
+                            authSession = authSession,
+                            selectedMode = addScreenMode,
+                            onSelectMode = { viewModel.selectAddMode(it) },
+                            photoState = photoClosedState,
+                            onPhotoSelected = { viewModel.onPhotoSelected(it) },
+                            onClearPhoto = { viewModel.clearSelectedPhoto() },
+                            onExtractDetails = { viewModel.extractDetailsFromSelectedPhoto() },
+                            onSavePhotoClosedBusiness = { cust, phone, comp, branch, itemType, details, wt, karat, ppg, total, txDate, notes, staff, onDone ->
+                                viewModel.savePhotoClosedBusiness(
+                                    customerName = cust,
+                                    phone = phone,
+                                    company = comp,
+                                    branch = branch,
+                                    itemType = itemType,
+                                    jewelleryDetails = details,
+                                    weightGrams = wt,
+                                    goldPurity = karat,
+                                    pricePerGram = ppg,
+                                    totalAmountLkr = total,
+                                    transactionDate = txDate,
+                                    notes = notes,
+                                    staffMember = staff
+                                ) {
+                                    onDone()
+                                }
+                            },
                             onSaveCall = { name, phone, company, callType, status, location, branch, apptDate, apptTime, duration, note, detailsShared, customVals, onSuccess ->
                                 viewModel.saveCapturedOrManualCall(
                                     customerName = name,
@@ -375,7 +436,11 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             records = sharedState.records,
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel.syncNow() },
-                            onShowMessage = { viewModel.showMessage(it) }
+                            onShowMessage = { viewModel.showMessage(it) },
+                            accessControl = sharedState.accessControl,
+                            authSession = authSession,
+                            onSelectNonAdminRole = { viewModel.selectNonAdminRole(it) },
+                            onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) }
                         )
                     }
                 }
@@ -504,10 +569,17 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
 
     val editingRecord = editTarget
     if (editingRecord != null) {
+        val canViewPhoto = SummaryReportCalculator.canUserAccessRecord(
+            record = editingRecord,
+            role = activeRole,
+            accessControl = sharedState.accessControl
+        )
         RecordEditDialog(
             record = editingRecord,
             webSettings = sharedState.settings,
             customFieldsConfig = sharedState.customFieldsConfig,
+            canViewSlipPhoto = canViewPhoto,
+            onViewSlipPhoto = { viewModel.openSlipPhotoViewer(editingRecord) },
             onDismiss = { viewModel.dismissEditRecord() },
             onOpenCloseDeal = {
                 viewModel.dismissEditRecord()
@@ -533,6 +605,11 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             }
         )
     }
+
+    RecordSlipPhotoDialog(
+        state = slipPhotoViewer,
+        onDismiss = { viewModel.closeSlipPhotoViewer() }
+    )
 
     if (showSyncErrorDetail) {
         AlertDialog(

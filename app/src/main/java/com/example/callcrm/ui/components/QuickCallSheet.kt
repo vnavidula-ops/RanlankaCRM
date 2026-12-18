@@ -1485,6 +1485,8 @@ fun RecordEditDialog(
     record: CrmRecord,
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
+    canViewSlipPhoto: Boolean = false,
+    onViewSlipPhoto: () -> Unit = {},
     onDismiss: () -> Unit,
     onOpenCloseDeal: () -> Unit,
     onSave: (
@@ -1645,6 +1647,16 @@ fun RecordEditDialog(
                     values = customValues,
                     onValueChange = { k, v -> customValues[k] = v }
                 )
+
+                if (record.customValues["photoStoragePath"]?.isNotBlank() == true && canViewSlipPhoto) {
+                    OutlinedButton(
+                        onClick = onViewSlipPhoto,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("🔒 View Private Slip Photo")
+                    }
+                }
 
                 OutlinedButton(
                     onClick = onOpenCloseDeal,

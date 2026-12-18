@@ -1,19 +1,28 @@
 package com.example.callcrm.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.callcrm.CallCrmApplication
+import com.example.callcrm.ai.ExtractedClosedDeal
+import com.example.callcrm.ai.ExtractionUiState
+import com.example.callcrm.ai.PhotoDealExtractor
+import com.example.callcrm.ai.PreparedSlipPhoto
 import com.example.callcrm.call.CallCaptureBus
 import com.example.callcrm.call.CallerIdSuggestionBus
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.data.SaveOutcome
 import com.example.callcrm.model.AppSettingsState
+import com.example.callcrm.model.AuthSessionState
 import com.example.callcrm.model.CapturedCall
+import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmSharedState
+import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.model.MemberNumber
 import com.example.callcrm.model.SyncStatusState
@@ -52,6 +61,23 @@ enum class MainTab(val route: String, val label: String) {
     SUMMARY("summary", "Summary")
 }
 
+data class PhotoClosedUiState(
+    val selectedPhotoUri: Uri? = null,
+    val preparedPhoto: PreparedSlipPhoto? = null,
+    val isPreparingPhoto: Boolean = false,
+    val photoError: String? = null,
+    val extractionState: ExtractionUiState = ExtractionUiState.Idle,
+    val isSaving: Boolean = false,
+    val saveError: String? = null
+)
+
+sealed interface SlipPhotoViewerState {
+    data object Closed : SlipPhotoViewerState
+    data class Loading(val record: CrmRecord) : SlipPhotoViewerState
+    data class Loaded(val record: CrmRecord, val bitmap: Bitmap) : SlipPhotoViewerState
+    data class Error(val record: CrmRecord, val message: String) : SlipPhotoViewerState
+}
+
 class CallCrmViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as CallCrmApplication
@@ -59,6 +85,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     val sharedState: StateFlow<CrmSharedState> = repository.sharedState
     val syncStatus: StateFlow<SyncStatusState> = repository.syncStatus
+    val authSession: StateFlow<AuthSessionState> = repository.authSessionFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AuthSessionState())
     val settings: StateFlow<AppSettingsState> = repository.preferences.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsState())
     private val callerIdCache: StateFlow<Map<String, String>> = repository.preferences.callerIdCacheFlow
@@ -71,6 +99,9 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     private val _selectedTab = MutableStateFlow(MainTab.TODAY)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
+
+    private val _addScreenMode = MutableStateFlow(0)
+    val addScreenMode: StateFlow<Int> = _addScreenMode.asStateFlow()
 
     private val _showSettings = MutableStateFlow(false)
     val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
@@ -111,6 +142,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private val _showUpdateDialog = MutableStateFlow(false)
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
+    private val _photoClosedState = MutableStateFlow(PhotoClosedUiState())
+    val photoClosedState: StateFlow<PhotoClosedUiState> = _photoClosedState.asStateFlow()
+
+    private val _slipPhotoViewer = MutableStateFlow<SlipPhotoViewerState>(SlipPhotoViewerState.Closed)
+    val slipPhotoViewer: StateFlow<SlipPhotoViewerState> = _slipPhotoViewer.asStateFlow()
+
     private val saveCallMutex = Mutex()
     @Volatile
     private var lastSavedSignature: String = ""
@@ -121,6 +158,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     private var hasAutoCheckedUpdates = false
     private var pollingJob: Job? = null
+    private var extractJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -201,6 +239,16 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectTab(tab: MainTab) {
         _selectedTab.value = tab
+        _showSettings.value = false
+    }
+
+    fun selectAddMode(mode: Int) {
+        _addScreenMode.value = mode.coerceIn(0, 2)
+    }
+
+    fun openPhotoClosedEntry() {
+        _addScreenMode.value = 2
+        _selectedTab.value = MainTab.ADD
         _showSettings.value = false
     }
 
@@ -1146,6 +1194,222 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     fun showMessage(msg: String) {
         _snackbarEvents.tryEmit(msg)
+    }
+
+    fun selectNonAdminRole(role: CrmUserRole) {
+        viewModelScope.launch {
+            repository.selectNonAdminRole(role)
+            _snackbarEvents.tryEmit("Switched view to ${role.displayName} role")
+        }
+    }
+
+    fun signInAdmin(
+        email: String,
+        password: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.signInAdmin(email, password)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Signed in as Admin")
+            }
+            onResult(res)
+        }
+    }
+
+    fun changeAdminPassword(
+        email: String,
+        currentPassword: String,
+        newPassword: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.changeAdminPassword(email, currentPassword, newPassword)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Admin password updated in Firebase Authentication")
+            }
+            onResult(res)
+        }
+    }
+
+    fun saveAccessControlConfig(
+        config: CrmAccessControlConfig,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveAccessControlConfig(config)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Company & Role visibility saved to Firebase")
+            } else {
+                _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "Failed to save configuration")
+            }
+            onResult(res)
+        }
+    }
+
+    fun onPhotoSelected(uri: Uri) {
+        extractJob?.cancel()
+        viewModelScope.launch {
+            _photoClosedState.value = PhotoClosedUiState(
+                selectedPhotoUri = uri,
+                isPreparingPhoto = true,
+                extractionState = ExtractionUiState.Idle
+            )
+            val res = runCatching {
+                PhotoDealExtractor.preparePhoto(app, uri)
+            }
+            res.onSuccess { prepared ->
+                _photoClosedState.value = PhotoClosedUiState(
+                    selectedPhotoUri = uri,
+                    preparedPhoto = prepared,
+                    isPreparingPhoto = false,
+                    extractionState = ExtractionUiState.Idle
+                )
+            }.onFailure { err ->
+                _photoClosedState.value = PhotoClosedUiState(
+                    selectedPhotoUri = uri,
+                    isPreparingPhoto = false,
+                    photoError = err.message ?: "Unable to open image"
+                )
+            }
+        }
+    }
+
+    fun clearSelectedPhoto() {
+        extractJob?.cancel()
+        _photoClosedState.value = PhotoClosedUiState()
+    }
+
+    fun extractDetailsFromSelectedPhoto() {
+        val prepared = _photoClosedState.value.preparedPhoto ?: run {
+            _snackbarEvents.tryEmit("Select or capture a photo first.")
+            return
+        }
+        if (_photoClosedState.value.extractionState is ExtractionUiState.Extracting) return
+
+        extractJob?.cancel()
+        extractJob = viewModelScope.launch {
+            _photoClosedState.value = _photoClosedState.value.copy(
+                extractionState = ExtractionUiState.Extracting,
+                saveError = null
+            )
+            val state = sharedState.value
+            val role = authSession.value.effectiveRole
+            val roleCompanies = state.accessControl.companiesForRole(role)
+                .ifEmpty { state.settings.companies }
+            val branches = state.settings.branches.ifEmpty { listOf("Nawala", "Mount Lavinia") }
+
+            val res = runCatching {
+                PhotoDealExtractor.extractFromBitmap(
+                    bitmap = prepared.bitmap,
+                    availableCompanies = roleCompanies,
+                    availableBranches = branches
+                )
+            }
+            res.onSuccess { extracted ->
+                _photoClosedState.value = _photoClosedState.value.copy(
+                    extractionState = ExtractionUiState.Success(extracted)
+                )
+            }.onFailure { err ->
+                _photoClosedState.value = _photoClosedState.value.copy(
+                    extractionState = ExtractionUiState.Error(
+                        err.message ?: "Unable to extract text from photo. You can still review and enter fields manually."
+                    )
+                )
+            }
+        }
+    }
+
+    fun savePhotoClosedBusiness(
+        customerName: String,
+        phone: String,
+        company: String,
+        branch: String,
+        itemType: String,
+        jewelleryDetails: String,
+        weightGrams: Double,
+        goldPurity: String,
+        pricePerGram: Double,
+        totalAmountLkr: Double,
+        transactionDate: String,
+        notes: String,
+        staffMember: String,
+        onSaved: (CrmRecord) -> Unit = {}
+    ) {
+        if (_photoClosedState.value.isSaving) return
+        viewModelScope.launch {
+            _photoClosedState.value = _photoClosedState.value.copy(
+                isSaving = true,
+                saveError = null
+            )
+            val prepared = _photoClosedState.value.preparedPhoto
+            val res = repository.savePhotoClosedBusiness(
+                customerName = customerName,
+                phone = phone,
+                company = company,
+                branch = branch,
+                itemType = itemType,
+                jewelleryDetails = jewelleryDetails,
+                weightGrams = weightGrams,
+                goldPurity = goldPurity,
+                pricePerGram = pricePerGram,
+                totalAmountLkr = totalAmountLkr,
+                transactionDate = transactionDate,
+                notes = notes,
+                staffMember = staffMember,
+                jpegBytes = prepared?.jpegBytes,
+                photoSha256 = prepared?.sha256Hex.orEmpty()
+            )
+            res.onSuccess { saved ->
+                closeDuplicateOpenFollowUps(saved.record)
+                _photoClosedState.value = PhotoClosedUiState()
+                val msg = when {
+                    saved.saveOutcome != SaveOutcome.SYNCED ->
+                        "Closed Business saved offline — will sync when online"
+                    saved.slipUploadResult.uploadedToFirebaseStorage ->
+                        "Closed Business & private slip photo saved to Firebase!"
+                    prepared != null ->
+                        "Closed Business saved to Firebase! (Slip stored privately on device)"
+                    else ->
+                        "Closed Business saved to Firebase!"
+                }
+                _snackbarEvents.tryEmit(msg)
+                onSaved(saved.record)
+            }.onFailure { err ->
+                val msg = err.message ?: "Unable to save Closed Business"
+                _photoClosedState.value = _photoClosedState.value.copy(
+                    isSaving = false,
+                    saveError = msg
+                )
+                _snackbarEvents.tryEmit(msg)
+            }
+        }
+    }
+
+    fun openSlipPhotoViewer(record: CrmRecord) {
+        viewModelScope.launch {
+            _slipPhotoViewer.value = SlipPhotoViewerState.Loading(record)
+            val bytesRes = repository.loadAuthorizedRecordPhoto(record)
+            bytesRes.onSuccess { bytes ->
+                val bmp = withContext(Dispatchers.IO) {
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+                if (bmp != null) {
+                    _slipPhotoViewer.value = SlipPhotoViewerState.Loaded(record, bmp)
+                } else {
+                    _slipPhotoViewer.value = SlipPhotoViewerState.Error(record, "Unable to decode stored slip image.")
+                }
+            }.onFailure { err ->
+                _slipPhotoViewer.value = SlipPhotoViewerState.Error(
+                    record,
+                    err.message ?: "Unable to open private slip photo."
+                )
+            }
+        }
+    }
+
+    fun closeSlipPhotoViewer() {
+        _slipPhotoViewer.value = SlipPhotoViewerState.Closed
     }
 
     private fun emitOutcomeSnackbar(outcome: SaveOutcome, customSyncMsg: String = "Saved & synced") {

@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,16 +28,9 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,20 +39,19 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,24 +59,39 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import com.example.callcrm.data.CrmRepository
+import com.example.R
+import com.example.callcrm.model.AuthSessionState
+import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
+import com.example.callcrm.model.CrmUserRole
+import com.example.callcrm.ui.components.CustomDateRangePickerModal
+import com.example.callcrm.ui.components.LuxuryBlue
+import com.example.callcrm.ui.components.LuxuryCompanyBreakdownCard
+import com.example.callcrm.ui.components.LuxuryEmerald
+import com.example.callcrm.ui.components.LuxuryObsidianCardBg
+import com.example.callcrm.ui.components.LuxuryOrange
+import com.example.callcrm.ui.components.LuxuryRoseRed
+import com.example.callcrm.ui.components.LuxuryStatGridCard
+import com.example.callcrm.ui.components.OverallSnapshotKpiCard
+import com.example.callcrm.ui.components.RanLankaSummaryHeroHeader
+import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
+import com.example.callcrm.ui.components.SummarySectionHeader
 import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonDark
 import com.example.callcrm.ui.theme.MaroonPrimary
-import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
-import com.example.callcrm.ui.theme.StatusRed
 import com.example.callcrm.util.FormatUtils
 import com.example.callcrm.util.SummaryPdfExporter
 import com.example.callcrm.util.SummaryPeriod
@@ -90,9 +99,6 @@ import com.example.callcrm.util.SummaryReportCalculator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -100,25 +106,127 @@ fun SummaryScreen(
     records: List<CrmRecord>,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    accessControl: CrmAccessControlConfig = CrmAccessControlConfig(),
+    authSession: AuthSessionState = AuthSessionState(),
+    onSelectNonAdminRole: (CrmUserRole) -> Unit = {},
+    onSignInAdmin: (email: String, password: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = remember { FormatUtils.todayDate() }
+    val activeRole = authSession.effectiveRole
+
     var selectedDate by remember { mutableStateOf(today) }
-    var selectedPeriod by remember { mutableStateOf(SummaryPeriod.DAILY) }
+    var selectedPeriod by remember { mutableStateOf(SummaryPeriod.TODAY) }
+    var customStartDate by remember { mutableStateOf(today) }
+    var customEndDate by remember { mutableStateOf(today) }
     var selectedCompanies by remember { mutableStateOf<Set<String>>(emptySet()) }
     var customHeader by remember { mutableStateOf("") }
-    var showDatePicker by remember { mutableStateOf(false) }
+
+    // Independent Special Item Calls filter synced whenever main filter changes
+    var specialPeriod by remember { mutableStateOf(SummaryPeriod.TODAY) }
+    var specialAnchorDate by remember { mutableStateOf(today) }
+    var specialCustomStart by remember { mutableStateOf(today) }
+    var specialCustomEnd by remember { mutableStateOf(today) }
+
+    var snapshotAllTime by remember { mutableStateOf(true) }
+    var showMainDatePicker by remember { mutableStateOf(false) }
+    var showMainRangePicker by remember { mutableStateOf(false) }
+    var showSpecialCustomDatePicker by remember { mutableStateOf(false) }
+    var showRoleSwitcher by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
 
-    val summary = remember(records, selectedDate, selectedPeriod, selectedCompanies) {
-        SummaryReportCalculator.calculate(
+    LaunchedEffect(selectedPeriod, selectedDate, customStartDate, customEndDate) {
+        specialPeriod = selectedPeriod
+        specialAnchorDate = selectedDate
+        specialCustomStart = customStartDate
+        specialCustomEnd = customEndDate
+    }
+
+    val visibleCompanyNames = remember(accessControl, activeRole) {
+        accessControl.companiesForRole(activeRole)
+    }
+
+    val roleScopedRecords = remember(records, activeRole, accessControl) {
+        SummaryReportCalculator.filterRecordsByRoleCompanies(
             records = records,
+            role = activeRole,
+            accessControl = accessControl
+        )
+    }
+
+    // Clear selected company chips if role changed and removed that company
+    LaunchedEffect(visibleCompanyNames) {
+        selectedCompanies = selectedCompanies.filter { sel ->
+            visibleCompanyNames.any { it.equals(sel, ignoreCase = true) }
+        }.toSet()
+    }
+
+    val summary = remember(
+        roleScopedRecords,
+        selectedDate,
+        selectedPeriod,
+        customStartDate,
+        customEndDate,
+        selectedCompanies,
+        visibleCompanyNames
+    ) {
+        SummaryReportCalculator.calculate(
+            records = roleScopedRecords,
             selectedDate = selectedDate,
             period = selectedPeriod,
-            selectedCompanyCodes = selectedCompanies
+            selectedCompanyCodes = selectedCompanies,
+            customStartDate = customStartDate,
+            customEndDate = customEndDate,
+            configuredCompanies = visibleCompanyNames
         )
+    }
+
+    val specialItems = remember(
+        roleScopedRecords,
+        specialAnchorDate,
+        specialPeriod,
+        specialCustomStart,
+        specialCustomEnd,
+        selectedCompanies
+    ) {
+        SummaryReportCalculator.calculateSpecialItems(
+            records = roleScopedRecords,
+            selectedDate = specialAnchorDate,
+            period = specialPeriod,
+            selectedCompanyCodes = selectedCompanies,
+            customStartDate = specialCustomStart,
+            customEndDate = specialCustomEnd
+        )
+    }
+
+    val overallSnapshot = remember(roleScopedRecords, summary, snapshotAllTime) {
+        SummaryReportCalculator.calculateOverallSnapshot(
+            records = roleScopedRecords,
+            summaryForFiltered = summary,
+            allTime = snapshotAllTime
+        )
+    }
+
+    val periodDisplay = remember(summary, today) {
+        when {
+            summary.period == SummaryPeriod.TODAY && summary.startDate == today -> "${summary.startDate} (Today)"
+            summary.period == SummaryPeriod.YESTERDAY -> "${summary.startDate} (Yesterday)"
+            summary.startDate == summary.endDate -> summary.startDate
+            summary.period == SummaryPeriod.THIS_MONTH -> FormatUtils.formatMonthLabel(summary.startDate)
+            else -> "${summary.startDate} to ${summary.endDate}"
+        }
+    }
+
+    val specialRangeDisplay = remember(specialItems, today) {
+        when {
+            specialItems.startDate == today && specialItems.endDate == today -> "${specialItems.startDate} (Today)"
+            specialItems.startDate == specialItems.endDate -> specialItems.startDate
+            else -> "${specialItems.startDate} to ${specialItems.endDate}"
+        }
     }
 
     val effectiveHeader = remember(summary, customHeader) {
@@ -132,660 +240,766 @@ fun SummaryScreen(
         }
     }
 
-    val periodDisplay = remember(summary, today) {
-        when (summary.period) {
-            SummaryPeriod.DAILY -> if (summary.date == today) "${summary.date} (Today)" else summary.date
-            SummaryPeriod.WEEKLY -> "${summary.startDate} to ${summary.endDate}"
-            SummaryPeriod.MONTHLY -> FormatUtils.formatMonthLabel(summary.date)
-        }
-    }
-
-    val allTimeClosed = remember(records) { records.count { it.isClosedBusiness() } }
-    val allTimeValue = remember(records) { records.filter { it.isClosedBusiness() }.sumOf { it.dealValue } }
-    val regularCount = remember(records) { CrmRepository.regularPhoneKeys(records).size }
-
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Subtle Ran Lanka Watermark Logo centered behind dashboard
+        Image(
+            painter = painterResource(id = R.drawable.img_ran_lanka_logo_1797593008386),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .size(280.dp)
+                .align(Alignment.Center)
+                .alpha(0.055f)
+        )
+
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
         ) {
-            Text(
-                text = "📊 Summary & Reports",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-
-            // Period Selector: Daily / Weekly / Monthly
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SummaryPeriod.entries.forEachIndexed { idx, period ->
-                    SegmentedButton(
-                        selected = selectedPeriod == period,
-                        onClick = { selectedPeriod = period },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = SummaryPeriod.entries.size),
-                        modifier = Modifier.testTag("summary_period_${period.name.lowercase()}")
-                    ) {
-                        Text(period.label)
-                    }
-                }
-            }
-
-            // Selected Date / Range Selector Bar
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .align(Alignment.TopCenter)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    IconButton(
-                        onClick = {
-                            selectedDate = when (selectedPeriod) {
-                                SummaryPeriod.DAILY -> FormatUtils.shiftDate(selectedDate, -1)
-                                SummaryPeriod.WEEKLY -> FormatUtils.shiftDate(selectedDate, -7)
-                                SummaryPeriod.MONTHLY -> FormatUtils.shiftMonth(selectedDate, -1)
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = "Previous period"
-                        )
-                    }
+                // Branded Hero Banner + Role Badge
+                RanLankaSummaryHeroHeader(
+                    periodDisplay = periodDisplay,
+                    dealTotalLkr = summary.dealTotalLkr,
+                    closedDealsCount = summary.closedBusinessCount,
+                    totalWeightGrams = summary.totalWeightGrams,
+                    activeRole = activeRole,
+                    onOpenRoleSwitcher = { showRoleSwitcher = true }
+                )
 
-                    Surface(
-                        onClick = { showDatePicker = true },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.testTag("summary_date_selector")
+                // Top Date-Filter Bar (Today, Yesterday, This Week, This Month, Custom Date Range)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = LuxuryObsidianCardBg,
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CalendarToday,
-                                contentDescription = "Pick summary date",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
+                            Text(
+                                text = "📅 Filter Period (Asia/Colombo)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = GoldBright
                             )
                             Text(
-                                text = periodDisplay,
-                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                text = "${summary.totalCalls} calls • ${summary.closedUniqueCustomersCount} closed",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = Color.White.copy(alpha = 0.72f)
                             )
                         }
-                    }
 
-                    IconButton(
-                        onClick = {
-                            selectedDate = when (selectedPeriod) {
-                                SummaryPeriod.DAILY -> FormatUtils.shiftDate(selectedDate, 1)
-                                SummaryPeriod.WEEKLY -> FormatUtils.shiftDate(selectedDate, 7)
-                                SummaryPeriod.MONTHLY -> FormatUtils.shiftMonth(selectedDate, 1)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                SummaryPeriod.TODAY to "Today",
+                                SummaryPeriod.YESTERDAY to "Yesterday",
+                                SummaryPeriod.THIS_WEEK to "This Week",
+                                SummaryPeriod.THIS_MONTH to "This Month",
+                                SummaryPeriod.CUSTOM_RANGE to "Custom Range"
+                            ).forEach { (period, label) ->
+                                val isSelected = selectedPeriod == period
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        if (period == SummaryPeriod.CUSTOM_RANGE) {
+                                            selectedPeriod = SummaryPeriod.CUSTOM_RANGE
+                                            showMainRangePicker = true
+                                        } else {
+                                            selectedDate = today
+                                            selectedPeriod = period
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaroonPrimary,
+                                        selectedLabelColor = GoldBright,
+                                        containerColor = Color.White.copy(alpha = 0.07f),
+                                        labelColor = Color.White.copy(alpha = 0.85f)
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = isSelected,
+                                        borderColor = Color.White.copy(alpha = 0.16f),
+                                        selectedBorderColor = GoldBright
+                                    ),
+                                    modifier = Modifier.testTag("summary_period_${period.name.lowercase()}")
+                                )
                             }
                         }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Next period"
-                        )
-                    }
-                }
-            }
 
-            // Company Filter + Editable Report Header Card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Company Filter & Report Header",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (selectedCompanies.isNotEmpty() || customHeader.isNotBlank()) {
-                            TextButton(
-                                onClick = {
-                                    selectedCompanies = emptySet()
-                                    customHeader = ""
-                                }
-                            ) {
-                                Text("Reset")
-                            }
-                        }
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedCompanies.isEmpty(),
-                            onClick = { selectedCompanies = emptySet() },
-                            label = { Text("All") },
-                            modifier = Modifier.testTag("summary_company_all")
-                        )
-                        FormatUtils.REPORT_COMPANY_CODES.forEach { code ->
-                            val isSelected = code in selectedCompanies
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    selectedCompanies = if (isSelected) {
-                                        selectedCompanies - code
-                                    } else {
-                                        selectedCompanies + code
-                                    }
-                                },
-                                label = { Text(code) },
-                                modifier = Modifier.testTag("summary_company_$code")
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = customHeader,
-                        onValueChange = { customHeader = FormatUtils.capitalizeFirst(it) },
-                        label = { Text("Custom Report Header (optional)") },
-                        placeholder = { Text(effectiveHeader) },
-                        trailingIcon = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             IconButton(
                                 onClick = {
-                                    customHeader = SummaryReportCalculator.defaultHeaderText(
-                                        period = summary.period,
-                                        startDate = summary.startDate,
-                                        endDate = summary.endDate,
-                                        selectedCompanies = summary.selectedCompanies
-                                    )
+                                    when (selectedPeriod) {
+                                        SummaryPeriod.TODAY, SummaryPeriod.YESTERDAY -> {
+                                            selectedPeriod = SummaryPeriod.TODAY
+                                            selectedDate = FormatUtils.shiftDate(summary.startDate, -1)
+                                        }
+                                        SummaryPeriod.THIS_WEEK -> selectedDate = FormatUtils.shiftDate(selectedDate, -7)
+                                        SummaryPeriod.THIS_MONTH -> selectedDate = FormatUtils.shiftMonth(selectedDate, -1)
+                                        SummaryPeriod.CUSTOM_RANGE -> {
+                                            customStartDate = FormatUtils.shiftDate(customStartDate, -1)
+                                            customEndDate = FormatUtils.shiftDate(customEndDate, -1)
+                                        }
+                                    }
                                 }
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoFixHigh,
-                                    contentDescription = "Auto-fill header with selected companies"
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                    contentDescription = "Previous period",
+                                    tint = GoldBright
                                 )
                             }
-                        },
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("summary_custom_header_input")
-                    )
 
-                    if (selectedCompanies.isNotEmpty()) {
-                        Text(
-                            text = "Showing stats ONLY for: ${selectedCompanies.joinToString(", ")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StatusBlue,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-
-            // Hero Deal Total Banner
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(MaroonPrimary, MaroonDark)
-                        )
-                    )
-                    .padding(20.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Payments,
-                            contentDescription = null,
-                            tint = GoldAccent
-                        )
-                        Text(
-                            text = "Deal Total ($periodDisplay)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                    Text(
-                        text = FormatUtils.formatLkr(summary.dealTotalLkr),
-                        style = MaterialTheme.typography.displaySmall.copy(fontFamily = JetBrainsMono),
-                        color = GoldAccent,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${summary.closedBusinessCount} closed business • ${FormatUtils.formatWeight(summary.totalWeightGrams)} gold purchased",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.8f)
-                    )
-                }
-            }
-
-            // KPI Grid
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                KpiCard(
-                    title = "Total Calls",
-                    value = summary.totalCalls.toString(),
-                    icon = Icons.Rounded.Call,
-                    tint = MaroonPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                KpiCard(
-                    title = "Closed Business",
-                    value = summary.closedBusinessCount.toString(),
-                    icon = Icons.Rounded.CheckCircle,
-                    tint = StatusGreen,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                KpiCard(
-                    title = "Positive Calls",
-                    value = summary.positiveCalls.toString(),
-                    icon = Icons.Rounded.ThumbUp,
-                    tint = StatusGreen,
-                    modifier = Modifier.weight(1f)
-                )
-                KpiCard(
-                    title = "Negative / Other Calls",
-                    value = summary.negativeCalls.toString(),
-                    icon = Icons.Rounded.ThumbDown,
-                    tint = StatusRed,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                KpiCard(
-                    title = "Visited Only",
-                    value = summary.visitedOnlyCount.toString(),
-                    icon = Icons.Rounded.Storefront,
-                    tint = GoldAccent,
-                    modifier = Modifier.weight(1f)
-                )
-                KpiCard(
-                    title = "Follow-Ups",
-                    value = summary.followUpTotalCount.toString(),
-                    icon = Icons.Rounded.Star,
-                    tint = StatusBlue,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Copy WhatsApp Report Button
-            Button(
-                onClick = {
-                    val reportText = SummaryReportCalculator.buildWhatsAppReport(summary, customHeader)
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("CallCRM WhatsApp Summary", reportText))
-                    onShowMessage("WhatsApp report copied ($periodDisplay)")
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("copy_whatsapp_report_button")
-            ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null)
-                Text("  Copy WhatsApp Report", fontWeight = FontWeight.Bold)
-            }
-
-            // Download / Share PDF Report Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    enabled = !isExporting,
-                    onClick = {
-                        isExporting = true
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                SummaryPdfExporter.exportDailySummaryPdf(context, summary, customHeader)
-                            }
-                            isExporting = false
-                            res.onSuccess { export ->
-                                val msg = if (export.savedToDownloads) {
-                                    "Saved PDF to Downloads: ${export.fileName}"
-                                } else {
-                                    "Generated report: ${export.fileName}"
+                            Surface(
+                                onClick = {
+                                    if (selectedPeriod == SummaryPeriod.CUSTOM_RANGE) {
+                                        showMainRangePicker = true
+                                    } else {
+                                        showMainDatePicker = true
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaroonPrimary.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                                modifier = Modifier.testTag("summary_date_selector")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarToday,
+                                        contentDescription = "Pick summary date",
+                                        tint = GoldBright,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = periodDisplay,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
                                 }
-                                onShowMessage(msg)
-                            }.onFailure { err ->
-                                onShowMessage("Export failed: ${err.message ?: "unknown error"}")
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    when (selectedPeriod) {
+                                        SummaryPeriod.TODAY, SummaryPeriod.YESTERDAY -> {
+                                            selectedPeriod = SummaryPeriod.TODAY
+                                            selectedDate = FormatUtils.shiftDate(summary.startDate, 1)
+                                        }
+                                        SummaryPeriod.THIS_WEEK -> selectedDate = FormatUtils.shiftDate(selectedDate, 7)
+                                        SummaryPeriod.THIS_MONTH -> selectedDate = FormatUtils.shiftMonth(selectedDate, 1)
+                                        SummaryPeriod.CUSTOM_RANGE -> {
+                                            customStartDate = FormatUtils.shiftDate(customStartDate, 1)
+                                            customEndDate = FormatUtils.shiftDate(customEndDate, 1)
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = "Next period",
+                                    tint = GoldBright
+                                )
                             }
                         }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .height(50.dp)
-                        .testTag("download_summary_pdf_button")
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null)
-                    Text(
-                        text = if (isExporting) " Exporting..." else " Download PDF",
-                        fontWeight = FontWeight.Bold
-                    )
-                }
 
-                OutlinedButton(
-                    enabled = !isExporting,
-                    onClick = {
-                        isExporting = true
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                SummaryPdfExporter.exportDailySummaryPdf(context, summary, customHeader)
-                            }
-                            isExporting = false
-                            res.onSuccess { export ->
-                                if (export.shareUri != null) {
-                                    SummaryPdfExporter.launchSharePdf(context, export.shareUri, export.fileName)
+                        // Company filter chips (scoped strictly to assigned companies for current role)
+                        if (visibleCompanyNames.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedCompanies.isEmpty(),
+                                    onClick = { selectedCompanies = emptySet() },
+                                    label = { Text("All (${visibleCompanyNames.size})") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = GoldAccent,
+                                        selectedLabelColor = Color.Black,
+                                        containerColor = Color.White.copy(alpha = 0.06f),
+                                        labelColor = Color.White.copy(alpha = 0.8f)
+                                    ),
+                                    modifier = Modifier.testTag("summary_company_all")
+                                )
+                                visibleCompanyNames.forEach { companyName ->
+                                    val code = FormatUtils.extractCompanyCode(companyName)
+                                    val isSelected = companyName in selectedCompanies
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            selectedCompanies = if (isSelected) {
+                                                selectedCompanies - companyName
+                                            } else {
+                                                selectedCompanies + companyName
+                                            }
+                                        },
+                                        label = { Text(code) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = GoldAccent,
+                                            selectedLabelColor = Color.Black,
+                                            containerColor = Color.White.copy(alpha = 0.06f),
+                                            labelColor = Color.White.copy(alpha = 0.8f)
+                                        ),
+                                        modifier = Modifier.testTag("summary_company_$code")
+                                    )
                                 }
-                            }.onFailure { err ->
-                                onShowMessage("Share failed: ${err.message ?: "unknown error"}")
                             }
                         }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .testTag("share_summary_pdf_button")
-                ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null)
-                    Text(" Share")
-                }
-            }
-
-            // Positive Calls Breakdown
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "✅ Positive Calls Breakdown (${summary.positiveCalls})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    StatLineRow("Price asking", "${summary.priceAskingCount}")
-                    StatLineRow("Appointment / Will Come", "${summary.appointmentWillComeCount}")
-                    StatLineRow("Watch", "${summary.watchCount}")
-                    StatLineRow("Silver", "${summary.silverCount}")
-                    StatLineRow("Coin Buy", "${summary.coinBuyCount}")
-                    StatLineRow("Coin Sell", "${summary.coinSellCount}")
-                    StatLineRow("Broken Jewellery", "${summary.brokenJewelleryCount}")
-                    StatLineRow("Jewellery Availability Check", "${summary.jewelleryAvailabilityCount}")
-                    if (summary.otherPositiveCount > 0) {
-                        StatLineRow("Other Positive", "${summary.otherPositiveCount}")
                     }
                 }
-            }
 
-            // Negative / Other Calls Breakdown
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "📋 Negative / Other Calls Breakdown (${summary.negativeCalls})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    StatLineRow("Long distance", "${summary.longDistanceCount}")
-                    StatLineRow("Money ex", "${summary.moneyExCount}")
-                    StatLineRow("Testing report", "${summary.testingReportCount}")
-                    StatLineRow("Wrong", "${summary.wrongCount}")
-                    StatLineRow("Gem", "${summary.gemCount}")
-                    StatLineRow("Pawn", "${summary.pawnCount}")
-                    StatLineRow("Diamond only", "${summary.diamondOnlyCount}")
-                    if (summary.otherNegativeCount > 0) {
-                        StatLineRow("Other / Legacy", "${summary.otherNegativeCount}")
-                    }
-                }
-            }
-
-            // Special Inquiries Card (Watch, Silver, Coin Buy, Coin Sell, Diamond, Gem)
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "💎 Special Item Calls ($periodDisplay)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    StatLineRow("Watch Calls", "${summary.watchCount}")
-                    StatLineRow("Silver Calls", "${summary.silverCount}")
-                    StatLineRow("Coin Buy Calls", "${summary.coinBuyCount}")
-                    StatLineRow("Coin Sell Calls", "${summary.coinSellCount}")
-                    StatLineRow("Broken Jewellery Calls", "${summary.brokenJewelleryCount}")
-                    StatLineRow("Jewellery Availability Check", "${summary.jewelleryAvailabilityCount}")
-                    StatLineRow("Diamond Calls", "${summary.diamondOnlyCount}")
-                    StatLineRow("Gem Calls", "${summary.gemCount}")
-                }
-            }
-
-            // Follow-Up Customers Outcomes Card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "📌 Follow-Up Customers Outcomes (${summary.followUpTotalCount})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    StatLineRow("Closed Business", "${summary.followUpClosedCount}")
-                    StatLineRow("Visited Only", "${summary.followUpVisitedOnlyCount}")
-                    StatLineRow("Not Visited / Not Answer", "${summary.followUpNotVisitedNoAnswerCount}")
-                    StatLineRow("Rescheduled", "${summary.followUpRescheduledCount}")
-                    StatLineRow("Pending Follow-Up", "${summary.followUpPendingCount}")
-                }
-            }
-
-            // Closed Customers Tier Breakdown Card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "🤝 Closed Customers Breakdown (${summary.closedBusinessCount})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    StatLineRow("Total Closed Customers", "${summary.closedBusinessCount}")
-                    StatLineRow("Regular Customers (Repeat Closed)", "${summary.closedRegularCustomerCount}")
-                    StatLineRow("Regular Callers (Prior Calls)", "${summary.closedRegularCallerCount}")
-                    StatLineRow("New Customers (First Time)", "${summary.closedNewCustomerCount}")
-                }
-            }
-
-            if (summary.byCompany.isNotEmpty()) {
+                // Report Export & Custom Header Card
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "🏢 Breakdown by Company ($periodDisplay)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                        OutlinedTextField(
+                            value = customHeader,
+                            onValueChange = { customHeader = FormatUtils.capitalizeFirst(it) },
+                            label = { Text("Report Title Header (PDF / WhatsApp)") },
+                            placeholder = { Text(effectiveHeader) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        customHeader = SummaryReportCalculator.defaultHeaderText(
+                                            period = summary.period,
+                                            startDate = summary.startDate,
+                                            endDate = summary.endDate,
+                                            selectedCompanies = summary.selectedCompanies
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoFixHigh,
+                                        contentDescription = "Auto-fill header"
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("summary_custom_header_input")
                         )
-                        summary.byCompany.forEach { (company, count) ->
-                            StatLineRow(company, "$count")
-                        }
-                    }
-                }
-            }
 
-            if (summary.byBranch.isNotEmpty()) {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "📍 Breakdown by Branch ($periodDisplay)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        summary.byBranch.forEach { (branch, count) ->
-                            StatLineRow(branch, "$count")
-                        }
-                    }
-                }
-            }
-
-            // Overall CRM Snapshot
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "🏆 Overall CRM Snapshot",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    StatLineRow("Total CRM Records", "${records.size}")
-                    StatLineRow("All-Time Closed Business", "$allTimeClosed")
-                    StatLineRow("All-Time Deal Volume", FormatUtils.formatLkr(allTimeValue))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = GoldAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text("Regular Customers (2+ Closed)", style = MaterialTheme.typography.bodyMedium)
+                            Button(
+                                onClick = {
+                                    val reportText = SummaryReportCalculator.buildWhatsAppReport(
+                                        summary = summary,
+                                        specialItems = specialItems,
+                                        overallSnapshot = overallSnapshot,
+                                        customHeader = customHeader
+                                    )
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Ran Lanka CRM Summary", reportText))
+                                    onShowMessage("WhatsApp report copied ($periodDisplay)")
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("copy_whatsapp_report_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(" WhatsApp", fontWeight = FontWeight.Bold)
+                            }
+
+                            Button(
+                                enabled = !isExporting,
+                                onClick = {
+                                    isExporting = true
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            SummaryPdfExporter.exportDailySummaryPdf(
+                                                context = context,
+                                                summary = summary,
+                                                specialItems = specialItems,
+                                                overallSnapshot = overallSnapshot,
+                                                roleLabel = activeRole.displayName,
+                                                customHeader = customHeader
+                                            )
+                                        }
+                                        isExporting = false
+                                        res.onSuccess { export ->
+                                            val msg = if (export.savedToDownloads) {
+                                                "Saved PDF to Downloads: ${export.fileName}"
+                                            } else {
+                                                "Generated PDF: ${export.fileName}"
+                                            }
+                                            onShowMessage(msg)
+                                        }.onFailure { err ->
+                                            onShowMessage("Export failed: ${err.message ?: "unknown error"}")
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaroonPrimary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("download_summary_pdf_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = if (isExporting) " ..." else " PDF",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            OutlinedButton(
+                                enabled = !isExporting,
+                                onClick = {
+                                    isExporting = true
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            SummaryPdfExporter.exportDailySummaryPdf(
+                                                context = context,
+                                                summary = summary,
+                                                specialItems = specialItems,
+                                                overallSnapshot = overallSnapshot,
+                                                roleLabel = activeRole.displayName,
+                                                customHeader = customHeader
+                                            )
+                                        }
+                                        isExporting = false
+                                        res.onSuccess { export ->
+                                            if (export.shareUri != null) {
+                                                SummaryPdfExporter.launchSharePdf(context, export.shareUri, export.fileName)
+                                            }
+                                        }.onFailure { err ->
+                                            onShowMessage("Share failed: ${err.message ?: "unknown error"}")
+                                        }
+                                    }
+                                },
+                                border = BorderStroke(1.dp, GoldAccent),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("share_summary_pdf_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = "Share PDF", tint = GoldAccent)
+                            }
                         }
+                    }
+                }
+
+                // =========================================================================
+                // SECTION 2: 🟢 Positive Calls Breakdown (Exact 8 categories)
+                // =========================================================================
+                SummarySectionHeader(
+                    title = "🟢 Positive Calls Breakdown",
+                    subtitle = "Individual category totals • Never combined",
+                    badgeText = "Total: ${summary.positiveCalls}",
+                    badgeColor = LuxuryEmerald
+                )
+                val positiveGradient = listOf(Color(0xFF0A2E20), Color(0xFF141815))
+                val positiveCards = listOf(
+                    Triple("💰", "Price Asking", "${summary.priceAskingCount}"),
+                    Triple("📅", "Appointment / Will Come", "${summary.appointmentWillComeCount}"),
+                    Triple("⌚", "Watch", "${summary.watchCount}"),
+                    Triple("🥈", "Silver", "${summary.silverCount}"),
+                    Triple("🪙", "Coin Buy", "${summary.coinBuyCount}"),
+                    Triple("🪙", "Coin Sell", "${summary.coinSellCount}"),
+                    Triple("💎", "Jewellery Availability Check", "${summary.jewelleryAvailabilityCount}"),
+                    Triple("✨", "Other Positive", "${summary.otherPositiveCount}")
+                )
+                StatGrid2Cols(
+                    items = positiveCards,
+                    accentColor = LuxuryEmerald,
+                    containerGradient = positiveGradient
+                )
+
+                // =========================================================================
+                // SECTION 3: 🔴 Negative / Other Calls Breakdown
+                // =========================================================================
+                SummarySectionHeader(
+                    title = "🔴 Negative / Other Calls Breakdown",
+                    subtitle = "Each call counted strictly once",
+                    badgeText = "Total: ${summary.negativeCalls}",
+                    badgeColor = LuxuryRoseRed
+                )
+                val negativeGradient = listOf(Color(0xFF3A0C18), Color(0xFF180C11))
+                val negativeCards = listOf(
+                    Triple("📍", "Long Distance", "${summary.longDistanceCount}"),
+                    Triple("💵", "Moneyex", "${summary.moneyExCount}"),
+                    Triple("📄", "Testing Report", "${summary.testingReportCount}"),
+                    Triple("❌", "Wrong", "${summary.wrongCount}"),
+                    Triple("💎", "Gem", "${summary.gemCount}"),
+                    Triple("🏦", "Pawn", "${summary.pawnCount}"),
+                    Triple("💠", "Diamond Only", "${summary.diamondOnlyCount}"),
+                    Triple("🔴", "Total Negative / Other", "${summary.negativeCalls}")
+                )
+                StatGrid2Cols(
+                    items = negativeCards,
+                    accentColor = LuxuryRoseRed,
+                    containerGradient = negativeGradient
+                )
+
+                // =========================================================================
+                // SECTION 4: 💎 Special Item Calls (With own Today/Yesterday/Week/Month/Custom filter)
+                // =========================================================================
+                SummarySectionHeader(
+                    title = "💎 Special Item Calls",
+                    subtitle = "Report Date: $specialRangeDisplay",
+                    badgeText = "Total: ${specialItems.totalSpecialCalls}",
+                    badgeColor = GoldBright
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = LuxuryObsidianCardBg,
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FlowRow(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            SummaryPeriod.TODAY to "Today",
+                            SummaryPeriod.YESTERDAY to "Yesterday",
+                            SummaryPeriod.THIS_WEEK to "This Week",
+                            SummaryPeriod.THIS_MONTH to "This Month",
+                            SummaryPeriod.CUSTOM_RANGE to "Custom Date"
+                        ).forEach { (p, lbl) ->
+                            val active = specialPeriod == p
+                            FilterChip(
+                                selected = active,
+                                onClick = {
+                                    if (p == SummaryPeriod.CUSTOM_RANGE) {
+                                        specialPeriod = SummaryPeriod.CUSTOM_RANGE
+                                        showSpecialCustomDatePicker = true
+                                    } else {
+                                        specialAnchorDate = today
+                                        specialPeriod = p
+                                    }
+                                },
+                                label = { Text(lbl) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = GoldAccent,
+                                    selectedLabelColor = Color.Black,
+                                    containerColor = Color.White.copy(alpha = 0.06f),
+                                    labelColor = Color.White.copy(alpha = 0.85f)
+                                ),
+                                modifier = Modifier.testTag("special_filter_${p.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+                val specialGradient = listOf(Color(0xFF2F0823), LuxuryObsidianCardBg)
+                val specialCards = listOf(
+                    Triple("⌚", "Watch Calls", "${specialItems.watchCalls}"),
+                    Triple("🥈", "Silver Calls", "${specialItems.silverCalls}"),
+                    Triple("🪙", "Coin Buy Calls", "${specialItems.coinBuyCalls}"),
+                    Triple("🪙", "Coin Sell Calls", "${specialItems.coinSellCalls}"),
+                    Triple("💎", "Jewellery Availability Check", "${specialItems.jewelleryAvailabilityCalls}"),
+                    Triple("💠", "Diamond Calls", "${specialItems.diamondCalls}"),
+                    Triple("✨", "Gem Calls", "${specialItems.gemCalls}")
+                )
+                StatGrid2Cols(
+                    items = specialCards,
+                    accentColor = GoldBright,
+                    containerGradient = specialGradient
+                )
+
+                // =========================================================================
+                // SECTION 5: 🔄 Follow-Up Customers Outcomes
+                // =========================================================================
+                SummarySectionHeader(
+                    title = "🔄 Follow-Up Customers Outcomes",
+                    subtitle = "Period: $periodDisplay",
+                    badgeText = "Total: ${summary.followUpTotalCount}",
+                    badgeColor = GoldBright
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LuxuryStatGridCard(
+                        emoji = "🟢",
+                        label = "Closed Business",
+                        countText = "${summary.followUpClosedCount}",
+                        accentColor = LuxuryEmerald,
+                        containerGradient = listOf(Color(0xFF0A2E20), Color(0xFF121814)),
+                        modifier = Modifier.weight(1f)
+                    )
+                    LuxuryStatGridCard(
+                        emoji = "🏬",
+                        label = "Visited Only",
+                        countText = "${summary.followUpVisitedOnlyCount}",
+                        accentColor = LuxuryBlue,
+                        containerGradient = listOf(Color(0xFF0F2142), Color(0xFF111520)),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LuxuryStatGridCard(
+                        emoji = "📞",
+                        label = "Not Visited / Not Answer",
+                        countText = "${summary.followUpNotVisitedNoAnswerCount}",
+                        accentColor = LuxuryRoseRed,
+                        containerGradient = listOf(Color(0xFF3A0C18), Color(0xFF180C11)),
+                        modifier = Modifier.weight(1f)
+                    )
+                    LuxuryStatGridCard(
+                        emoji = "📅",
+                        label = "Rescheduled",
+                        countText = "${summary.followUpRescheduledCount}",
+                        accentColor = LuxuryOrange,
+                        containerGradient = listOf(Color(0xFF3D1A08), Color(0xFF1A120C)),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                LuxuryStatGridCard(
+                    emoji = "⏳",
+                    label = "Pending Follow-Up",
+                    countText = "${summary.followUpPendingCount}",
+                    accentColor = GoldBright,
+                    containerGradient = listOf(Color(0xFF382906), LuxuryObsidianCardBg),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // =========================================================================
+                // SECTION 6: 🏆 Closed Customers Breakdown (Unique customers)
+                // =========================================================================
+                SummarySectionHeader(
+                    title = "🏆 Closed Customers Breakdown",
+                    subtitle = "Unique customers without duplicate counting",
+                    badgeText = "Unique: ${summary.closedUniqueCustomersCount}",
+                    badgeColor = GoldBright
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LuxuryStatGridCard(
+                        emoji = "👑",
+                        label = "Total Closed Customers",
+                        countText = "${summary.closedUniqueCustomersCount}",
+                        subtitle = "${summary.closedBusinessCount} deals in period",
+                        accentColor = GoldBright,
+                        containerGradient = listOf(Color(0xFF3F0629), LuxuryObsidianCardBg),
+                        modifier = Modifier.weight(1f)
+                    )
+                    LuxuryStatGridCard(
+                        emoji = "🔁",
+                        label = "Regular Customers (Repeat Closed)",
+                        countText = "${summary.closedRegularCustomerCount}",
+                        subtitle = "2+ closed businesses",
+                        accentColor = GoldAccent,
+                        containerGradient = listOf(Color(0xFF342404), LuxuryObsidianCardBg),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LuxuryStatGridCard(
+                        emoji = "📞",
+                        label = "Regular Callers (Prior Calls)",
+                        countText = "${summary.closedRegularCallerCount}",
+                        subtitle = "Prior CRM calls before closing",
+                        accentColor = LuxuryBlue,
+                        containerGradient = listOf(Color(0xFF102243), LuxuryObsidianCardBg),
+                        modifier = Modifier.weight(1f)
+                    )
+                    LuxuryStatGridCard(
+                        emoji = "🆕",
+                        label = "New Customers (First Time)",
+                        countText = "${summary.closedNewCustomerCount}",
+                        subtitle = "1st interaction closed",
+                        accentColor = LuxuryEmerald,
+                        containerGradient = listOf(Color(0xFF0A2E20), LuxuryObsidianCardBg),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // =========================================================================
+                // SECTION 7: 🏢 Breakdown by Company
+                // =========================================================================
+                SummarySectionHeader(
+                    title = "🏢 Breakdown by Company",
+                    subtitle = "Selected Date: $periodDisplay • Role: ${activeRole.displayName}",
+                    badgeText = "${summary.companyBreakdowns.size} companies",
+                    badgeColor = GoldBright
+                )
+                if (summary.companyBreakdowns.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = LuxuryObsidianCardBg,
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
-                            text = "$regularCount",
-                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-                            fontWeight = FontWeight.Bold
+                            text = "No companies assigned to ${activeRole.displayName} yet. Ask Admin to assign companies.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.8f),
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                } else {
+                    summary.companyBreakdowns.forEach { companyStats ->
+                        LuxuryCompanyBreakdownCard(
+                            company = companyStats,
+                            dateLabel = periodDisplay
                         )
                     }
                 }
-            }
 
-            Spacer(Modifier.height(16.dp))
+                // =========================================================================
+                // SECTION 8: 📊 Overall CRM Snapshot (All-Time default + Filtered toggle)
+                // =========================================================================
+                SummarySectionHeader(
+                    title = "📊 Overall CRM Snapshot",
+                    subtitle = if (snapshotAllTime) "All-Time Firebase Totals" else "Filtered Snapshot ($periodDisplay)",
+                    badgeText = if (snapshotAllTime) "All-Time" else "Filtered",
+                    badgeColor = GoldBright
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = snapshotAllTime,
+                        onClick = { snapshotAllTime = true },
+                        label = { Text("All-Time Snapshot") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaroonPrimary,
+                            selectedLabelColor = GoldBright
+                        ),
+                        modifier = Modifier.testTag("snapshot_mode_all_time")
+                    )
+                    FilterChip(
+                        selected = !snapshotAllTime,
+                        onClick = { snapshotAllTime = false },
+                        label = { Text("Filtered Period Snapshot") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaroonPrimary,
+                            selectedLabelColor = GoldBright
+                        ),
+                        modifier = Modifier.testTag("snapshot_mode_filtered")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OverallSnapshotKpiCard(
+                        emoji = "📋",
+                        title = "Total CRM Records",
+                        value = "${overallSnapshot.totalRecords}",
+                        subtitle = if (snapshotAllTime) "Valid Firebase CRM records" else "Records in period",
+                        accent = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OverallSnapshotKpiCard(
+                        emoji = "🏆",
+                        title = if (snapshotAllTime) "All-Time Closed Business" else "Period Closed Business",
+                        value = "${overallSnapshot.closedUniqueCustomers}",
+                        subtitle = "${overallSnapshot.closedDealsCount} closed deals",
+                        accent = LuxuryEmerald,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OverallSnapshotKpiCard(
+                        emoji = "💰",
+                        title = if (snapshotAllTime) "All-Time Deal Volume (LKR)" else "Period Deal Volume (LKR)",
+                        value = FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr),
+                        subtitle = "Actual transaction value",
+                        accent = GoldBright,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OverallSnapshotKpiCard(
+                        emoji = "👑",
+                        title = "Regular Customers (2+ Closed)",
+                        value = "${overallSnapshot.regularCustomersCount}",
+                        subtitle = "Repeat closed customers",
+                        accent = GoldAccent,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(20.dp))
+            }
         }
     }
 
-    if (showDatePicker) {
+    if (showMainDatePicker) {
         val pickerState = rememberDatePickerState()
         DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
+            onDismissRequest = { showMainDatePicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val millis = pickerState.selectedDateMillis
                         if (millis != null) {
-                            selectedDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+                            selectedDate = FormatUtils.formatDateFromMillis(millis)
+                            if (selectedPeriod == SummaryPeriod.YESTERDAY) {
+                                selectedPeriod = SummaryPeriod.TODAY
+                            }
                         }
-                        showDatePicker = false
+                        showMainDatePicker = false
                     }
                 ) {
                     Text("Select")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
+                TextButton(onClick = { showMainDatePicker = false }) {
                     Text("Cancel")
                 }
             }
@@ -793,67 +1007,96 @@ fun SummaryScreen(
             DatePicker(state = pickerState)
         }
     }
+
+    if (showMainRangePicker) {
+        CustomDateRangePickerModal(
+            onDismiss = { showMainRangePicker = false },
+            onRangeSelected = { s, e ->
+                customStartDate = s
+                customEndDate = e
+                selectedPeriod = SummaryPeriod.CUSTOM_RANGE
+            }
+        )
+    }
+
+    if (showSpecialCustomDatePicker) {
+        CustomDateRangePickerModal(
+            onDismiss = { showSpecialCustomDatePicker = false },
+            onRangeSelected = { s, e ->
+                specialCustomStart = s
+                specialCustomEnd = e
+                specialPeriod = SummaryPeriod.CUSTOM_RANGE
+            }
+        )
+    }
+
+    if (showRoleSwitcher) {
+        RoleSwitcherAndAdminLoginDialog(
+            authSession = authSession,
+            accessControl = accessControl,
+            onDismiss = { showRoleSwitcher = false },
+            onSelectNonAdminRole = onSelectNonAdminRole,
+            onSignInAdmin = onSignInAdmin
+        )
+    }
 }
 
 @Composable
-private fun KpiCard(
-    title: String,
-    value: String,
-    icon: ImageVector,
-    tint: Color,
-    modifier: Modifier = Modifier
+private fun StatGrid3Rows(
+    items: List<Triple<String, String, String>>,
+    accentColor: Color,
+    containerGradient: List<Color>
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = tint.copy(alpha = 0.14f)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.chunked(3).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.padding(8.dp)
-                )
+                rowItems.forEach { (emoji, label, value) ->
+                    LuxuryStatGridCard(
+                        emoji = emoji,
+                        label = label,
+                        countText = value,
+                        accentColor = accentColor,
+                        containerGradient = containerGradient,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
             }
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
 
 @Composable
-private fun StatLineRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-            fontWeight = FontWeight.Bold
-        )
+private fun StatGrid2Cols(
+    items: List<Triple<String, String, String>>,
+    accentColor: Color,
+    containerGradient: List<Color>
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.chunked(2).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowItems.forEach { (emoji, label, value) ->
+                    LuxuryStatGridCard(
+                        emoji = emoji,
+                        label = label,
+                        countText = value,
+                        accentColor = accentColor,
+                        containerGradient = containerGradient,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
     }
 }

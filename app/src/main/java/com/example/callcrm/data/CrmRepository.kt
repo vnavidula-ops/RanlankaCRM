@@ -6,8 +6,11 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.example.callcrm.model.AppSettingsState
+import com.example.callcrm.model.AuthSessionState
+import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmSharedState
+import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.PendingMutation
 import com.example.callcrm.model.SyncStatusState
@@ -21,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,12 +38,22 @@ enum class SaveOutcome {
     QUEUED_ON_ERROR
 }
 
+data class PhotoClosedSaveResult(
+    val record: CrmRecord,
+    val saveOutcome: SaveOutcome,
+    val slipUploadResult: PrivateSlipUploadResult
+)
+
 class CrmRepository(private val context: Context) {
 
     val preferences = AppPreferences(context)
     private val restClient = FirestoreRestClient()
+    private val authClient = FirebaseAuthRestClient()
+    private val storageClient = FirebaseStorageRestClient()
     private val syncMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val authSessionFlow = preferences.authSessionFlow
 
     private val _sharedState = MutableStateFlow(CrmSharedState())
     val sharedState: StateFlow<CrmSharedState> = _sharedState.asStateFlow()
@@ -305,6 +319,384 @@ class CrmRepository(private val context: Context) {
         preferences.updateSettings(transform)
     }
 
+    suspend fun selectNonAdminRole(role: CrmUserRole) {
+        if (role == CrmUserRole.ADMIN) return
+        preferences.updateAuthSession {
+            it.copy(
+                activeRole = role,
+                adminVerified = false
+            )
+        }
+    }
+
+    suspend fun signInAdmin(email: String, password: String): Result<Unit> = withContext(scope.coroutineContext) {
+        val cleanEmail = email.trim().ifBlank { sharedState.value.accessControl.adminEmail }
+        val settings = preferences.getSettings()
+        val access = sharedState.value.accessControl
+
+        if (!access.adminPasswordChanged) {
+            if (FirebaseAuthRestClient.matchesInitialSetupPassword(password)) {
+                preferences.updateAuthSession {
+                    it.copy(
+                        activeRole = CrmUserRole.ADMIN,
+                        adminVerified = true,
+                        adminEmail = cleanEmail
+                    )
+                }
+                return@withContext Result.success(Unit)
+            }
+            // Also try Firebase Auth in case password was already created on Web or another device
+            val authAttempt = authClient.signInWithPassword(settings.apiKey, cleanEmail, password)
+            if (authAttempt.isSuccess) {
+                val tokens = authAttempt.getOrThrow()
+                preferences.updateAuthSession {
+                    it.copy(
+                        activeRole = CrmUserRole.ADMIN,
+                        adminVerified = true,
+                        adminEmail = tokens.email,
+                        adminIdToken = tokens.idToken,
+                        adminRefreshToken = tokens.refreshToken,
+                        adminLocalId = tokens.localId
+                    )
+                }
+                return@withContext Result.success(Unit)
+            }
+            return@withContext Result.failure(
+                IllegalArgumentException("Incorrect initial Admin password. Enter initial password 123 to set up Firebase Auth.")
+            )
+        }
+
+        val res = authClient.signInWithPassword(settings.apiKey, cleanEmail, password)
+        res.map { tokens ->
+            preferences.updateAuthSession {
+                it.copy(
+                    activeRole = CrmUserRole.ADMIN,
+                    adminVerified = true,
+                    adminEmail = tokens.email,
+                    adminIdToken = tokens.idToken,
+                    adminRefreshToken = tokens.refreshToken,
+                    adminLocalId = tokens.localId
+                )
+            }
+        }
+    }
+
+    suspend fun changeAdminPassword(
+        adminEmailInput: String,
+        currentPassword: String,
+        newPassword: String
+    ): Result<Unit> = withContext(scope.coroutineContext) {
+        val cleanEmail = adminEmailInput.trim().ifBlank { sharedState.value.accessControl.adminEmail }
+        val settings = preferences.getSettings()
+        val currentAccess = sharedState.value.accessControl
+
+        if (newPassword.length < 6) {
+            return@withContext Result.failure(
+                IllegalArgumentException("New password must be at least 6 characters for Firebase Authentication.")
+            )
+        }
+
+        val updatedTokensResult: Result<FirebaseAuthTokens> = if (!currentAccess.adminPasswordChanged) {
+            if (FirebaseAuthRestClient.matchesInitialSetupPassword(currentPassword)) {
+                val signUpRes = authClient.signUpWithPassword(settings.apiKey, cleanEmail, newPassword)
+                if (signUpRes.isSuccess) {
+                    signUpRes
+                } else {
+                    val errText = signUpRes.exceptionOrNull()?.message.orEmpty()
+                    if (errText.contains("already exists", ignoreCase = true)) {
+                        // Try signing in with existing session token if any, otherwise prompt user
+                        val signInTry = authClient.signInWithPassword(settings.apiKey, cleanEmail, currentPassword)
+                        if (signInTry.isSuccess) {
+                            authClient.updatePassword(settings.apiKey, signInTry.getOrThrow().idToken, newPassword)
+                        } else {
+                            signUpRes
+                        }
+                    } else {
+                        signUpRes
+                    }
+                }
+            } else {
+                // Verify against Firebase Auth in case Admin already exists remotely
+                val signInRes = authClient.signInWithPassword(settings.apiKey, cleanEmail, currentPassword)
+                if (signInRes.isSuccess) {
+                    authClient.updatePassword(settings.apiKey, signInRes.getOrThrow().idToken, newPassword)
+                } else {
+                    Result.failure(IllegalArgumentException("Current password is incorrect."))
+                }
+            }
+        } else {
+            val signInRes = authClient.signInWithPassword(settings.apiKey, cleanEmail, currentPassword)
+            if (signInRes.isFailure) {
+                return@withContext Result.failure(
+                    signInRes.exceptionOrNull() ?: IllegalArgumentException("Current password is incorrect.")
+                )
+            }
+            authClient.updatePassword(settings.apiKey, signInRes.getOrThrow().idToken, newPassword)
+        }
+
+        val tokens = updatedTokensResult.getOrElse { return@withContext Result.failure(it) }
+
+        val updatedConfig = currentAccess.copy(
+            adminEmail = tokens.email.ifBlank { cleanEmail },
+            adminPasswordChanged = true,
+            configured = true
+        )
+        saveAccessControlConfig(updatedConfig)
+
+        preferences.updateAuthSession {
+            it.copy(
+                activeRole = CrmUserRole.ADMIN,
+                adminVerified = true,
+                adminEmail = updatedConfig.adminEmail,
+                adminIdToken = tokens.idToken,
+                adminRefreshToken = tokens.refreshToken,
+                adminLocalId = tokens.localId
+            )
+        }
+        Result.success(Unit)
+    }
+
+    suspend fun getValidIdTokenForCurrentSession(): String = withContext(scope.coroutineContext) {
+        val session = authSessionFlow.first()
+        if (session.adminRefreshToken.isNotBlank()) {
+            val apiKey = preferences.getSettings().apiKey
+            val refreshed = authClient.refreshIdToken(apiKey, session.adminRefreshToken)
+            if (refreshed.isSuccess) {
+                val t = refreshed.getOrThrow()
+                if (t.idToken.isNotBlank()) {
+                    preferences.updateAuthSession { cur ->
+                        cur.copy(
+                            adminIdToken = t.idToken,
+                            adminRefreshToken = t.refreshToken.ifBlank { cur.adminRefreshToken },
+                            adminLocalId = t.localId.ifBlank { cur.adminLocalId }
+                        )
+                    }
+                    return@withContext t.idToken
+                }
+            }
+        }
+        session.adminIdToken
+    }
+
+    suspend fun savePhotoClosedBusiness(
+        customerName: String,
+        phone: String,
+        company: String,
+        branch: String,
+        itemType: String,
+        jewelleryDetails: String,
+        weightGrams: Double,
+        goldPurity: String,
+        pricePerGram: Double,
+        totalAmountLkr: Double,
+        transactionDate: String,
+        notes: String,
+        staffMember: String,
+        jpegBytes: ByteArray?,
+        photoSha256: String
+    ): Result<PhotoClosedSaveResult> = withContext(scope.coroutineContext) {
+        val session = authSessionFlow.first()
+        val deviceUid = preferences.ensureDeviceUid()
+        val effectiveSession = session.copy(deviceUid = deviceUid)
+        val activeRole = effectiveSession.effectiveRole
+        val accessConfig = sharedState.value.accessControl
+
+        val allowedCompanies = accessConfig.companiesForRole(activeRole)
+        val isAuthorizedCompany = activeRole == CrmUserRole.ADMIN || allowedCompanies.any { allowed ->
+            FormatUtils.matchesCompanyEntry(
+                company = company,
+                branch = branch,
+                companyFilter = allowed
+            )
+        }
+        if (!isAuthorizedCompany) {
+            return@withContext Result.failure(
+                SecurityException("Unauthorized company selection for ${activeRole.displayName}.")
+            )
+        }
+
+        val cleanDate = FormatUtils.normalizeIsoDate(transactionDate).ifBlank { FormatUtils.todayDate() }
+        val cleanName = FormatUtils.capitalizeWordsStart(customerName.trim())
+        val cleanPhone = phone.trim()
+        val cleanCompany = company.trim()
+        val cleanBranch = FormatUtils.normalizeShowroom(branch).ifBlank { branch.trim() }
+        val cleanItemType = itemType.trim().ifBlank { "Gold Jewellery" }
+        val cleanDetails = FormatUtils.capitalizeFirst(jewelleryDetails.trim())
+        val cleanPurity = goldPurity.trim().uppercase()
+        val cleanStaff = FormatUtils.capitalizeWordsStart(staffMember.trim())
+        val cleanNotes = FormatUtils.capitalizeFirst(notes.trim())
+
+        val duplicate = findDuplicateClosedBusiness(
+            records = sharedState.value.records,
+            phone = cleanPhone,
+            customerName = cleanName,
+            transactionDate = cleanDate,
+            totalAmountLkr = totalAmountLkr,
+            slipSha256 = photoSha256
+        )
+        if (duplicate != null) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    "Duplicate closed transaction blocked: ${duplicate.customerName.ifBlank { duplicate.phone }} (${FormatUtils.formatLkr(duplicate.dealValue)} on $cleanDate)."
+                )
+            )
+        }
+
+        val recordId = FormatUtils.generateRecordId()
+        val createdByUid = effectiveSession.effectiveUid()
+        val createdByRole = activeRole.displayName
+        val createdByName = cleanStaff.ifBlank {
+            if (effectiveSession.isAdmin) effectiveSession.adminEmail.substringBefore('@')
+            else "${activeRole.displayName} User"
+        }
+
+        val idToken = getValidIdTokenForCurrentSession()
+        val slipUploadResult = if (jpegBytes != null && jpegBytes.isNotEmpty()) {
+            storageClient.saveAndUploadPrivateSlip(
+                context = context,
+                recordId = recordId,
+                company = cleanCompany,
+                jpegBytes = jpegBytes,
+                idToken = idToken
+            )
+        } else {
+            PrivateSlipUploadResult(
+                uploadedToFirebaseStorage = false,
+                storageBucket = FirebaseStorageRestClient.DEFAULT_STORAGE_BUCKET,
+                storagePath = "",
+                localCacheFileName = "",
+                warningMessage = "No image attached"
+            )
+        }
+
+        val noteSummary = buildString {
+            if (cleanDetails.isNotBlank()) append(cleanDetails)
+            if (cleanPurity.isNotBlank()) {
+                if (isNotEmpty()) append(" • ")
+                append(cleanPurity)
+            }
+            if (cleanNotes.isNotBlank()) {
+                if (isNotEmpty()) append(" — ")
+                append(cleanNotes)
+            }
+        }
+
+        val customValues = linkedMapOf<String, String>().apply {
+            put("entryMethod", "photo_ai_confirmed")
+            put("createdByUid", createdByUid)
+            put("createdByName", createdByName)
+            put("createdByRole", createdByRole)
+            put("transactionDate", cleanDate)
+            put("outcomeDate", cleanDate)
+            put("followUpOutcome", "Closed Business")
+            put("itemType", cleanItemType)
+            if (cleanDetails.isNotBlank()) put("jewelleryDetails", cleanDetails)
+            if (cleanPurity.isNotBlank()) put("goldPurity", cleanPurity)
+            if (cleanStaff.isNotBlank()) put("staffMember", cleanStaff)
+            if (cleanNotes.isNotBlank()) put("photoNotes", cleanNotes)
+            if (slipUploadResult.storagePath.isNotBlank()) {
+                put("photoStorageBucket", slipUploadResult.storageBucket)
+                put("photoStoragePath", slipUploadResult.storagePath)
+                put("photoUploadedRemote", slipUploadResult.uploadedToFirebaseStorage.toString())
+            }
+            if (photoSha256.isNotBlank()) {
+                put("photoSha256", photoSha256)
+            }
+        }
+
+        val extraRawJson = FirestoreRestCodec.encodeExtraRecordFieldsJson(
+            mapOf(
+                "createdByUid" to createdByUid,
+                "createdByRole" to createdByRole,
+                "transactionDate" to cleanDate,
+                "itemType" to cleanItemType,
+                "jewelleryDetails" to cleanDetails,
+                "goldPurity" to cleanPurity,
+                "staffMember" to cleanStaff,
+                "photoStorageBucket" to if (slipUploadResult.storagePath.isNotBlank()) slipUploadResult.storageBucket else "",
+                "photoStoragePath" to slipUploadResult.storagePath,
+                "photoSha256" to photoSha256
+            )
+        )
+
+        val showroomValue = if (cleanBranch.equals("Nawala", true) || cleanBranch.equals("Mount Lavinia", true)) {
+            cleanBranch
+        } else {
+            cleanBranch
+        }
+
+        val record = CrmRecord(
+            id = recordId,
+            callDate = cleanDate,
+            time = FormatUtils.currentTimeHm(),
+            company = cleanCompany,
+            customerName = cleanName,
+            phone = cleanPhone,
+            location = "",
+            callType = cleanItemType,
+            status = "Business Closed",
+            branch = cleanBranch,
+            apptDate = cleanDate,
+            apptTime = FormatUtils.currentTimeHm(),
+            callDuration = "",
+            note = noteSummary,
+            nic = "",
+            showroom = showroomValue,
+            weightGrams = weightGrams,
+            ratePerGram = pricePerGram,
+            dealValue = totalAmountLkr,
+            detailsShared = false,
+            followUpDone = true,
+            isWalkIn = true,
+            cancelled = false,
+            cancelReason = "",
+            manualRegular = false,
+            createdById = createdByUid,
+            createdByName = createdByName,
+            source = "android_photo_closed",
+            customValues = customValues,
+            rawFieldsJson = extraRawJson
+        )
+
+        val saveOutcome = addRecord(record)
+        Result.success(
+            PhotoClosedSaveResult(
+                record = record,
+                saveOutcome = saveOutcome,
+                slipUploadResult = slipUploadResult
+            )
+        )
+    }
+
+    suspend fun loadAuthorizedRecordPhoto(record: CrmRecord): Result<ByteArray> {
+        val session = authSessionFlow.first()
+        val idToken = getValidIdTokenForCurrentSession()
+        return storageClient.loadAuthorizedSlipBytes(
+            context = context,
+            record = record,
+            activeRole = session.effectiveRole,
+            accessControl = sharedState.value.accessControl,
+            idToken = idToken
+        )
+    }
+
+    suspend fun saveAccessControlConfig(config: CrmAccessControlConfig): Result<Unit> =
+        syncMutex.withLock {
+            val settings = preferences.getSettings()
+            if (!checkCurrentlyOnline()) {
+                return@withLock Result.failure(IOException("Internet connection required to save Admin configuration to Firebase."))
+            }
+            return@withLock runCatching {
+                val updatedRaw = restClient.patchAccessControlSafely(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    config = config,
+                    currentSettings = sharedState.value.settings
+                )
+                preferences.saveCachedDocumentJson(updatedRaw)
+            }
+        }
+
     private fun applyMutationsInMemory(
         baseRecords: List<CrmRecord>,
         queue: List<PendingMutation>
@@ -523,6 +915,43 @@ class CrmRepository(private val context: Context) {
                     isSpecificName -> rec.customerName.trim().equals(cleanName, ignoreCase = true)
                     else -> false
                 }
+            }
+        }
+
+        fun findDuplicateClosedBusiness(
+            records: List<CrmRecord>,
+            phone: String,
+            customerName: String,
+            transactionDate: String,
+            totalAmountLkr: Double,
+            slipSha256: String = ""
+        ): CrmRecord? {
+            val cleanDate = FormatUtils.normalizeIsoDate(transactionDate).ifBlank { FormatUtils.todayDate() }
+            val phoneKey = FormatUtils.normalizePhoneKey(phone)
+            val cleanName = customerName.trim()
+            val isSpecificName = cleanName.length >= 3 && cleanName.lowercase() !in GENERIC_CALLER_NAMES
+
+            return records.firstOrNull { rec ->
+                if (!rec.isClosedBusiness()) return@firstOrNull false
+                val existingSha = rec.customValues["photoSha256"].orEmpty()
+                if (slipSha256.isNotBlank() && existingSha.equals(slipSha256, ignoreCase = true)) {
+                    return@firstOrNull true
+                }
+                val recDate = FormatUtils.normalizeIsoDate(rec.customValues["transactionDate"].orEmpty())
+                    .ifBlank { FormatUtils.normalizeIsoDate(rec.apptDate) }
+                    .ifBlank { recordCallDateIso(rec) }
+                if (recDate != cleanDate) return@firstOrNull false
+
+                val customerMatches = when {
+                    phoneKey.length >= 7 -> FormatUtils.normalizePhoneKey(rec.phone) == phoneKey
+                    isSpecificName -> rec.customerName.trim().equals(cleanName, ignoreCase = true)
+                    else -> false
+                }
+                if (!customerMatches) return@firstOrNull false
+
+                val bothSameAmount = totalAmountLkr > 0.0 &&
+                    kotlin.math.abs(rec.dealValue - totalAmountLkr) < 1.0
+                bothSameAmount
             }
         }
 

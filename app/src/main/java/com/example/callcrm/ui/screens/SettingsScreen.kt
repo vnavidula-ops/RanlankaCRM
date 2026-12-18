@@ -77,8 +77,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.callcrm.call.CallerIdNotificationListener
 import com.example.callcrm.model.AppSettingsState
+import com.example.callcrm.model.AuthSessionState
+import com.example.callcrm.model.CrmAccessControlConfig
+import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.reminders.ReminderScheduler
+import com.example.callcrm.ui.components.AdminCompanyAndRoleConfigCard
+import com.example.callcrm.ui.components.AdminPasswordManagementCard
+import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
+import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
@@ -92,6 +100,18 @@ import com.example.callcrm.util.FormatUtils
 fun SettingsScreen(
     settings: AppSettingsState,
     updateState: AppUpdateState = AppUpdateState.Idle,
+    authSession: AuthSessionState = AuthSessionState(),
+    accessControl: CrmAccessControlConfig = CrmAccessControlConfig(),
+    onSelectNonAdminRole: (CrmUserRole) -> Unit = {},
+    onSignInAdmin: (email: String, password: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onChangeAdminPassword: (email: String, currentPw: String, newPw: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onSaveAccessControlConfig: (CrmAccessControlConfig, (Result<Unit>) -> Unit) -> Unit = { _, cb ->
+        cb(Result.success(Unit))
+    },
     onBack: () -> Unit,
     onViewAllCallLogs: () -> Unit,
     onToggleShowAllCallLogs: (Boolean) -> Unit,
@@ -115,6 +135,9 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isAdmin = authSession.isAdmin
+    val activeRole = authSession.effectiveRole
+    var showRoleDialog by remember { mutableStateOf(false) }
     var projectId by remember(settings.projectId) { mutableStateOf(settings.projectId) }
     var apiKey by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
     var githubRepo by remember(settings.githubRepo) { mutableStateOf(settings.githubRepo) }
@@ -166,6 +189,47 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Active Role & Access Card
+            SettingsCard(title = "👤 CRM Role & Access") {
+                val assignedCount = accessControl.companiesForRole(activeRole).size
+                Text(
+                    text = "Current Role: ${activeRole.badgeEmoji} ${activeRole.displayName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaroonPrimary
+                )
+                Text(
+                    text = if (isAdmin) {
+                        "Full Admin privileges unlocked: Companies, Staff/Boss/Manager visibility, Password Management, and Firebase Connection."
+                    } else {
+                        "Assigned companies: $assignedCount. Admin Settings & Password Management are restricted to Admin only."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = { showRoleDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_switch_role_button")
+                ) {
+                    Text(if (isAdmin) "Switch Role" else "🔐 Switch Role / Admin Sign In", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (isAdmin) {
+                AdminPasswordManagementCard(
+                    accessControl = accessControl,
+                    onChangePassword = onChangeAdminPassword
+                )
+
+                AdminCompanyAndRoleConfigCard(
+                    accessControl = accessControl,
+                    onSaveConfig = onSaveAccessControlConfig
+                )
+            }
+
             // 1. Call Log Settings: "All Call Log" + "Add Member Number" directly below it
             SettingsCard(title = "📲 Call Log Settings") {
                 Button(
@@ -208,93 +272,95 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                HorizontalDivider()
+                if (isAdmin) {
+                    HorizontalDivider()
 
-                Text(
-                    text = "Add Member Number",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Internal company / staff numbers added here are hidden from the Call Log.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                    Text(
+                        text = "Add Member Number",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Internal company / staff numbers added here are hidden from the Call Log.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
-                OutlinedTextField(
-                    value = memberName,
-                    onValueChange = { memberName = FormatUtils.capitalizeWordsStart(it) },
-                    label = { Text("Staff / Member Name") },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = memberPhone,
-                    onValueChange = { memberPhone = it },
-                    label = { Text("Member Phone Number *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(
-                    onClick = {
-                        onAddMemberNumber(memberName, memberPhone)
-                        memberName = ""
-                        memberPhone = ""
-                    },
-                    enabled = FormatUtils.normalizePhoneKey(memberPhone).isNotEmpty(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("add_member_number_button")
-                ) {
-                    Icon(Icons.Rounded.PersonAdd, contentDescription = null)
-                    Text("  Add Member Number")
-                }
+                    OutlinedTextField(
+                        value = memberName,
+                        onValueChange = { memberName = FormatUtils.capitalizeWordsStart(it) },
+                        label = { Text("Staff / Member Name") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = memberPhone,
+                        onValueChange = { memberPhone = it },
+                        label = { Text("Member Phone Number *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            onAddMemberNumber(memberName, memberPhone)
+                            memberName = ""
+                            memberPhone = ""
+                        },
+                        enabled = FormatUtils.normalizePhoneKey(memberPhone).isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("add_member_number_button")
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null)
+                        Text("  Add Member Number")
+                    }
 
-                if (settings.memberNumbers.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Hidden Member Numbers (${settings.memberNumbers.size})",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        settings.memberNumbers.forEach { member ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                    if (settings.memberNumbers.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Hidden Member Numbers (${settings.memberNumbers.size})",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            settings.memberNumbers.forEach { member ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = member.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = member.phone,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onRemoveMemberNumber(member.phone) }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Remove ${member.name}",
-                                            tint = StatusRed
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = member.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = member.phone,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveMemberNumber(member.phone) }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "Remove ${member.name}",
+                                                tint = StatusRed
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -303,34 +369,36 @@ fun SettingsScreen(
                 }
             }
 
-            // Firebase REST Connection
-            SettingsCard(title = "🔗 Web CRM Connection") {
-                OutlinedTextField(
-                    value = projectId,
-                    onValueChange = { projectId = it },
-                    label = { Text("Firebase Project ID") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text("Firebase Web API Key") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = { onSaveConnection(projectId, apiKey) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("save_connection_button")
-                ) {
-                    Text("Save & Test Sync")
+            if (isAdmin) {
+                // Firebase REST Connection (Admin Only)
+                SettingsCard(title = "🔗 Web CRM Connection") {
+                    OutlinedTextField(
+                        value = projectId,
+                        onValueChange = { projectId = it },
+                        label = { Text("Firebase Project ID") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("Firebase Web API Key") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onSaveConnection(projectId, apiKey) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_connection_button")
+                    ) {
+                        Text("Save & Test Sync")
+                    }
                 }
             }
 
@@ -625,6 +693,16 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showRoleDialog) {
+        RoleSwitcherAndAdminLoginDialog(
+            authSession = authSession,
+            accessControl = accessControl,
+            onDismiss = { showRoleDialog = false },
+            onSelectNonAdminRole = onSelectNonAdminRole,
+            onSignInAdmin = onSignInAdmin
         )
     }
 }

@@ -5,12 +5,27 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.random.Random
 
 object FormatUtils {
 
+    val COLOMBO_TIME_ZONE: TimeZone = TimeZone.getTimeZone("Asia/Colombo")
     private val lkrFormatter = DecimalFormat("#,##0.##")
+    private val lkrWholeFormatter = DecimalFormat("#,##0")
     private val weightFormatter = DecimalFormat("0.##")
+
+    private fun colomboSdf(pattern: String): SimpleDateFormat {
+        return SimpleDateFormat(pattern, Locale.US).apply {
+            timeZone = COLOMBO_TIME_ZONE
+        }
+    }
+
+    private fun colomboCalendar(date: Date? = null): Calendar {
+        return Calendar.getInstance(COLOMBO_TIME_ZONE, Locale.US).apply {
+            if (date != null) time = date
+        }
+    }
 
     fun generateRecordId(): String {
         val chars = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -60,21 +75,26 @@ object FormatUtils {
     }
 
     fun todayDate(): String {
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        return colomboSdf("yyyy-MM-dd").format(Date())
+    }
+
+    fun yesterdayDate(): String {
+        val cal = colomboCalendar()
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        return colomboSdf("yyyy-MM-dd").format(cal.time)
     }
 
     fun tomorrowDate(): String {
-        val cal = Calendar.getInstance()
+        val cal = colomboCalendar()
         cal.add(Calendar.DAY_OF_YEAR, 1)
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        return colomboSdf("yyyy-MM-dd").format(cal.time)
     }
 
     fun shiftDate(dateStr: String, deltaDays: Int): String {
         return try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val sdf = colomboSdf("yyyy-MM-dd")
             val parsed = sdf.parse(dateStr.take(10)) ?: Date()
-            val cal = Calendar.getInstance().apply {
-                time = parsed
+            val cal = colomboCalendar(parsed).apply {
                 add(Calendar.DAY_OF_YEAR, deltaDays)
             }
             sdf.format(cal.time)
@@ -84,19 +104,19 @@ object FormatUtils {
     }
 
     fun formatDateFromMillis(millis: Long): String {
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+        return colomboSdf("yyyy-MM-dd").format(Date(millis))
     }
 
     fun currentTimeHm(): String {
-        return SimpleDateFormat("HH:mm", Locale.US).format(Date())
+        return colomboSdf("HH:mm").format(Date())
     }
 
     fun formatTimeFromMillis(millis: Long): String {
-        return SimpleDateFormat("HH:mm", Locale.US).format(Date(millis))
+        return colomboSdf("HH:mm").format(Date(millis))
     }
 
     fun formatFriendlyTime(millis: Long): String {
-        return SimpleDateFormat("hh:mm a", Locale.US).format(Date(millis))
+        return colomboSdf("hh:mm a").format(Date(millis))
     }
 
     fun formatDurationSeconds(seconds: Long): String {
@@ -115,7 +135,12 @@ object FormatUtils {
     }
 
     fun formatLkr(amount: Double): String {
-        return "LKR ${lkrFormatter.format(amount)}"
+        val safe = if (amount.isFinite()) amount else 0.0
+        return if (safe % 1.0 == 0.0) {
+            "LKR ${lkrWholeFormatter.format(safe)}"
+        } else {
+            "LKR ${lkrFormatter.format(safe)}"
+        }
     }
 
     fun formatWeight(grams: Double): String {
@@ -186,6 +211,58 @@ object FormatUtils {
 
     val REPORT_COMPANY_CODES = listOf("CMG", "JE", "RNLMLV", "RNLNWL", "C4G", "3CX")
 
+    fun extractCompanyCode(companyDisplay: String): String {
+        val parenMatch = Regex("""\(([A-Za-z0-9]+)\)""").find(companyDisplay)
+        if (parenMatch != null) {
+            return parenMatch.groupValues[1].uppercase()
+        }
+        val lower = companyDisplay.trim().lowercase()
+        return when {
+            lower.contains("cash my gold") || lower.contains("cmg") -> "CMG"
+            lower.contains("jewell exchange") || lower.contains("jewel exchange") -> "JE"
+            lower.contains("cash for gold") || lower.contains("c4g") -> "C4G"
+            lower.contains("ran lanka") && lower.contains("nawala") -> "RNLNWL"
+            lower.contains("ran lanka") && (lower.contains("mount") || lower.contains("mlv")) -> "RNLMLV"
+            lower.contains("ran lanka") || lower.contains("ranlanka") -> "RNL"
+            lower.contains("3cx") -> "3CX"
+            else -> companyDisplay.trim().uppercase()
+        }
+    }
+
+    fun matchesCompanyEntry(
+        company: String,
+        branch: String = "",
+        showroom: String = "",
+        companyFilter: String
+    ): Boolean {
+        val cleanFilter = companyFilter.trim()
+        if (cleanFilter.isEmpty()) return true
+        if (company.trim().equals(cleanFilter, ignoreCase = true)) return true
+
+        val code = extractCompanyCode(cleanFilter)
+        val filterLower = cleanFilter.lowercase()
+        val compLower = company.trim().lowercase()
+        val locLower = "${branch.trim()} ${showroom.trim()} $compLower".lowercase()
+
+        if ((filterLower.contains("ran lanka") || code == "RNL" || code == "RNLMLV") &&
+            (filterLower.contains("mount") || code == "RNL")
+        ) {
+            val isRanLanka = compLower.contains("ran lanka") ||
+                compLower.contains("ranlanka") ||
+                Regex("""\brnl\b""").containsMatchIn(compLower) ||
+                compLower.contains("(rnl)") ||
+                compLower.contains("rnlmlv")
+            val isNawala = locLower.contains("nawala") || locLower.contains("rnlnwl")
+            if (isRanLanka && !isNawala) return true
+        }
+
+        if (matchesCompanyCode(company, branch, showroom, code)) return true
+
+        // Fallback name match for custom Admin-added companies
+        val strippedName = cleanFilter.replace(Regex("""\([^)]+\)"""), "").trim().lowercase()
+        return strippedName.length >= 3 && compLower.contains(strippedName)
+    }
+
     fun matchesCompanyCode(
         company: String,
         branch: String = "",
@@ -200,6 +277,8 @@ object FormatUtils {
                 c.contains("(je)") ||
                 c.contains("jewell exchange") ||
                 c.contains("jewel exchange")
+            "RNL" -> (c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)") || c.contains("rnlmlv")) &&
+                !loc.contains("nawala") && !c.contains("rnlnwl")
             "RNLMLV" -> c.contains("rnlmlv") ||
                 ((c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)")) &&
                     (loc.contains("mount") || loc.contains("mlv")))
@@ -208,17 +287,16 @@ object FormatUtils {
                     (loc.contains("nawala") || loc.contains("nwl")))
             "C4G" -> c.contains("c4g") || c.contains("cash for gold")
             "3CX" -> c.contains("3cx")
-            else -> c.contains(code.trim().lowercase())
+            else -> c == code.trim().lowercase() || c.contains("(${code.trim().lowercase()})")
         }
     }
 
     fun weekRangeForDate(dateStr: String): Pair<String, String> {
         return try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val sdf = colomboSdf("yyyy-MM-dd")
             val parsed = sdf.parse(dateStr.take(10)) ?: Date()
-            val cal = Calendar.getInstance().apply {
+            val cal = colomboCalendar(parsed).apply {
                 firstDayOfWeek = Calendar.MONDAY
-                time = parsed
                 val dow = get(Calendar.DAY_OF_WEEK)
                 val diff = if (dow == Calendar.SUNDAY) -6 else (Calendar.MONDAY - dow)
                 add(Calendar.DAY_OF_YEAR, diff)
@@ -235,10 +313,9 @@ object FormatUtils {
 
     fun monthRangeForDate(dateStr: String): Pair<String, String> {
         return try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val sdf = colomboSdf("yyyy-MM-dd")
             val parsed = sdf.parse(dateStr.take(10)) ?: Date()
-            val cal = Calendar.getInstance().apply {
-                time = parsed
+            val cal = colomboCalendar(parsed).apply {
                 set(Calendar.DAY_OF_MONTH, 1)
             }
             val start = sdf.format(cal.time)
@@ -253,10 +330,9 @@ object FormatUtils {
 
     fun shiftMonth(dateStr: String, deltaMonths: Int): String {
         return try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val sdf = colomboSdf("yyyy-MM-dd")
             val parsed = sdf.parse(dateStr.take(10)) ?: Date()
-            val cal = Calendar.getInstance().apply {
-                time = parsed
+            val cal = colomboCalendar(parsed).apply {
                 add(Calendar.MONTH, deltaMonths)
             }
             sdf.format(cal.time)
@@ -267,9 +343,9 @@ object FormatUtils {
 
     fun formatMonthLabel(dateStr: String): String {
         return try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val sdf = colomboSdf("yyyy-MM-dd")
             val parsed = sdf.parse(dateStr.take(10)) ?: Date()
-            SimpleDateFormat("MMMM yyyy", Locale.US).format(parsed)
+            colomboSdf("MMMM yyyy").format(parsed)
         } catch (_: Exception) {
             dateStr.take(7)
         }

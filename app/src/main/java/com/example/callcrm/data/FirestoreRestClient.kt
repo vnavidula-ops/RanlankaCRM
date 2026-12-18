@@ -121,6 +121,62 @@ class FirestoreRestClient {
         throw lastError ?: FirestoreRestException(500, "Failed to update shared_state")
     }
 
+    suspend fun patchAccessControlSafely(
+        projectId: String,
+        apiKey: String,
+        config: com.example.callcrm.model.CrmAccessControlConfig,
+        currentSettings: com.example.callcrm.model.CrmWebSettings
+    ): String = withContext(Dispatchers.IO) {
+        val maxAttempts = 4
+        var lastError: Throwable? = null
+
+        for (attempt in 1..maxAttempts) {
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey)
+            val updateTime = runCatching { JSONObject(currentDocRaw).optString("updateTime", "") }.getOrDefault("")
+            val patchJson = FirestoreRestCodec.buildAccessControlPatchBody(config, currentSettings)
+
+            val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
+            val urlBuilder = StringBuilder(baseDocUrl(projectId))
+                .append("?updateMask.fieldPaths=accessControl")
+                .append("&updateMask.fieldPaths=settings.companies")
+                .append("&key=").append(encodedKey)
+            if (updateTime.isNotBlank()) {
+                urlBuilder.append("&currentDocument.updateTime=")
+                    .append(URLEncoder.encode(updateTime, "UTF-8"))
+            }
+
+            val request = Request.Builder()
+                .url(urlBuilder.toString())
+                .patch(patchJson.toRequestBody(jsonMediaType))
+                .build()
+
+            val result = client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    return@withContext body
+                }
+                val isConflict = response.code == 409 ||
+                    response.code == 412 ||
+                    body.contains("FAILED_PRECONDITION", ignoreCase = true) ||
+                    body.contains("ABORTED", ignoreCase = true)
+
+                FirestoreRestException(
+                    code = response.code,
+                    message = parseFirestoreError(body, response.code),
+                    isPreconditionConflict = isConflict
+                )
+            }
+
+            lastError = result
+            if (!result.isPreconditionConflict || attempt == maxAttempts) {
+                throw result
+            }
+            delay(250L * attempt)
+        }
+
+        throw lastError ?: FirestoreRestException(500, "Failed to update accessControl")
+    }
+
     private fun mergeMutationsOntoArray(
         serverValues: JSONArray,
         mutations: List<PendingMutation>

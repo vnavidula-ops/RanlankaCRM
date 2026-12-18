@@ -1,0 +1,632 @@
+package com.example.callcrm.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddBusiness
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.callcrm.model.AuthSessionState
+import com.example.callcrm.model.CrmAccessControlConfig
+import com.example.callcrm.model.CrmUserRole
+import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.MaroonPrimary
+import com.example.callcrm.ui.theme.StatusAmber
+import com.example.callcrm.ui.theme.StatusGreen
+import com.example.callcrm.ui.theme.StatusRed
+
+@Composable
+fun RoleSwitcherAndAdminLoginDialog(
+    authSession: AuthSessionState,
+    accessControl: CrmAccessControlConfig,
+    onDismiss: () -> Unit,
+    onSelectNonAdminRole: (CrmUserRole) -> Unit,
+    onSignInAdmin: (email: String, password: String, onResult: (Result<Unit>) -> Unit) -> Unit
+) {
+    var showAdminPasswordPrompt by remember { mutableStateOf(false) }
+    var emailInput by remember(accessControl.adminEmail) {
+        mutableStateOf(accessControl.adminEmail.ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL })
+    }
+    var passwordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = GoldAccent)
+                Text(
+                    text = if (showAdminPasswordPrompt) "Admin Sign In" else "Select CRM Role",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!showAdminPasswordPrompt) {
+                    Text(
+                        text = "Active Role: ${authSession.effectiveRole.badgeEmoji} ${authSession.effectiveRole.displayName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaroonPrimary
+                    )
+                    CrmUserRole.entries.forEach { role ->
+                        val isCurrent = authSession.effectiveRole == role
+                        val assignedCount = accessControl.companiesForRole(role).size
+                        Surface(
+                            onClick = {
+                                if (role == CrmUserRole.ADMIN) {
+                                    if (authSession.isAdmin) {
+                                        onDismiss()
+                                    } else {
+                                        errorMsg = null
+                                        showAdminPasswordPrompt = true
+                                    }
+                                } else {
+                                    onSelectNonAdminRole(role)
+                                    onDismiss()
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isCurrent) MaroonPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(
+                                width = if (isCurrent) 1.5.dp else 1.dp,
+                                color = if (isCurrent) GoldAccent else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("role_option_${role.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${role.badgeEmoji} ${role.displayName}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = when (role) {
+                                            CrmUserRole.ADMIN -> "Full access • Companies, Staff & Passwords"
+                                            else -> "$assignedCount assigned companies • Summary & records"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isCurrent) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = StatusGreen
+                                    )
+                                } else if (role == CrmUserRole.ADMIN) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Password protected",
+                                        tint = GoldAccent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (!accessControl.adminPasswordChanged) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = StatusAmber.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = "Initial Admin setup: enter initial password 123 to unlock Admin, then change it in Settings -> Admin Password Management.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusAmber,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it },
+                        label = { Text("Admin Email") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_login_email_input")
+                    )
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = {
+                            passwordInput = it
+                            errorMsg = null
+                        },
+                        label = { Text("Admin Password") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "Toggle password visibility"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_login_password_input")
+                    )
+                    if (!errorMsg.isNullOrBlank()) {
+                        Text(
+                            text = errorMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusRed
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (showAdminPasswordPrompt) {
+                Button(
+                    enabled = !isSubmitting && passwordInput.isNotEmpty(),
+                    onClick = {
+                        isSubmitting = true
+                        errorMsg = null
+                        onSignInAdmin(emailInput, passwordInput) { res ->
+                            isSubmitting = false
+                            if (res.isSuccess) {
+                                onDismiss()
+                            } else {
+                                errorMsg = res.exceptionOrNull()?.message ?: "Sign in failed"
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("admin_login_submit_button")
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text("Unlock Admin")
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
+                }
+            }
+        },
+        dismissButton = {
+            if (showAdminPasswordPrompt) {
+                TextButton(onClick = { showAdminPasswordPrompt = false }) {
+                    Text("Back")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+fun AdminPasswordManagementCard(
+    accessControl: CrmAccessControlConfig,
+    onChangePassword: (email: String, currentPw: String, newPw: String, onResult: (Result<Unit>) -> Unit) -> Unit
+) {
+    var email by remember(accessControl.adminEmail) {
+        mutableStateOf(accessControl.adminEmail.ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL })
+    }
+    var currentPw by remember { mutableStateOf("") }
+    var newPw by remember { mutableStateOf("") }
+    var confirmPw by remember { mutableStateOf("") }
+    var revealPasswords by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Key, contentDescription = null, tint = GoldAccent)
+                Text(
+                    text = "🔐 Admin Password Management",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                text = if (!accessControl.adminPasswordChanged) {
+                    "Initial setup active: enter current password 123 and set a new password (min 6 characters) saved securely via Firebase Authentication."
+                } else {
+                    "Change your Firebase Authentication Admin password. Use the updated password on next Admin login."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (!accessControl.adminPasswordChanged) StatusAmber else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = { Text("Admin Auth Email") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = currentPw,
+                onValueChange = {
+                    currentPw = it
+                    statusMessage = null
+                },
+                label = { Text("Current Password") },
+                singleLine = true,
+                visualTransformation = if (revealPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { revealPasswords = !revealPasswords }) {
+                        Icon(
+                            imageVector = if (revealPasswords) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = "Toggle password visibility"
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_current_password_input")
+            )
+            OutlinedTextField(
+                value = newPw,
+                onValueChange = {
+                    newPw = it
+                    statusMessage = null
+                },
+                label = { Text("New Password (min 6 characters)") },
+                singleLine = true,
+                visualTransformation = if (revealPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_new_password_input")
+            )
+            OutlinedTextField(
+                value = confirmPw,
+                onValueChange = {
+                    confirmPw = it
+                    statusMessage = null
+                },
+                label = { Text("Confirm New Password") },
+                singleLine = true,
+                visualTransformation = if (revealPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_confirm_password_input")
+            )
+
+            statusMessage?.let { (ok, msg) ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ok) StatusGreen else StatusRed,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Button(
+                enabled = !isSaving && currentPw.isNotEmpty() && newPw.isNotEmpty() && confirmPw.isNotEmpty(),
+                onClick = {
+                    if (newPw != confirmPw) {
+                        statusMessage = false to "New password and Confirm password do not match."
+                        return@Button
+                    }
+                    if (newPw.length < 6) {
+                        statusMessage = false to "New password must be at least 6 characters for Firebase Authentication."
+                        return@Button
+                    }
+                    isSaving = true
+                    statusMessage = null
+                    onChangePassword(email, currentPw, newPw) { res ->
+                        isSaving = false
+                        res.onSuccess {
+                            currentPw = ""
+                            newPw = ""
+                            confirmPw = ""
+                            statusMessage = true to "✓ Password saved in Firebase Authentication. Initial code disabled."
+                        }.onFailure { err ->
+                            statusMessage = false to (err.message ?: "Unable to update password.")
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MaroonPrimary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("save_admin_password_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("Save New Password", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AdminCompanyAndRoleConfigCard(
+    accessControl: CrmAccessControlConfig,
+    onSaveConfig: (CrmAccessControlConfig, (Result<Unit>) -> Unit) -> Unit
+) {
+    var companies by remember(accessControl.companies) { mutableStateOf(accessControl.companies) }
+    var bossCompanies by remember(accessControl.bossCompanies) { mutableStateOf(accessControl.bossCompanies.toSet()) }
+    var managerCompanies by remember(accessControl.managerCompanies) { mutableStateOf(accessControl.managerCompanies.toSet()) }
+    var staffCompanies by remember(accessControl.staffCompanies) { mutableStateOf(accessControl.staffCompanies.toSet()) }
+    var newCompanyName by remember { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Business, contentDescription = null, tint = GoldAccent)
+                Text(
+                    text = "🏢 Companies & Role Visibility",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                text = "Configure companies dynamically and assign which companies Boss, Manager, and Staff can see on Summary & CRM.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = newCompanyName,
+                    onValueChange = { newCompanyName = it },
+                    label = { Text("Add Company (e.g. Ran Lanka – Kandy (RNLKDY))") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    enabled = newCompanyName.trim().isNotEmpty(),
+                    onClick = {
+                        val clean = newCompanyName.trim()
+                        if (clean.isNotEmpty() && companies.none { it.equals(clean, ignoreCase = true) }) {
+                            companies = companies + clean
+                            bossCompanies = bossCompanies + clean
+                        }
+                        newCompanyName = ""
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(52.dp)
+                ) {
+                    Icon(Icons.Rounded.AddBusiness, contentDescription = "Add company")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Active Companies (${companies.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                companies.forEach { comp ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = comp,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (companies.size > 1) {
+                                IconButton(
+                                    onClick = {
+                                        companies = companies.filterNot { it == comp }
+                                        bossCompanies = bossCompanies - comp
+                                        managerCompanies = managerCompanies - comp
+                                        staffCompanies = staffCompanies - comp
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Remove $comp",
+                                        tint = StatusRed
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            RoleCompanyAssignmentGroup(
+                title = "💎 Boss Assigned Companies",
+                allCompanies = companies,
+                selected = bossCompanies,
+                onToggle = { comp ->
+                    bossCompanies = if (comp in bossCompanies) bossCompanies - comp else bossCompanies + comp
+                }
+            )
+            RoleCompanyAssignmentGroup(
+                title = "📋 Manager Assigned Companies",
+                allCompanies = companies,
+                selected = managerCompanies,
+                onToggle = { comp ->
+                    managerCompanies = if (comp in managerCompanies) managerCompanies - comp else managerCompanies + comp
+                }
+            )
+            RoleCompanyAssignmentGroup(
+                title = "🎧 Staff Assigned Companies",
+                allCompanies = companies,
+                selected = staffCompanies,
+                onToggle = { comp ->
+                    staffCompanies = if (comp in staffCompanies) staffCompanies - comp else staffCompanies + comp
+                }
+            )
+
+            Button(
+                enabled = !isSaving,
+                onClick = {
+                    isSaving = true
+                    onSaveConfig(
+                        accessControl.copy(
+                            companies = companies,
+                            bossCompanies = companies.filter { it in bossCompanies },
+                            managerCompanies = companies.filter { it in managerCompanies },
+                            staffCompanies = companies.filter { it in staffCompanies },
+                            configured = true
+                        )
+                    ) {
+                        isSaving = false
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MaroonPrimary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("save_company_role_config_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("Save Company & Role Access", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoleCompanyAssignmentGroup(
+    title: String,
+    allCompanies: List<String>,
+    selected: Set<String>,
+    onToggle: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            allCompanies.forEach { company ->
+                FilterChip(
+                    selected = company in selected,
+                    onClick = { onToggle(company) },
+                    label = { Text(company) }
+                )
+            }
+        }
+    }
+}

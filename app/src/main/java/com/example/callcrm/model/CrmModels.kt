@@ -130,9 +130,6 @@ data class CrmWebSettings(
             "jewellery availability check",
             "jewelry availability check",
             "juweleary availability chek",
-            "broken jewellery",
-            "broken jewelry",
-            "broken juwellary",
             "watch",
             "silver",
             "coin buy",
@@ -211,9 +208,68 @@ data class CustomFieldConfig(
     val placeholder: String = ""
 )
 
+enum class CrmUserRole(val displayName: String, val badgeEmoji: String) {
+    ADMIN("Admin", "👑"),
+    BOSS("Boss", "💎"),
+    MANAGER("Manager", "📋"),
+    STAFF("Staff", "🎧")
+}
+
+data class CrmAccessControlConfig(
+    val companies: List<String> = DEFAULT_COMPANIES_CONFIG,
+    val bossCompanies: List<String> = DEFAULT_COMPANIES_CONFIG,
+    val managerCompanies: List<String> = DEFAULT_COMPANIES_CONFIG,
+    val staffCompanies: List<String> = DEFAULT_COMPANIES_CONFIG,
+    val adminEmail: String = DEFAULT_ADMIN_EMAIL,
+    val adminPasswordChanged: Boolean = false,
+    val configured: Boolean = false
+) {
+    fun companiesForRole(role: CrmUserRole): List<String> = when (role) {
+        CrmUserRole.ADMIN -> companies
+        CrmUserRole.BOSS -> bossCompanies.filter { b -> companies.any { it.equals(b, ignoreCase = true) } }
+        CrmUserRole.MANAGER -> managerCompanies.filter { m -> companies.any { it.equals(m, ignoreCase = true) } }
+        CrmUserRole.STAFF -> staffCompanies.filter { s -> companies.any { it.equals(s, ignoreCase = true) } }
+    }
+
+    companion object {
+        const val DEFAULT_ADMIN_EMAIL = "admin@ranlankacrm.com"
+        val DEFAULT_COMPANIES_CONFIG = listOf(
+            "Cash My Gold (CMG)",
+            "Ran Lanka – Mount Lavinia (RNL)",
+            "Ran Lanka - Nawala (RNLNWL)",
+            "Jewell Exchange (JE)",
+            "Cash For Gold (C4G)",
+            "3CX"
+        )
+    }
+}
+
+data class AuthSessionState(
+    val activeRole: CrmUserRole = CrmUserRole.STAFF,
+    val adminVerified: Boolean = false,
+    val adminEmail: String = CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL,
+    val adminIdToken: String = "",
+    val adminRefreshToken: String = "",
+    val adminLocalId: String = "",
+    val deviceUid: String = ""
+) {
+    val effectiveRole: CrmUserRole
+        get() = if (activeRole == CrmUserRole.ADMIN && !adminVerified) CrmUserRole.STAFF else activeRole
+
+    val isAdmin: Boolean
+        get() = effectiveRole == CrmUserRole.ADMIN
+
+    fun effectiveUid(): String = when {
+        isAdmin && adminLocalId.isNotBlank() -> adminLocalId
+        deviceUid.isNotBlank() -> "${effectiveRole.name.lowercase()}_$deviceUid"
+        else -> "android_${effectiveRole.name.lowercase()}"
+    }
+}
+
 data class CrmSharedState(
     val records: List<CrmRecord> = emptyList(),
     val settings: CrmWebSettings = CrmWebSettings(),
+    val accessControl: CrmAccessControlConfig = CrmAccessControlConfig(),
     val customFieldsConfig: List<CustomFieldConfig> = emptyList(),
     val updateTime: String = "",
     val pendingRecordIds: Set<String> = emptySet()

@@ -16,10 +16,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,7 +68,10 @@ fun QueueScreen(
     onMarkVisitedOnly: (CrmRecord) -> Unit,
     onOpenCloseDeal: (CrmRecord) -> Unit,
     onOpenCancel: (CrmRecord) -> Unit,
-    onEditRecord: (CrmRecord) -> Unit
+    onEditRecord: (CrmRecord) -> Unit,
+    onOpenPhotoClose: () -> Unit = {},
+    canViewSlipPhoto: (CrmRecord) -> Boolean = { false },
+    onViewSlipPhoto: (CrmRecord) -> Unit = {}
 ) {
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(QueueFilter.TODAY_QUEUE) }
@@ -184,19 +190,40 @@ fun QueueScreen(
                 Text(
                     text = "💎 Visit & Deal Queue",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${queueItems.size} shown",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                    OutlinedButton(
+                        onClick = onOpenPhotoClose,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("queue_photo_close_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.CameraAlt,
+                            contentDescription = "Photo to Closed Business",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(" Photo Close", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "${queueItems.size} shown",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -335,6 +362,31 @@ fun QueueScreen(
                                             Icons.Rounded.Close,
                                             contentDescription = "Not arrived / Cancel",
                                             modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                val hasSlipPhoto = record.customValues["photoStoragePath"]?.isNotBlank() == true
+                                if (hasSlipPhoto && canViewSlipPhoto(record)) {
+                                    Spacer(Modifier.height(4.dp))
+                                    OutlinedButton(
+                                        onClick = { onViewSlipPhoto(record) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("queue_view_slip_photo_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            "  View Private Slip Photo",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }

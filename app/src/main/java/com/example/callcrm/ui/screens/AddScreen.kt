@@ -1,5 +1,6 @@
 package com.example.callcrm.ui.screens
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddIcCall
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Storefront
@@ -33,7 +35,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,15 +45,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.callcrm.model.AuthSessionState
+import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldConfig
 import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.ui.PhotoClosedUiState
 import com.example.callcrm.ui.components.CustomFieldsSection
 import com.example.callcrm.ui.components.CustomerHistoryBanner
 import com.example.callcrm.ui.components.DatePickerField
 import com.example.callcrm.ui.components.DropdownSelector
+import com.example.callcrm.ui.components.PhotoClosedBusinessPane
 import com.example.callcrm.ui.components.SearchableLocationField
 import com.example.callcrm.ui.components.TimePickerField
 import com.example.callcrm.ui.theme.JetBrainsMono
@@ -64,6 +70,30 @@ fun AddScreen(
     pendingRecordIds: Set<String> = emptySet(),
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
+    accessControl: CrmAccessControlConfig = CrmAccessControlConfig(),
+    authSession: AuthSessionState = AuthSessionState(),
+    selectedMode: Int = 0,
+    onSelectMode: (Int) -> Unit = {},
+    photoState: PhotoClosedUiState = PhotoClosedUiState(),
+    onPhotoSelected: (Uri) -> Unit = {},
+    onClearPhoto: () -> Unit = {},
+    onExtractDetails: () -> Unit = {},
+    onSavePhotoClosedBusiness: (
+        customerName: String,
+        phone: String,
+        company: String,
+        branch: String,
+        itemType: String,
+        jewelleryDetails: String,
+        weightGrams: Double,
+        goldPurity: String,
+        pricePerGram: Double,
+        totalAmountLkr: Double,
+        transactionDate: String,
+        notes: String,
+        staffMember: String,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onSaveCall: (
         customerName: String,
         phone: String,
@@ -87,8 +117,6 @@ fun AddScreen(
         onSaved: (CrmRecord) -> Unit
     ) -> Unit
 ) {
-    var selectedMode by remember { mutableIntStateOf(0) } // 0 = New Call, 1 = Direct Walk-In
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -96,7 +124,11 @@ fun AddScreen(
     ) {
         Spacer(Modifier.height(8.dp))
         Text(
-            text = if (selectedMode == 0) "➕ Add New Call" else "🚶 Direct Walk-In",
+            text = when (selectedMode) {
+                1 -> "🚶 Direct Walk-In"
+                2 -> "📸 Photo to Closed Business"
+                else -> "➕ Add New Call"
+            },
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
@@ -105,41 +137,61 @@ fun AddScreen(
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
                 selected = selectedMode == 0,
-                onClick = { selectedMode = 0 },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                onClick = { onSelectMode(0) },
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
                 icon = { Icon(Icons.Rounded.AddIcCall, contentDescription = null) },
                 modifier = Modifier.testTag("mode_new_call")
             ) {
-                Text("New Call")
+                Text("Call", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             SegmentedButton(
                 selected = selectedMode == 1,
-                onClick = { selectedMode = 1 },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                onClick = { onSelectMode(1) },
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
                 icon = { Icon(Icons.Rounded.DirectionsWalk, contentDescription = null) },
                 modifier = Modifier.testTag("mode_walk_in")
             ) {
-                Text("Direct Walk-In")
+                Text("Walk-In", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            SegmentedButton(
+                selected = selectedMode == 2,
+                onClick = { onSelectMode(2) },
+                shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                icon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
+                modifier = Modifier.testTag("mode_photo_close")
+            ) {
+                Text("Photo Close", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
         AnimatedContent(targetState = selectedMode, label = "addFormSwitch") { mode ->
-            if (mode == 0) {
-                ManualCallForm(
+            when (mode) {
+                0 -> ManualCallForm(
                     records = records,
                     pendingRecordIds = pendingRecordIds,
                     webSettings = webSettings,
                     customFieldsConfig = customFieldsConfig,
                     onSaveCall = onSaveCall
                 )
-            } else {
-                DirectWalkInForm(
+                1 -> DirectWalkInForm(
                     records = records,
                     pendingRecordIds = pendingRecordIds,
                     webSettings = webSettings,
                     onSaveWalkIn = onSaveWalkIn
+                )
+                else -> PhotoClosedBusinessPane(
+                    photoState = photoState,
+                    records = records,
+                    pendingRecordIds = pendingRecordIds,
+                    webSettings = webSettings,
+                    accessControl = accessControl,
+                    authSession = authSession,
+                    onPhotoSelected = onPhotoSelected,
+                    onClearPhoto = onClearPhoto,
+                    onExtractDetails = onExtractDetails,
+                    onSaveClosedBusiness = onSavePhotoClosedBusiness
                 )
             }
         }

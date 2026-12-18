@@ -1,5 +1,6 @@
 package com.example.callcrm.data
 
+import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmSharedState
 import com.example.callcrm.model.CrmWebSettings
@@ -18,11 +19,13 @@ object FirestoreRestCodec {
 
         val records = parseRecordsArray(fields.optJSONObject("records"))
         val settings = parseSettings(fields.optJSONObject("settings"))
+        val accessControl = parseAccessControl(fields.optJSONObject("accessControl"), settings)
         val customFields = parseCustomFieldsConfig(fields.optJSONObject("customFieldsConfig"))
 
         return CrmSharedState(
             records = records,
             settings = settings,
+            accessControl = accessControl,
             customFieldsConfig = customFields,
             updateTime = updateTime
         )
@@ -179,6 +182,16 @@ object FirestoreRestCodec {
         return merged
     }
 
+    fun encodeExtraRecordFieldsJson(extraStringFields: Map<String, String>): String? {
+        val clean = extraStringFields.filterValues { it.isNotBlank() }
+        if (clean.isEmpty()) return null
+        val obj = JSONObject()
+        for ((k, v) in clean) {
+            obj.put(k, stringVal(v))
+        }
+        return obj.toString()
+    }
+
     fun buildRecordsPatchBody(recordsArrayValues: JSONArray): String {
         val body = JSONObject()
         val fields = JSONObject()
@@ -201,6 +214,95 @@ object FirestoreRestCodec {
             ?.optJSONArray("values")
             ?: JSONArray()
         return updateTime to JSONArray(values.toString())
+    }
+
+    private fun parseAccessControl(
+        accessField: JSONObject?,
+        webSettings: CrmWebSettings
+    ): CrmAccessControlConfig {
+        val defaultMerged = (CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG + webSettings.companies).distinct()
+        val fields = accessField?.optJSONObject("mapValue")?.optJSONObject("fields")
+            ?: return CrmAccessControlConfig(
+                companies = defaultMerged,
+                bossCompanies = defaultMerged,
+                managerCompanies = defaultMerged,
+                staffCompanies = defaultMerged,
+                configured = false
+            )
+
+        val configured = if (fields.has("configured")) readBoolean(fields.optJSONObject("configured")) else true
+        val parsedCompanies = readStringList(fields.optJSONObject("companies"))
+        val companies = if (parsedCompanies.isNotEmpty()) {
+            parsedCompanies.distinct()
+        } else {
+            defaultMerged
+        }
+        val bossList = if (fields.has("bossCompanies")) {
+            readStringList(fields.optJSONObject("bossCompanies"))
+        } else {
+            companies
+        }
+        val managerList = if (fields.has("managerCompanies")) {
+            readStringList(fields.optJSONObject("managerCompanies"))
+        } else {
+            companies
+        }
+        val staffList = if (fields.has("staffCompanies")) {
+            readStringList(fields.optJSONObject("staffCompanies"))
+        } else {
+            companies
+        }
+        val adminEmail = readString(fields.optJSONObject("adminEmail"))
+            .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL }
+        val adminPasswordChanged = readBoolean(fields.optJSONObject("adminPasswordChanged"))
+
+        return CrmAccessControlConfig(
+            companies = companies,
+            bossCompanies = bossList,
+            managerCompanies = managerList,
+            staffCompanies = staffList,
+            adminEmail = adminEmail,
+            adminPasswordChanged = adminPasswordChanged,
+            configured = configured
+        )
+    }
+
+    fun buildAccessControlPatchBody(
+        config: CrmAccessControlConfig,
+        currentSettings: CrmWebSettings
+    ): String {
+        val mergedCompanies = (config.companies + currentSettings.companies)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        val accessFields = JSONObject().apply {
+            put("companies", stringArrayVal(config.companies))
+            put("bossCompanies", stringArrayVal(config.bossCompanies))
+            put("managerCompanies", stringArrayVal(config.managerCompanies))
+            put("staffCompanies", stringArrayVal(config.staffCompanies))
+            put("adminEmail", stringVal(config.adminEmail.ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL }))
+            put("adminPasswordChanged", boolVal(config.adminPasswordChanged))
+            put("configured", boolVal(true))
+        }
+
+        val settingsFields = JSONObject().apply {
+            put("companies", stringArrayVal(mergedCompanies))
+        }
+
+        val fields = JSONObject().apply {
+            put("accessControl", JSONObject().put("mapValue", JSONObject().put("fields", accessFields)))
+            put("settings", JSONObject().put("mapValue", JSONObject().put("fields", settingsFields)))
+        }
+        return JSONObject().put("fields", fields).toString()
+    }
+
+    private fun stringArrayVal(items: List<String>): JSONObject {
+        val arr = JSONArray()
+        items.map { it.trim() }.filter { it.isNotBlank() }.distinct().forEach { item ->
+            arr.put(stringVal(item))
+        }
+        return JSONObject().put("arrayValue", JSONObject().put("values", arr))
     }
 
     private fun parseSettings(settingsField: JSONObject?): CrmWebSettings {
