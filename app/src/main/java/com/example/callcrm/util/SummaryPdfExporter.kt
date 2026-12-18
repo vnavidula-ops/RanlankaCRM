@@ -1040,7 +1040,7 @@ object SummaryPdfExporter {
             "Report Period: ${summary.startDate} to ${summary.endDate}"
         }
         val compLabel = if (summary.selectedCompanies.isEmpty()) {
-            "Mount Lavinia (RNLMLV) & Nawala (RNLNWL)"
+            "All Assigned Companies"
         } else {
             summary.selectedCompanies.joinToString(", ")
         }

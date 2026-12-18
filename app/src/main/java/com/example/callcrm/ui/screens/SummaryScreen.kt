@@ -401,7 +401,7 @@ fun SummaryScreen(
                             }
                         }
 
-                        // Branch filter chips (scoped strictly to assigned companies for current role)
+                        // Company filter chips (scoped strictly to assigned companies for current role)
                         if (visibleCompanyNames.isNotEmpty()) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -410,7 +410,7 @@ fun SummaryScreen(
                                 FilterChip(
                                     selected = selectedCompanies.isEmpty(),
                                     onClick = { selectedCompanies = emptySet() },
-                                    label = { Text("All Branches (${visibleCompanyNames.size})") },
+                                    label = { Text("All (${visibleCompanyNames.size})") },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = GoldAccent,
                                         selectedLabelColor = Color.Black,
@@ -778,7 +778,7 @@ fun SummaryScreen(
                 }
 
                 // =========================================================================
-                // SECTION 4: 🏢 Branch Breakdown (Zero-record branches hidden automatically)
+                // SECTION 4: 🏢 Breakdown by Company (Zero-record companies hidden automatically)
                 // =========================================================================
                 AnimatedVisibility(
                     visible = summary.companyBreakdowns.isNotEmpty(),
@@ -787,8 +787,8 @@ fun SummaryScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SummarySectionHeader(
-                            title = "🏢 Branch Breakdown",
-                            subtitle = "Mount Lavinia (RNLMLV) & Nawala (RNLNWL)",
+                            title = "🏢 Breakdown by Company",
+                            subtitle = "Selected Date: $periodDisplay • Role: ${activeRole.displayName}",
                             badgeText = "${summary.companyBreakdowns.size} active",
                             badgeColor = GoldBright
                         )

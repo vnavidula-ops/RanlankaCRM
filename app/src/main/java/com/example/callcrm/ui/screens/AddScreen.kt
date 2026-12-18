@@ -77,7 +77,8 @@ fun AddScreen(
     photoState: PhotoClosedUiState = PhotoClosedUiState(),
     onPhotoSelected: (Uri) -> Unit = {},
     onPrepareCameraUri: () -> Uri = { Uri.EMPTY },
-    onCameraCaptureResult: (Boolean) -> Unit = {},
+    onCameraCaptureResult: (Boolean, Uri?) -> Unit = { _, _ -> },
+    onQuickSnapBitmap: (android.graphics.Bitmap) -> Unit = {},
     onClearPhoto: () -> Unit = {},
     onExtractDetails: () -> Unit = {},
     onSavePhotoClosedBusiness: (
@@ -193,6 +194,7 @@ fun AddScreen(
                     onPhotoSelected = onPhotoSelected,
                     onPrepareCameraUri = onPrepareCameraUri,
                     onCameraCaptureResult = onCameraCaptureResult,
+                    onQuickSnapBitmap = onQuickSnapBitmap,
                     onClearPhoto = onClearPhoto,
                     onExtractDetails = onExtractDetails,
                     onSaveClosedBusiness = onSavePhotoClosedBusiness

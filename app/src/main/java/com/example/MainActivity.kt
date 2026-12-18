@@ -405,7 +405,10 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             photoState = photoClosedState,
                             onPhotoSelected = { viewModel.onPhotoSelected(it) },
                             onPrepareCameraUri = { viewModel.prepareCameraCaptureUri() },
-                            onCameraCaptureResult = { viewModel.handleCameraCaptureResult(it) },
+                            onCameraCaptureResult = { success, fallbackUri ->
+                                viewModel.handleCameraCaptureResult(success, fallbackUri)
+                            },
+                            onQuickSnapBitmap = { bmp -> viewModel.onQuickSnapBitmap(bmp) },
                             onClearPhoto = { viewModel.clearSelectedPhoto() },
                             onExtractDetails = { viewModel.extractDetailsFromSelectedPhoto() },
                             onSavePhotoClosedBusiness = { cust, phone, comp, branch, itemType, details, wt, karat, ppg, total, txDate, notes, staff, onDone ->
@@ -528,6 +531,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         CloseDealDialog(
             record = dealRecord,
             customFieldsConfig = sharedState.customFieldsConfig,
+            availableCompanies = sharedState.settings.companies,
+            availableBranches = sharedState.settings.branches,
             onDismiss = { viewModel.dismissCloseDeal() },
             onConfirm = { nic, showroom, weight, rate, value, note, customVals ->
                 viewModel.submitCloseDeal(

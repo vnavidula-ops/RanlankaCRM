@@ -46,6 +46,7 @@ class ExampleRobolectricTest {
       {
         "customerName": "ruwan jayasuriya",
         "phone": "0771234567",
+        "nic": "951234567v",
         "company": "RNLMLV",
         "branch": "mount lavinia",
         "itemType": "Gold Jewellery",
@@ -68,6 +69,7 @@ class ExampleRobolectricTest {
 
     assertEquals("Ruwan Jayasuriya", extracted.customerName)
     assertEquals("0771234567", extracted.phone)
+    assertEquals("951234567V", extracted.nic)
     assertEquals("Ran Lanka - Mount Lavinia (RNLMLV)", extracted.company)
     assertEquals("Mount Lavinia", extracted.branch)
     assertEquals("Gold Jewellery", extracted.itemType)

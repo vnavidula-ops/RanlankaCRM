@@ -402,10 +402,15 @@ fun LuxuryCompanyBreakdownCard(
 ) {
     val glowAlpha = rememberAnimatedGoldGlowAlpha()
     val code = FormatUtils.extractCompanyCode(company.companyName)
-    val friendlyBranchTitle = when (code) {
-        "RNLMLV" -> "Mount Lavinia Branch (RNLMLV)"
-        "RNLNWL" -> "Nawala Branch (RNLNWL)"
-        else -> company.companyName
+    val (companyIcon, friendlyTitle, friendlySubtitle) = when (code) {
+        "RNLMLV" -> Triple("👑", "Mount Lavinia Branch (RNLMLV)", "Ran Lanka Gem & Jewellery • $dateLabel")
+        "RNLNWL" -> Triple("👑", "Nawala Branch (RNLNWL)", "Ran Lanka Gem & Jewellery • $dateLabel")
+        "CMG" -> Triple("💰", "Cash My Gold (CMG)", "Company Summary • $dateLabel")
+        "JE" -> Triple("💎", "Jewell Exchange (JE)", "Company Summary • $dateLabel")
+        "C4G" -> Triple("🪙", "Cash For Gold (C4G)", "Company Summary • $dateLabel")
+        "GB" -> Triple("✨", "Gold Brothers (GB)", "Company Summary • $dateLabel")
+        "3CX" -> Triple("☎️", "3CX", "VoIP Line Summary • $dateLabel")
+        else -> Triple("🏢", company.companyName, dateLabel)
     }
     val animatedVolume by animateFloatAsState(
         targetValue = company.dealVolumeLkr.toFloat(),
@@ -438,13 +443,13 @@ fun LuxuryCompanyBreakdownCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "👑 $friendlyBranchTitle",
+                        text = "$companyIcon $friendlyTitle",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = GoldBright
                     )
                     Text(
-                        text = "Ran Lanka Gem & Jewellery • $dateLabel",
+                        text = friendlySubtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.70f)
                     )

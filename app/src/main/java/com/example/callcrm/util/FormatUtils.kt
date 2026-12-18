@@ -209,9 +209,20 @@ object FormatUtils {
         }
     }
 
-    val REPORT_COMPANY_CODES = listOf("RNLMLV", "RNLNWL")
+    val REPORT_COMPANY_CODES = listOf("CMG", "JE", "RNLMLV", "RNLNWL", "C4G", "GB", "3CX")
 
-    private val LEGACY_EXTERNAL_COMPANY_CODES = setOf("CMG", "JE", "C4G", "3CX", "GOLD BROTHERS")
+    fun parseFlexibleDouble(raw: String): Double {
+        val cleaned = raw.trim()
+            .replace(",", "")
+            .replace("Rs.", "", ignoreCase = true)
+            .replace("LKR", "", ignoreCase = true)
+            .trim()
+        if (cleaned.isEmpty()) return 0.0
+        cleaned.toDoubleOrNull()?.let { return if (it.isFinite() && it >= 0.0) it else 0.0 }
+        val match = Regex("""(\d+(?:\.\d+)?)""").find(cleaned)?.groupValues?.getOrNull(1)
+        val parsed = match?.toDoubleOrNull() ?: 0.0
+        return if (parsed.isFinite() && parsed >= 0.0) parsed else 0.0
+    }
 
     fun normalizeRanLankaCompanyList(
         rawCompanies: List<String>,
@@ -223,7 +234,16 @@ object FormatUtils {
             val code = extractCompanyCode(trimmed)
             val lower = trimmed.lowercase()
             when {
-                code in LEGACY_EXTERNAL_COMPANY_CODES -> null
+                code == "CMG" || lower.contains("cash my gold") ->
+                    "Cash My Gold (CMG)"
+                code == "JE" || lower.contains("jewell exchange") || lower.contains("jewel exchange") ->
+                    "Jewell Exchange (JE)"
+                code == "C4G" || lower.contains("cash for gold") ->
+                    "Cash For Gold (C4G)"
+                code == "GB" || lower.contains("gold brothers") ->
+                    "Gold Brothers (GB)"
+                code == "3CX" || lower == "3cx" ->
+                    "3CX"
                 code == "RNLMLV" || (lower.contains("ran lanka") && (lower.contains("mount") || lower.contains("mlv"))) ->
                     "Ran Lanka - Mount Lavinia (RNLMLV)"
                 code == "RNLNWL" || (lower.contains("ran lanka") && (lower.contains("nawala") || lower.contains("nwl"))) ->
@@ -235,8 +255,13 @@ object FormatUtils {
         }.distinct()
         return if (mapped.isEmpty() && fallbackToDefaults) {
             listOf(
+                "Cash My Gold (CMG)",
+                "Jewell Exchange (JE)",
                 "Ran Lanka - Mount Lavinia (RNLMLV)",
-                "Ran Lanka - Nawala (RNLNWL)"
+                "Ran Lanka - Nawala (RNLNWL)",
+                "Cash For Gold (C4G)",
+                "Gold Brothers (GB)",
+                "3CX"
             )
         } else {
             mapped
@@ -262,6 +287,7 @@ object FormatUtils {
             lower.contains("cash my gold") || lower.contains("cmg") -> "CMG"
             lower.contains("jewell exchange") || lower.contains("jewel exchange") -> "JE"
             lower.contains("cash for gold") || lower.contains("c4g") -> "C4G"
+            lower.contains("gold brothers") || lower == "gb" -> "GB"
             lower.contains("ran lanka") && lower.contains("nawala") -> "RNLNWL"
             lower.contains("ran lanka") && (lower.contains("mount") || lower.contains("mlv")) -> "RNLMLV"
             lower.contains("ran lanka") || lower.contains("ranlanka") -> "RNL"
@@ -327,6 +353,7 @@ object FormatUtils {
                 ((c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)")) &&
                     (loc.contains("nawala") || loc.contains("nwl")))
             "C4G" -> c.contains("c4g") || c.contains("cash for gold")
+            "GB" -> c.contains("gold brothers") || c.contains("(gb)") || Regex("""\bgb\b""").containsMatchIn(c)
             "3CX" -> c.contains("3cx")
             else -> c == code.trim().lowercase() || c.contains("(${code.trim().lowercase()})")
         }

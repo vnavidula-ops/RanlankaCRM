@@ -54,8 +54,13 @@ data class CrmWebSettings(
 ) {
     companion object {
         val DEFAULT_COMPANIES = listOf(
+            "Cash My Gold (CMG)",
+            "Jewell Exchange (JE)",
             "Ran Lanka - Mount Lavinia (RNLMLV)",
-            "Ran Lanka - Nawala (RNLNWL)"
+            "Ran Lanka - Nawala (RNLNWL)",
+            "Cash For Gold (C4G)",
+            "Gold Brothers (GB)",
+            "3CX"
         )
         val CALL_TYPES = listOf(
             "Positive / Price asking",
@@ -269,8 +274,13 @@ data class CrmAccessControlConfig(
     companion object {
         const val DEFAULT_ADMIN_EMAIL = "admin@ranlankacrm.com"
         val DEFAULT_COMPANIES_CONFIG = listOf(
+            "Cash My Gold (CMG)",
+            "Jewell Exchange (JE)",
             "Ran Lanka - Mount Lavinia (RNLMLV)",
-            "Ran Lanka - Nawala (RNLNWL)"
+            "Ran Lanka - Nawala (RNLNWL)",
+            "Cash For Gold (C4G)",
+            "Gold Brothers (GB)",
+            "3CX"
         )
     }
 }

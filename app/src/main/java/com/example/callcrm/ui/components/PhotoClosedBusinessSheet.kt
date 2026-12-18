@@ -2,8 +2,12 @@ package com.example.callcrm.ui.components
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -124,7 +128,8 @@ fun PhotoClosedBusinessPane(
     authSession: AuthSessionState,
     onPhotoSelected: (Uri) -> Unit,
     onPrepareCameraUri: () -> Uri = { Uri.EMPTY },
-    onCameraCaptureResult: (Boolean) -> Unit = {},
+    onCameraCaptureResult: (Boolean, Uri?) -> Unit = { _, _ -> },
+    onQuickSnapBitmap: (Bitmap) -> Unit = {},
     onClearPhoto: () -> Unit,
     onExtractDetails: () -> Unit,
     onSaveClosedBusiness: (
@@ -172,7 +177,20 @@ fun PhotoClosedBusinessPane(
 
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraPermissionMessage by remember { mutableStateOf<String?>(null) }
+    var cameraPermissionDenied by remember { mutableStateOf(false) }
     var showFullPreview by remember { mutableStateOf(false) }
+
+    val quickSnapLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            cameraPermissionMessage = null
+            cameraPermissionDenied = false
+            onQuickSnapBitmap(bitmap)
+        } else {
+            cameraPermissionMessage = "No photo returned from camera. Try Upload Image from Gallery."
+        }
+    }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -180,10 +198,8 @@ fun PhotoClosedBusinessPane(
         val fallbackUri = pendingCameraUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
         pendingCameraUriString = null
         cameraPermissionMessage = null
-        onCameraCaptureResult(success)
-        if (success && fallbackUri != null && photoState.selectedPhotoUri == null && !photoState.isPreparingPhoto) {
-            onPhotoSelected(fallbackUri)
-        }
+        cameraPermissionDenied = false
+        onCameraCaptureResult(success, fallbackUri)
     }
 
     fun startCameraIntent() {
@@ -191,10 +207,27 @@ fun PhotoClosedBusinessPane(
             val provided = onPrepareCameraUri()
             val uri = if (provided == Uri.EMPTY) createTempCameraImageUri(context) else provided
             pendingCameraUriString = uri.toString()
+            // Grant explicit temporary URI read/write permissions for strict OEM camera apps
+            runCatching {
+                val captureIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                val resolved = context.packageManager.queryIntentActivities(
+                    captureIntent,
+                    PackageManager.MATCH_DEFAULT_ONLY
+                )
+                val flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                resolved.forEach { info ->
+                    val pkg = info.activityInfo?.packageName ?: return@forEach
+                    context.grantUriPermission(pkg, uri, flags)
+                }
+            }
             cameraLauncher.launch(uri)
         }.onFailure { err ->
             pendingCameraUriString = null
-            cameraPermissionMessage = "Unable to open camera (${err.localizedMessage ?: "no camera app"}). Try Upload Image from Gallery."
+            runCatching {
+                quickSnapLauncher.launch(null)
+            }.onFailure {
+                cameraPermissionMessage = "Unable to open camera (${err.localizedMessage ?: "no camera app"}). Try Upload Image from Gallery."
+            }
         }
     }
 
@@ -203,9 +236,21 @@ fun PhotoClosedBusinessPane(
     ) { granted ->
         if (granted) {
             cameraPermissionMessage = null
+            cameraPermissionDenied = false
             startCameraIntent()
         } else {
-            cameraPermissionMessage = "Camera permission denied. You can still upload an existing photo below."
+            cameraPermissionDenied = true
+            cameraPermissionMessage = "Camera permission denied. Allow Camera in Settings or upload a photo below."
+        }
+    }
+
+    val getContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            cameraPermissionMessage = null
+            cameraPermissionDenied = false
+            onPhotoSelected(uri)
         }
     }
 
@@ -214,6 +259,7 @@ fun PhotoClosedBusinessPane(
     ) { uri ->
         if (uri != null) {
             cameraPermissionMessage = null
+            cameraPermissionDenied = false
             onPhotoSelected(uri)
         }
     }
@@ -320,7 +366,14 @@ fun PhotoClosedBusinessPane(
             manualAmountOverride = false
         }
         if (result.transactionDate.isNotBlank()) transactionDate = result.transactionDate
-        if (result.notes.isNotBlank()) notes = result.notes
+        val mergedNotes = buildString {
+            if (result.notes.isNotBlank()) append(result.notes.trim())
+            if (result.nic.isNotBlank() && !result.notes.contains(result.nic, ignoreCase = true)) {
+                if (isNotEmpty()) append(" • ")
+                append("NIC: ${result.nic}")
+            }
+        }
+        if (mergedNotes.isNotBlank()) notes = mergedNotes
         if (result.staffMember.isNotBlank()) staffMember = result.staffMember
         showPreviewCard = true
     }
@@ -328,8 +381,8 @@ fun PhotoClosedBusinessPane(
     // Auto-calculate Total Amount when Weight and Price/g are edited (unless manually overridden)
     LaunchedEffect(weightText, pricePerGramText) {
         if (!manualAmountOverride) {
-            val w = weightText.toDoubleOrNull() ?: 0.0
-            val p = pricePerGramText.toDoubleOrNull() ?: 0.0
+            val w = FormatUtils.parseFlexibleDouble(weightText)
+            val p = FormatUtils.parseFlexibleDouble(pricePerGramText)
             if (w > 0.0 && p > 0.0) {
                 val total = w * p
                 totalAmountText = if (total % 1.0 == 0.0) total.toLong().toString() else "%.2f".format(total)
@@ -337,9 +390,9 @@ fun PhotoClosedBusinessPane(
         }
     }
 
-    val parsedWeight = weightText.toDoubleOrNull() ?: 0.0
-    val parsedPricePerGram = pricePerGramText.toDoubleOrNull() ?: 0.0
-    val parsedTotalLkr = totalAmountText.toDoubleOrNull() ?: 0.0
+    val parsedWeight = FormatUtils.parseFlexibleDouble(weightText)
+    val parsedPricePerGram = FormatUtils.parseFlexibleDouble(pricePerGramText)
+    val parsedTotalLkr = FormatUtils.parseFlexibleDouble(totalAmountText)
     val slipSha256 = photoState.preparedPhoto?.sha256Hex.orEmpty()
 
     val duplicateMatch = remember(records, phone, customerName, transactionDate, parsedTotalLkr, slipSha256) {
@@ -457,8 +510,12 @@ fun PhotoClosedBusinessPane(
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
-                        }.onFailure { err ->
-                            cameraPermissionMessage = "Unable to open gallery (${err.localizedMessage ?: "error"})."
+                        }.onFailure {
+                            runCatching {
+                                getContentLauncher.launch("image/*")
+                            }.onFailure { err ->
+                                cameraPermissionMessage = "Unable to open gallery (${err.localizedMessage ?: "error"})."
+                            }
                         }
                     },
                     border = BorderStroke(1.dp, GoldAccent),
@@ -474,11 +531,49 @@ fun PhotoClosedBusinessPane(
                 }
 
                 if (cameraPermissionMessage != null) {
-                    Text(
-                        text = cameraPermissionMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StatusAmber
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = cameraPermissionMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusAmber
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (cameraPermissionDenied) {
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = Uri.fromParts("package", context.packageName, null)
+                                            }
+                                            context.startActivity(intent)
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Open App Settings", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    val hasCamera = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasCamera) {
+                                        runCatching { quickSnapLauncher.launch(null) }
+                                    } else {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("Try Quick Snap", fontWeight = FontWeight.Bold, color = GoldAccent)
+                            }
+                        }
+                    }
                 }
 
                 if (photoState.isPreparingPhoto) {
@@ -902,11 +997,25 @@ fun PhotoClosedBusinessPane(
             )
         }
 
+        val missingFields = remember(customerName, phone, company, parsedTotalLkr) {
+            buildList {
+                if (customerName.isBlank() && phone.isBlank()) add("Customer Name or Phone")
+                if (company.isBlank()) add("Company")
+                if (parsedTotalLkr <= 0.0) add("Total Amount (> 0)")
+            }
+        }
         val canSave = !photoState.isSaving &&
             duplicateMatch == null &&
-            company.isNotBlank() &&
-            (customerName.isNotBlank() || phone.isNotBlank()) &&
-            parsedTotalLkr > 0.0
+            missingFields.isEmpty()
+
+        if (!photoState.isSaving && duplicateMatch == null && missingFields.isNotEmpty()) {
+            Text(
+                text = "Required to save: ${missingFields.joinToString(", ")}",
+                style = MaterialTheme.typography.bodySmall,
+                color = StatusAmber,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
 
         Button(
             enabled = canSave,

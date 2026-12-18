@@ -63,14 +63,17 @@ class FirestoreRestCodecTest {
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Gem"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Pawn"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Diamond only"))
-        assertEquals(
-            listOf("Ran Lanka - Mount Lavinia (RNLMLV)", "Ran Lanka - Nawala (RNLNWL)"),
-            CrmWebSettings.DEFAULT_COMPANIES
+        val expectedCompanies = listOf(
+            "Cash My Gold (CMG)",
+            "Jewell Exchange (JE)",
+            "Ran Lanka - Mount Lavinia (RNLMLV)",
+            "Ran Lanka - Nawala (RNLNWL)",
+            "Cash For Gold (C4G)",
+            "Gold Brothers (GB)",
+            "3CX"
         )
-        assertEquals(
-            listOf("Ran Lanka - Mount Lavinia (RNLMLV)", "Ran Lanka - Nawala (RNLNWL)"),
-            CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG
-        )
+        assertEquals(expectedCompanies, CrmWebSettings.DEFAULT_COMPANIES)
+        assertEquals(expectedCompanies, CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG)
         assertEquals(listOf("Nawala", "Mount Lavinia"), CrmWebSettings.SHOWROOM_BRANCHES)
     }
 
@@ -267,7 +270,14 @@ class FirestoreRestCodecTest {
             FormatUtils.resolveCompanyForSimHint(CrmWebSettings.DEFAULT_COMPANIES, "RNLNWL")
         )
         assertEquals(
-            listOf("Ran Lanka - Mount Lavinia (RNLMLV)", "Ran Lanka - Nawala (RNLNWL)"),
+            listOf(
+                "Cash My Gold (CMG)",
+                "Ran Lanka - Mount Lavinia (RNLMLV)",
+                "Ran Lanka - Nawala (RNLNWL)",
+                "Jewell Exchange (JE)",
+                "Gold Brothers (GB)",
+                "3CX"
+            ),
             FormatUtils.normalizeRanLankaCompanyList(
                 listOf(
                     "Cash My Gold (CMG)",
@@ -279,8 +289,12 @@ class FirestoreRestCodecTest {
                 )
             )
         )
+        assertEquals(150_000.5, FormatUtils.parseFlexibleDouble("Rs. 150,000.50"), 0.001)
+        assertEquals(12.5, FormatUtils.parseFlexibleDouble("12.5 g"), 0.001)
+        assertEquals(0.0, FormatUtils.parseFlexibleDouble("invalid"), 0.001)
         assertTrue(FormatUtils.matchesCompanyCode("Cash My Gold (CMG)", code = "CMG"))
         assertTrue(FormatUtils.matchesCompanyCode("Jewell Exchange (JE)", code = "JE"))
+        assertTrue(FormatUtils.matchesCompanyCode("Gold Brothers (GB)", code = "GB"))
         assertFalse(FormatUtils.matchesCompanyCode("Jewellery Co", code = "JE"))
         assertTrue(FormatUtils.matchesCompanyCode("Ran Lanka", branch = "Nawala", code = "RNLNWL"))
         assertTrue(FormatUtils.matchesCompanyCode("Ran Lanka", showroom = "Mount Lavinia", code = "RNLMLV"))

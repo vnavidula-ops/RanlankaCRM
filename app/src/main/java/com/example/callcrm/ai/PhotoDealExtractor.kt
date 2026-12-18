@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
@@ -53,6 +54,7 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 data class ExtractedClosedDeal(
     val customerName: String = "",
     val phone: String = "",
+    val nic: String = "",
     val company: String = "",
     val branch: String = "",
     val itemType: String = "",
@@ -85,7 +87,8 @@ object PhotoDealExtractor {
         properties = mapOf(
             "customerName" to Schema.string(description = "Full name of the customer if written on slip/document, or empty string if absent"),
             "phone" to Schema.string(description = "Sri Lankan or international phone number of customer if present, or empty string"),
-            "company" to Schema.string(description = "Company name: Ran Lanka - Mount Lavinia (RNLMLV) or Ran Lanka - Nawala (RNLNWL), or empty string"),
+            "nic" to Schema.string(description = "Sri Lankan National Identity Card (NIC) number if visible (e.g. 951234567V or 199512345678), or empty string"),
+            "company" to Schema.string(description = "Company name matching known list (CMG, JE, RNLMLV, RNLNWL, C4G, GB, 3CX), or empty string"),
             "branch" to Schema.string(description = "Branch or showroom name e.g. Nawala or Mount Lavinia, or empty string"),
             "itemType" to Schema.string(description = "Item category e.g. Gold Jewellery, Broken Jewellery, Gold Coin, Silver, Watch, Diamond, Gem"),
             "jewelleryDetails" to Schema.string(description = "Description of items e.g. 22K necklace, 2 bangles, ring, sovereign coin"),
@@ -94,12 +97,13 @@ object PhotoDealExtractor {
             "pricePerGram" to Schema.double(description = "Rate per gram in LKR as a number, or 0 if not listed"),
             "totalAmountLkr" to Schema.double(description = "Total transaction payout/invoice amount in Sri Lankan Rupees (LKR) as a number, or 0 if absent"),
             "transactionDate" to Schema.string(description = "Date on receipt normalized strictly as YYYY-MM-DD, or empty string if unclear"),
-            "notes" to Schema.string(description = "Receipt/invoice number, NIC, payment mode, or handwritten remarks"),
+            "notes" to Schema.string(description = "Receipt/invoice number, payment mode, or handwritten remarks"),
             "staffMember" to Schema.string(description = "Staff or cashier name if signed/printed, or empty string")
         ),
         optionalProperties = listOf(
             "customerName",
             "phone",
+            "nic",
             "company",
             "branch",
             "itemType",
@@ -137,12 +141,58 @@ object PhotoDealExtractor {
         )
     }
 
+    suspend fun prepareBitmap(rawBitmap: Bitmap): PreparedSlipPhoto =
+        withContext(Dispatchers.IO) {
+            val maxSide = maxOf(rawBitmap.width, rawBitmap.height)
+            val scaled = if (maxSide > MAX_IMAGE_DIMENSION) {
+                val scale = MAX_IMAGE_DIMENSION.toFloat() / maxSide.toFloat()
+                val dstW = (rawBitmap.width * scale).toInt().coerceAtLeast(1)
+                val dstH = (rawBitmap.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(rawBitmap, dstW, dstH, true)
+            } else {
+                rawBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: rawBitmap
+            }
+            val jpegStream = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 86, jpegStream)
+            val bytes = jpegStream.toByteArray()
+            val shaHex = MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+            PreparedSlipPhoto(
+                bitmap = scaled,
+                jpegBytes = bytes,
+                sha256Hex = shaHex
+            )
+        }
+
     suspend fun preparePhoto(context: Context, imageUri: Uri): PreparedSlipPhoto =
         withContext(Dispatchers.IO) {
+            val rawBytes = runCatching {
+                context.contentResolver.openInputStream(imageUri)?.use { stream ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = stream.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > 24 * 1024 * 1024) {
+                            throw IllegalStateException("Image exceeds 24MB limit.")
+                        }
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                }
+            }.getOrNull()
+
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(imageUri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: throw IllegalStateException("Unable to read selected image file.")
+            if (rawBytes != null && rawBytes.isNotEmpty()) {
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            } else {
+                context.contentResolver.openInputStream(imageUri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                } ?: throw IllegalStateException("Unable to read selected image file.")
+            }
 
             val srcW = bounds.outWidth
             val srcH = bounds.outHeight
@@ -156,12 +206,21 @@ object PhotoDealExtractor {
             }
 
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val decoded = context.contentResolver.openInputStream(imageUri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            val decoded = if (rawBytes != null && rawBytes.isNotEmpty()) {
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+            } else {
+                context.contentResolver.openInputStream(imageUri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                }
             } ?: throw IllegalStateException("Failed to decode photo bitmap.")
 
-            val rotationDeg = context.contentResolver.openInputStream(imageUri)?.use { stream ->
-                runCatching {
+            val rotationDeg = runCatching {
+                val exifStream = if (rawBytes != null && rawBytes.isNotEmpty()) {
+                    ByteArrayInputStream(rawBytes)
+                } else {
+                    context.contentResolver.openInputStream(imageUri)
+                }
+                exifStream?.use { stream ->
                     val exif = ExifInterface(stream)
                     when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
                         ExifInterface.ORIENTATION_ROTATE_90 -> 90f
@@ -169,8 +228,8 @@ object PhotoDealExtractor {
                         ExifInterface.ORIENTATION_ROTATE_270 -> 270f
                         else -> 0f
                     }
-                }.getOrDefault(0f)
-            } ?: 0f
+                } ?: 0f
+            }.getOrDefault(0f)
 
             val rotated = if (rotationDeg != 0f) {
                 val matrix = Matrix().apply { postRotate(rotationDeg) }
@@ -240,10 +299,10 @@ object PhotoDealExtractor {
             Known branches: $branchList
             Rules:
             - Extract only values clearly readable or strongly implied in the photo. Leave unknown string fields empty ("") and unknown numbers as 0.
-            - Match company and branch to the closest known option when visible on headers/stamps (e.g. Mount Lavinia / RNLMLV -> Ran Lanka - Mount Lavinia (RNLMLV), Nawala / RNLNWL -> Ran Lanka - Nawala (RNLNWL)).
+            - Match company and branch to the closest known option when visible on headers/stamps (e.g. CMG -> Cash My Gold (CMG), JE -> Jewell Exchange (JE), C4G -> Cash For Gold (C4G), GB / Gold Brothers -> Gold Brothers (GB), 3CX -> 3CX, Mount Lavinia / RNLMLV -> Ran Lanka - Mount Lavinia (RNLMLV), Nawala / RNLNWL -> Ran Lanka - Nawala (RNLNWL)).
             - Format transactionDate strictly as YYYY-MM-DD if visible (e.g. 18/12/2026 -> 2026-12-18).
             - For numbers (weightGrams, pricePerGram, totalAmountLkr), strip currency text like Rs. or LKR and commas.
-            - Put invoice/slip serial numbers, NIC numbers, or handwritten remarks into notes.
+            - Put Sri Lankan NIC number into nic (if visible) and invoice/slip serial numbers or handwritten remarks into notes.
         """.trimIndent()
 
         val inputContent = content {
@@ -312,9 +371,11 @@ object PhotoDealExtractor {
         val rawDate = json.optString("transactionDate", "").trim()
         val isoDate = FormatUtils.normalizeIsoDate(rawDate).ifBlank { FormatUtils.todayDate() }
 
+        val rawNic = json.optString("nic", "").trim().uppercase()
         return ExtractedClosedDeal(
             customerName = FormatUtils.capitalizeWordsStart(json.optString("customerName", "").trim()),
             phone = json.optString("phone", "").trim(),
+            nic = rawNic,
             company = matchedCompany,
             branch = matchedBranch,
             itemType = json.optString("itemType", "").trim(),

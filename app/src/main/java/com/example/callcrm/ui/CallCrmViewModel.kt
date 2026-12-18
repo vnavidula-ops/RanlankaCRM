@@ -1263,23 +1263,52 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         return uri
     }
 
-    fun handleCameraCaptureResult(success: Boolean) {
+    fun handleCameraCaptureResult(success: Boolean, fallbackUri: Uri? = null) {
         val prefs = app.getSharedPreferences("callcrm_camera_state", Context.MODE_PRIVATE)
         val uriString = prefs.getString("pending_uri", null)
         val filePath = prefs.getString("pending_path", null)
         prefs.edit().remove("pending_uri").remove("pending_path").apply()
 
-        val uri = uriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        val uri = uriString?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: fallbackUri
         val hasCapturedBytes = !filePath.isNullOrBlank() &&
-            java.io.File(filePath).let { it.exists() && it.length() > 1024L }
+            java.io.File(filePath).let { it.exists() && it.length() > 512L }
 
         if (uri != null && (success || hasCapturedBytes)) {
             onPhotoSelected(uri, autoExtract = true)
         } else if (success) {
             _photoClosedState.value = _photoClosedState.value.copy(
                 isPreparingPhoto = false,
-                photoError = "Camera returned without a readable photo file. Please try Take Photo or Upload Image."
+                photoError = "Camera returned without a readable photo file. Please try Quick Snap or Upload Image."
             )
+        }
+    }
+
+    fun onQuickSnapBitmap(bitmap: android.graphics.Bitmap, autoExtract: Boolean = true) {
+        extractJob?.cancel()
+        viewModelScope.launch {
+            _photoClosedState.value = PhotoClosedUiState(
+                isPreparingPhoto = true,
+                extractionState = ExtractionUiState.Idle
+            )
+            val res = runCatching { PhotoDealExtractor.prepareBitmap(bitmap) }
+            res.onSuccess { prepared ->
+                _photoClosedState.value = PhotoClosedUiState(
+                    preparedPhoto = prepared,
+                    isPreparingPhoto = false,
+                    extractionState = ExtractionUiState.Idle
+                )
+                if (autoExtract) {
+                    extractDetailsFromSelectedPhoto()
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                val msg = err.message ?: "Unable to process captured photo"
+                _photoClosedState.value = PhotoClosedUiState(
+                    isPreparingPhoto = false,
+                    photoError = msg
+                )
+                _snackbarEvents.tryEmit(msg)
+            }
         }
     }
 
