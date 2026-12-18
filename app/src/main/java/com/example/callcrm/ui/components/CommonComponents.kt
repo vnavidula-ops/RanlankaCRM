@@ -620,6 +620,7 @@ fun CustomerHistoryBanner(
     phone: String,
     records: List<CrmRecord>,
     targetDate: String = FormatUtils.todayDate(),
+    pendingRecordIds: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val info = remember(phone, records, targetDate) {
@@ -627,9 +628,21 @@ fun CustomerHistoryBanner(
     }
     if (info.tag == CustomerHistoryTag.NONE) return
 
+    val isTodayPending = remember(phone, records, targetDate, pendingRecordIds) {
+        val key = FormatUtils.normalizePhoneKey(phone)
+        val day = FormatUtils.normalizeIsoDate(targetDate).ifBlank { FormatUtils.todayDate() }
+        key.length >= 7 && pendingRecordIds.isNotEmpty() && records.any {
+            FormatUtils.normalizePhoneKey(it.phone) == key &&
+                CrmRepository.recordCallDateIso(it) == day &&
+                it.id in pendingRecordIds
+        }
+    }
+
     val accent = when (info.tag) {
         CustomerHistoryTag.REGULAR_CUSTOMER -> GoldAccent
+        CustomerHistoryTag.NEW_CUSTOMER -> StatusGreen
         CustomerHistoryTag.REGULAR_CALLER -> StatusBlue
+        CustomerHistoryTag.NEW_CALLER -> StatusAmber
         CustomerHistoryTag.NONE -> MaterialTheme.colorScheme.primary
     }
 
@@ -646,16 +659,18 @@ fun CustomerHistoryBanner(
         ) {
             InfoChip(
                 text = when (info.tag) {
-                    CustomerHistoryTag.REGULAR_CUSTOMER -> "★ Regular Customer (${info.priorRecordCount} records)"
+                    CustomerHistoryTag.REGULAR_CUSTOMER -> "★ Regular Customer (${info.closedDealCount} closed)"
+                    CustomerHistoryTag.NEW_CUSTOMER -> "New Customer (1 closed)"
                     CustomerHistoryTag.REGULAR_CALLER -> "Regular Caller (${info.priorRecordCount} prior)"
+                    CustomerHistoryTag.NEW_CALLER -> "New Caller"
                     CustomerHistoryTag.NONE -> ""
                 },
                 tint = accent
             )
-            if (info.savedOnTargetDate) {
-                InfoChip(text = "✓ Saved Today", tint = StatusGreen)
-            } else {
-                InfoChip(text = "Not Saved Today", tint = StatusAmber)
+            when {
+                isTodayPending -> InfoChip(text = "⏳ Pending Sync", tint = StatusAmber)
+                info.savedOnTargetDate -> InfoChip(text = "✓ Saved Today", tint = StatusGreen)
+                else -> InfoChip(text = "Not Saved Today", tint = StatusAmber)
             }
         }
     }
@@ -666,7 +681,9 @@ fun CustomerHistoryBanner(
 fun CrmRecordCard(
     record: CrmRecord,
     isRegular: Boolean,
+    isNewCustomer: Boolean = false,
     isRegularCaller: Boolean = false,
+    isPendingSync: Boolean = false,
     showFollowUpCheckbox: Boolean = false,
     onToggleFollowUp: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
@@ -752,8 +769,12 @@ fun CrmRecordCard(
                                     )
                                 }
                             }
+                        } else if (isNewCustomer) {
+                            InfoChip(text = "New Customer", tint = StatusGreen)
                         } else if (isRegularCaller) {
                             InfoChip(text = "Regular Caller", tint = StatusBlue)
+                        } else {
+                            InfoChip(text = "New Caller", tint = StatusAmber)
                         }
                     }
 
@@ -794,6 +815,9 @@ fun CrmRecordCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 StatusBadgeChip(status = record.status)
+                if (isPendingSync) {
+                    InfoChip(text = "⏳ Pending Sync", tint = StatusAmber)
+                }
                 if (record.isClosedBusiness()) {
                     InfoChip(text = "Closed", tint = StatusGreen)
                 }

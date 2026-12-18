@@ -166,7 +166,9 @@ data class CrmWebSettings(
 
 enum class CustomerHistoryTag {
     NONE,
+    NEW_CALLER,
     REGULAR_CALLER,
+    NEW_CUSTOMER,
     REGULAR_CUSTOMER
 }
 
@@ -213,7 +215,8 @@ data class CrmSharedState(
     val records: List<CrmRecord> = emptyList(),
     val settings: CrmWebSettings = CrmWebSettings(),
     val customFieldsConfig: List<CustomFieldConfig> = emptyList(),
-    val updateTime: String = ""
+    val updateTime: String = "",
+    val pendingRecordIds: Set<String> = emptySet()
 )
 
 data class MemberNumber(
@@ -320,7 +323,9 @@ data class DeviceCallLogEntry(
     val callSource: String = "", // "", "WhatsApp", "3CX"
     val isInCrm: Boolean = false,
     val isSavedOnCallDate: Boolean = false,
+    val isPendingSync: Boolean = false,
     val isClosedCustomer: Boolean = false,
+    val isNewCustomer: Boolean = false,
     val isRegularCustomer: Boolean = false,
     val isRegularCaller: Boolean = false
 )

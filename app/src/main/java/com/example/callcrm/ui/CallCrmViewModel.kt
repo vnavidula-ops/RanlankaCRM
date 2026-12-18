@@ -130,10 +130,18 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 voipCalls,
                 CallerIdSuggestionBus.updates
             ) { state, cfg, suggested, voips, _ ->
-                CallLogInputs(state.records, cfg.showAllCallLogs, cfg.memberNumbers, suggested, voips)
+                CallLogInputs(
+                    records = state.records,
+                    pendingRecordIds = state.pendingRecordIds,
+                    showAll = cfg.showAllCallLogs,
+                    members = cfg.memberNumbers,
+                    suggested = suggested,
+                    voips = voips
+                )
             }.collect { input ->
                 refreshDeviceCallLog(
                     records = input.records,
+                    pendingRecordIds = input.pendingRecordIds,
                     showAllLogs = input.showAll,
                     memberNumbers = input.members,
                     suggestedCallerNames = input.suggested,
@@ -167,8 +175,10 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     fun onAppResumed() {
         viewModelScope.launch {
             val cfg = settings.value
+            val currentState = sharedState.value
             refreshDeviceCallLog(
-                records = sharedState.value.records,
+                records = currentState.records,
+                pendingRecordIds = currentState.pendingRecordIds,
                 showAllLogs = cfg.showAllCallLogs,
                 memberNumbers = cfg.memberNumbers,
                 suggestedCallerNames = callerIdCache.value,
@@ -220,8 +230,10 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             _isRefreshing.value = true
             val ok = repository.syncNow()
             val cfg = settings.value
+            val currentState = sharedState.value
             refreshDeviceCallLog(
-                records = sharedState.value.records,
+                records = currentState.records,
+                pendingRecordIds = currentState.pendingRecordIds,
                 showAllLogs = cfg.showAllCallLogs,
                 memberNumbers = cfg.memberNumbers,
                 suggestedCallerNames = callerIdCache.value,
@@ -241,6 +253,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshDeviceCallLog(
         records: List<CrmRecord> = sharedState.value.records,
+        pendingRecordIds: Set<String> = sharedState.value.pendingRecordIds,
         showAllLogs: Boolean = settings.value.showAllCallLogs,
         memberNumbers: List<MemberNumber> = settings.value.memberNumbers,
         suggestedCallerNames: Map<String, String> = callerIdCache.value,
@@ -254,7 +267,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     showAllLogs = showAllLogs,
                     memberNumbers = memberNumbers,
                     suggestedCallerNames = suggestedCallerNames,
-                    voipCalls = voipEntries
+                    voipCalls = voipEntries,
+                    pendingRecordIds = pendingRecordIds
                 )
             }
             _recentCalls.value = entries
@@ -484,6 +498,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 recordId = record.id,
                 overlayFields = mapOf("followUpDone" to done)
             )
+            if (done) closeDuplicateOpenFollowUps(record)
             emitOutcomeSnackbar(outcome, customSyncMsg = if (done) "Follow-up marked done" else "Follow-up reopened")
         }
     }
@@ -513,6 +528,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     "outcomeDate" to FormatUtils.todayDate()
                 )
             )
+            closeDuplicateOpenFollowUps(record)
             _visitedOnlyTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Marked Visited Only & synced")
         }
@@ -543,6 +559,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     "outcomeDate" to FormatUtils.todayDate()
                 )
             )
+            closeDuplicateOpenFollowUps(record)
             _notVisitedTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Saved: $cleanDetail")
         }
@@ -578,6 +595,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     "outcomeDate" to FormatUtils.todayDate()
                 )
             )
+            closeDuplicateOpenFollowUps(record)
             _rescheduleTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Rescheduled to $newDate")
         }
@@ -625,6 +643,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     "manualFollowUp" to "false"
                 )
             )
+            closeDuplicateOpenFollowUps(record)
             _followUpOutcomeTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Scheduled $mode for ${date.trim()}")
         }
@@ -648,6 +667,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     "manualFollowUp" to "false"
                 )
             )
+            closeDuplicateOpenFollowUps(record)
             _followUpOutcomeTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Completed: Not Interested")
         }
@@ -681,6 +701,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                         "outcomeDate" to FormatUtils.todayDate()
                     )
                 )
+                closeDuplicateOpenFollowUps(record)
                 _followUpOutcomeTarget.value = null
                 emitOutcomeSnackbar(outcome, customSyncMsg = "Follow-back scheduled for $targetDate")
             } else {
@@ -700,9 +721,28 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                         "manualFollowUp" to "false"
                     )
                 )
+                closeDuplicateOpenFollowUps(record)
                 _followUpOutcomeTarget.value = null
                 emitOutcomeSnackbar(outcome, customSyncMsg = "Completed: No Answer (finished)")
             }
+        }
+    }
+
+    private suspend fun closeDuplicateOpenFollowUps(primary: CrmRecord) {
+        val targetKey = CrmRepository.customerDedupKey(primary)
+        val today = FormatUtils.todayDate()
+        val duplicates = sharedState.value.records.filter { other ->
+            other.id != primary.id &&
+                other.id.isNotBlank() &&
+                CrmRepository.customerDedupKey(other) == targetKey &&
+                CrmRepository.needsFollowUp(other, today)
+        }
+        for (dup in duplicates) {
+            repository.updateRecordFields(
+                recordId = dup.id,
+                overlayFields = mapOf("followUpDone" to true),
+                customValuesOverlay = mapOf("manualFollowUp" to "false")
+            )
         }
     }
 
@@ -747,6 +787,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 overlayFields = overlay,
                 customValuesOverlay = customOverlay
             )
+            closeDuplicateOpenFollowUps(record)
             _closeDealTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Business Closed & moved to Closed Customers!")
         }
@@ -778,6 +819,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     "outcomeDate" to FormatUtils.todayDate()
                 )
             )
+            closeDuplicateOpenFollowUps(record)
             _cancelTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Saved as Appointment Cancelled")
         }
@@ -1063,14 +1105,15 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private fun emitOutcomeSnackbar(outcome: SaveOutcome, customSyncMsg: String = "Saved & synced") {
         val msg = when (outcome) {
             SaveOutcome.SYNCED -> customSyncMsg
-            SaveOutcome.QUEUED_OFFLINE -> "Offline - saved locally & will sync"
-            SaveOutcome.QUEUED_ON_ERROR -> "Queued locally - sync retry pending"
+            SaveOutcome.QUEUED_OFFLINE -> "Offline - saved locally ONLY (will sync when online)"
+            SaveOutcome.QUEUED_ON_ERROR -> "Not in Web CRM yet - sync failed (${syncStatus.value.errorMessage ?: "retrying"})"
         }
         _snackbarEvents.tryEmit(msg)
     }
 
     private data class CallLogInputs(
         val records: List<CrmRecord>,
+        val pendingRecordIds: Set<String>,
         val showAll: Boolean,
         val members: List<MemberNumber>,
         val suggested: Map<String, String>,

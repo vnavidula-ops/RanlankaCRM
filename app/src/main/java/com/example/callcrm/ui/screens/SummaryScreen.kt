@@ -752,7 +752,7 @@ fun SummaryScreen(
                                 tint = GoldAccent,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Text("Regular Customers (Closed)", style = MaterialTheme.typography.bodyMedium)
+                            Text("Regular Customers (2+ Closed)", style = MaterialTheme.typography.bodyMedium)
                         }
                         Text(
                             text = "$regularCount",

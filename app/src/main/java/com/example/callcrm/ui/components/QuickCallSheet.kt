@@ -94,6 +94,7 @@ import kotlinx.coroutines.withContext
 fun QuickCallEntryBottomSheet(
     capturedCall: CapturedCall,
     records: List<CrmRecord> = emptyList(),
+    pendingRecordIds: Set<String> = emptySet(),
     allRecentCalls: List<DeviceCallLogEntry> = emptyList(),
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
@@ -597,7 +598,8 @@ fun QuickCallEntryBottomSheet(
             CustomerHistoryBanner(
                 phone = phone,
                 records = records,
-                targetDate = capturedCall.callDate.ifBlank { FormatUtils.todayDate() }
+                targetDate = capturedCall.callDate.ifBlank { FormatUtils.todayDate() },
+                pendingRecordIds = pendingRecordIds
             )
 
             DropdownSelector(

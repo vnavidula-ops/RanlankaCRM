@@ -348,11 +348,12 @@ object FirestoreRestCodec {
         JSONObject().apply { put("booleanValue", value) }
 
     private fun numberVal(value: Double): JSONObject {
+        val safe = if (value.isFinite()) value else 0.0
         return JSONObject().apply {
-            if (value % 1.0 == 0.0) {
-                put("integerValue", value.toLong().toString())
+            if (safe % 1.0 == 0.0) {
+                put("integerValue", safe.toLong().toString())
             } else {
-                put("doubleValue", value)
+                put("doubleValue", safe)
             }
         }
     }

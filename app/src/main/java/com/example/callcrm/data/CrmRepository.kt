@@ -12,6 +12,7 @@ import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.PendingMutation
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.model.SyncStatusType
+import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.util.FormatUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
 
@@ -61,7 +63,16 @@ class CrmRepository(private val context: Context) {
                     FirestoreRestCodec.parseDocumentResponse(cachedJson)
                 }.getOrDefault(CrmSharedState())
                 val effectiveRecords = applyMutationsInMemory(baseState.records, queue)
-                _sharedState.value = baseState.copy(records = effectiveRecords)
+                val pendingIds = queue.mapNotNull { mutation ->
+                    when (mutation) {
+                        is PendingMutation.AddRecord -> mutation.record.id.takeIf { it.isNotBlank() }
+                        is PendingMutation.OverlayRecord -> mutation.recordId.takeIf { it.isNotBlank() }
+                    }
+                }.toSet()
+                _sharedState.value = baseState.copy(
+                    records = effectiveRecords,
+                    pendingRecordIds = pendingIds
+                )
 
                 val current = _syncStatus.value
                 val nextType = when {
@@ -138,14 +149,41 @@ class CrmRepository(private val context: Context) {
 
         return@withLock try {
             val updatedRawJson = if (queue.isNotEmpty()) {
-                val sentIds = queue.map { it.mutationId }.toSet()
-                val res = restClient.applyMutationsSafely(
-                    projectId = settings.projectId,
-                    apiKey = settings.apiKey,
-                    mutations = queue
-                )
-                preferences.removeMutationsByIds(sentIds)
-                res
+                try {
+                    val sentIds = queue.map { it.mutationId }.toSet()
+                    val res = restClient.applyMutationsSafely(
+                        projectId = settings.projectId,
+                        apiKey = settings.apiKey,
+                        mutations = queue
+                    )
+                    preferences.removeMutationsByIds(sentIds)
+                    res
+                } catch (batchErr: FirestoreRestException) {
+                    if (queue.size > 1 && !batchErr.isPreconditionConflict && batchErr.code in 400..499) {
+                        var latestRaw: String? = null
+                        var firstErr: FirestoreRestException? = null
+                        for (single in queue) {
+                            try {
+                                val res = restClient.applyMutationsSafely(
+                                    projectId = settings.projectId,
+                                    apiKey = settings.apiKey,
+                                    mutations = listOf(single)
+                                )
+                                preferences.removeMutationsByIds(setOf(single.mutationId))
+                                latestRaw = res
+                            } catch (singleErr: FirestoreRestException) {
+                                if (firstErr == null) firstErr = singleErr
+                            }
+                        }
+                        if (latestRaw != null) {
+                            preferences.saveCachedDocumentJson(latestRaw)
+                        }
+                        if (firstErr != null) throw firstErr
+                        latestRaw ?: restClient.fetchSharedStateRaw(settings.projectId, settings.apiKey)
+                    } else {
+                        throw batchErr
+                    }
+                }
             } else {
                 restClient.fetchSharedStateRaw(
                     projectId = settings.projectId,
@@ -186,7 +224,7 @@ class CrmRepository(private val context: Context) {
         }
     }
 
-    suspend fun addRecord(record: CrmRecord): SaveOutcome {
+    suspend fun addRecord(record: CrmRecord): SaveOutcome = withContext(scope.coroutineContext) {
         val mutation = PendingMutation.AddRecord(
             mutationId = UUID.randomUUID().toString(),
             createdAtMillis = System.currentTimeMillis(),
@@ -194,10 +232,14 @@ class CrmRepository(private val context: Context) {
         )
         preferences.enqueueMutation(mutation)
         if (!checkCurrentlyOnline()) {
-            return SaveOutcome.QUEUED_OFFLINE
+            ReminderScheduler.scheduleImmediateSync(context)
+            return@withContext SaveOutcome.QUEUED_OFFLINE
         }
         val ok = syncNow()
-        return if (ok) SaveOutcome.SYNCED else {
+        if (ok) {
+            SaveOutcome.SYNCED
+        } else {
+            ReminderScheduler.scheduleImmediateSync(context)
             if (!checkCurrentlyOnline()) SaveOutcome.QUEUED_OFFLINE else SaveOutcome.QUEUED_ON_ERROR
         }
     }
@@ -206,7 +248,7 @@ class CrmRepository(private val context: Context) {
         recordId: String,
         overlayFields: Map<String, Any?>,
         customValuesOverlay: Map<String, String>? = null
-    ): SaveOutcome {
+    ): SaveOutcome = withContext(scope.coroutineContext) {
         val mutation = PendingMutation.OverlayRecord(
             mutationId = UUID.randomUUID().toString(),
             createdAtMillis = System.currentTimeMillis(),
@@ -216,10 +258,14 @@ class CrmRepository(private val context: Context) {
         )
         preferences.enqueueMutation(mutation)
         if (!checkCurrentlyOnline()) {
-            return SaveOutcome.QUEUED_OFFLINE
+            ReminderScheduler.scheduleImmediateSync(context)
+            return@withContext SaveOutcome.QUEUED_OFFLINE
         }
         val ok = syncNow()
-        return if (ok) SaveOutcome.SYNCED else {
+        if (ok) {
+            SaveOutcome.SYNCED
+        } else {
+            ReminderScheduler.scheduleImmediateSync(context)
             if (!checkCurrentlyOnline()) SaveOutcome.QUEUED_OFFLINE else SaveOutcome.QUEUED_ON_ERROR
         }
     }
@@ -333,19 +379,36 @@ class CrmRepository(private val context: Context) {
         data class CustomerHistoryInfo(
             val tag: CustomerHistoryTag = CustomerHistoryTag.NONE,
             val priorRecordCount: Int = 0,
+            val closedDealCount: Int = 0,
             val savedOnTargetDate: Boolean = false
         )
 
         /**
-         * Customers who already have at least one saved Closed Business record
-         * are marked as "Regular Customer".
+         * Customers who closed 2 or more businesses (came back and closed again)
+         * are marked as "Regular Customer". 1 closed business = "New Customer".
          */
         fun regularPhoneKeys(records: List<CrmRecord>): Set<String> {
             return records
+                .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
                 .filter { it.isClosedBusiness() }
                 .map { FormatUtils.normalizePhoneKey(it.phone) }
                 .filter { it.isNotEmpty() }
-                .toSet()
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it >= 2 }
+                .keys
+        }
+
+        fun newCustomerPhoneKeys(records: List<CrmRecord>): Set<String> {
+            return records
+                .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+                .filter { it.isClosedBusiness() }
+                .map { FormatUtils.normalizePhoneKey(it.phone) }
+                .filter { it.isNotEmpty() }
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it == 1 }
+                .keys
         }
 
         /**
@@ -358,24 +421,88 @@ class CrmRepository(private val context: Context) {
                 .toSet()
         }
 
+        fun customerDedupKey(record: CrmRecord): String {
+            val phoneKey = FormatUtils.normalizePhoneKey(record.phone)
+            return when {
+                phoneKey.length >= 7 -> "p_$phoneKey"
+                record.customerName.trim().isNotBlank() -> "n_${record.customerName.trim().lowercase()}"
+                else -> "id_${record.id}"
+            }
+        }
+
+        fun recordCallDateIso(record: CrmRecord): String {
+            val direct = FormatUtils.normalizeIsoDate(record.callDate)
+            if (direct.isNotEmpty()) return direct
+            val appt = FormatUtils.normalizeIsoDate(record.apptDate)
+            if (appt.isNotEmpty()) return appt
+            val idMillis = record.id.split("_").getOrNull(1)?.toLongOrNull()
+            return if (idMillis != null && idMillis > 1_000_000_000_000L) {
+                FormatUtils.formatDateFromMillis(idMillis)
+            } else {
+                ""
+            }
+        }
+
         fun customerHistoryInfo(
             phone: String,
             records: List<CrmRecord>,
-            targetDate: String = FormatUtils.todayDate()
+            targetDate: String = FormatUtils.todayDate(),
+            currentRecordId: String? = null
         ): CustomerHistoryInfo {
             val key = FormatUtils.normalizePhoneKey(phone)
             if (key.length < 7) return CustomerHistoryInfo()
-            val matching = records.filter { FormatUtils.normalizePhoneKey(it.phone) == key }
-            if (matching.isEmpty()) return CustomerHistoryInfo()
+            val distinctRecords = records.distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            val matching = distinctRecords.filter { FormatUtils.normalizePhoneKey(it.phone) == key }
+            val closedCount = matching.count { it.isClosedBusiness() }
+            val targetDay = FormatUtils.normalizeIsoDate(targetDate).ifBlank { FormatUtils.todayDate() }
+            val savedOnDate = matching.any { recordCallDateIso(it) == targetDay }
+            val distinctDates = matching
+                .mapNotNull { recordCallDateIso(it).takeIf { d -> d.length == 10 } }
+                .distinct()
 
-            val hasClosed = matching.any { it.isClosedBusiness() }
-            val savedOnDate = matching.any { it.callDate.take(10) == targetDate.take(10) }
+            val tag = when {
+                closedCount >= 2 -> CustomerHistoryTag.REGULAR_CUSTOMER
+                closedCount == 1 -> CustomerHistoryTag.NEW_CUSTOMER
+                currentRecordId != null -> {
+                    val currentDate = matching
+                        .firstOrNull { it.id == currentRecordId }
+                        ?.let { recordCallDateIso(it) }
+                        .orEmpty()
+                    val hasAnotherDayCall = distinctDates.size >= 2 ||
+                        matching.any { other ->
+                            other.id != currentRecordId &&
+                                recordCallDateIso(other).let { d ->
+                                    d.length == 10 && currentDate.length == 10 && d != currentDate
+                                }
+                        }
+                    if (hasAnotherDayCall) {
+                        CustomerHistoryTag.REGULAR_CALLER
+                    } else {
+                        CustomerHistoryTag.NEW_CALLER
+                    }
+                }
+                (targetDay.length == 10 && distinctDates.any { it < targetDay }) ||
+                    distinctDates.size >= 2 -> CustomerHistoryTag.REGULAR_CALLER
+                else -> CustomerHistoryTag.NEW_CALLER
+            }
             return CustomerHistoryInfo(
-                tag = if (hasClosed) CustomerHistoryTag.REGULAR_CUSTOMER else CustomerHistoryTag.REGULAR_CALLER,
+                tag = tag,
                 priorRecordCount = matching.size,
+                closedDealCount = closedCount,
                 savedOnTargetDate = savedOnDate
             )
         }
+
+        private val GENERIC_CALLER_NAMES = setOf(
+            "unknown",
+            "unnamed",
+            "unnamed customer",
+            "customer",
+            "caller",
+            "whatsapp",
+            "3cx",
+            "private number"
+        )
 
         fun findSameDayDuplicateRecord(
             records: List<CrmRecord>,
@@ -383,16 +510,17 @@ class CrmRepository(private val context: Context) {
             customerName: String,
             callDate: String = FormatUtils.todayDate()
         ): CrmRecord? {
-            val targetDate = callDate.trim().take(10).ifBlank { FormatUtils.todayDate() }
+            val targetDate = FormatUtils.normalizeIsoDate(callDate).ifBlank { FormatUtils.todayDate() }
             val phoneKey = FormatUtils.normalizePhoneKey(phone)
             val cleanName = customerName.trim()
+            val isSpecificName = cleanName.length >= 3 && cleanName.lowercase() !in GENERIC_CALLER_NAMES
 
             return records.firstOrNull { rec ->
                 if (rec.isWalkIn || rec.isClosedBusiness()) return@firstOrNull false
-                if (rec.callDate.trim().take(10) != targetDate) return@firstOrNull false
+                if (recordCallDateIso(rec) != targetDate) return@firstOrNull false
                 when {
                     phoneKey.length >= 7 -> FormatUtils.normalizePhoneKey(rec.phone) == phoneKey
-                    cleanName.isNotBlank() -> rec.customerName.trim().equals(cleanName, ignoreCase = true)
+                    isSpecificName -> rec.customerName.trim().equals(cleanName, ignoreCase = true)
                     else -> false
                 }
             }

@@ -145,7 +145,7 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `customer history distinguishes Regular Customer, Regular Caller, and saved-on-date`() {
+    fun `customer history distinguishes Regular Customer (2+ closed), New Customer (1 closed), Regular Caller, New Caller, and dedup keys`() {
         val openPreviousDay = CrmRecord(
             id = "r1",
             phone = "0771111111",
@@ -153,40 +153,96 @@ class FirestoreRestCodecTest {
             status = "Visited Only",
             manualRegular = true
         )
-        val closedCall = CrmRecord(
+        val closedOnce = CrmRecord(
             id = "r2",
             phone = "0772222222",
             callDate = "2026-12-15",
             status = "Business Closed"
         )
-        val legacyClosed = CrmRecord(
+        val closedTwiceFirst = CrmRecord(
             id = "r3",
             phone = "0773333333",
             callDate = "2026-12-10",
             status = "Closed"
         )
+        val closedTwiceSecond = CrmRecord(
+            id = "r4",
+            phone = "+94 77 333 3333",
+            callDate = "2026-12-15",
+            status = "Business Closed"
+        )
 
-        val records = listOf(openPreviousDay, closedCall, legacyClosed)
+        val records = listOf(openPreviousDay, closedOnce, closedTwiceFirst, closedTwiceSecond)
         val regularKeys = CrmRepository.regularPhoneKeys(records)
+        val newCustomerKeys = CrmRepository.newCustomerPhoneKeys(records)
+
         assertFalse(FormatUtils.normalizePhoneKey("0771111111") in regularKeys)
-        assertTrue(FormatUtils.normalizePhoneKey("0772222222") in regularKeys)
+        assertFalse(FormatUtils.normalizePhoneKey("0772222222") in regularKeys)
+        assertTrue(FormatUtils.normalizePhoneKey("0772222222") in newCustomerKeys)
         assertTrue(FormatUtils.normalizePhoneKey("0773333333") in regularKeys)
+        assertFalse(FormatUtils.normalizePhoneKey("0773333333") in newCustomerKeys)
 
         val callerOnToday = CrmRepository.customerHistoryInfo("0771111111", records, "2026-12-15")
         assertEquals(CustomerHistoryTag.REGULAR_CALLER, callerOnToday.tag)
         assertFalse(callerOnToday.savedOnTargetDate)
 
         val callerOnCallDay = CrmRepository.customerHistoryInfo("0771111111", records, "2026-12-14")
-        assertEquals(CustomerHistoryTag.REGULAR_CALLER, callerOnCallDay.tag)
+        assertEquals(CustomerHistoryTag.NEW_CALLER, callerOnCallDay.tag)
         assertTrue(callerOnCallDay.savedOnTargetDate)
 
-        val regCustToday = CrmRepository.customerHistoryInfo("+94 77 222 2222", records, "2026-12-15")
+        val singleRecordView = CrmRepository.customerHistoryInfo(
+            phone = "0771111111",
+            records = records,
+            targetDate = "2026-12-14",
+            currentRecordId = "r1"
+        )
+        assertEquals(CustomerHistoryTag.NEW_CALLER, singleRecordView.tag)
+
+        val newCustToday = CrmRepository.customerHistoryInfo("+94 77 222 2222", records, "2026-12-15")
+        assertEquals(CustomerHistoryTag.NEW_CUSTOMER, newCustToday.tag)
+        assertEquals(1, newCustToday.closedDealCount)
+        assertTrue(newCustToday.savedOnTargetDate)
+
+        val regCustToday = CrmRepository.customerHistoryInfo("0773333333", records, "2026-12-15")
         assertEquals(CustomerHistoryTag.REGULAR_CUSTOMER, regCustToday.tag)
+        assertEquals(2, regCustToday.closedDealCount)
         assertTrue(regCustToday.savedOnTargetDate)
 
         val freshNumber = CrmRepository.customerHistoryInfo("0779999999", records, "2026-12-15")
-        assertEquals(CustomerHistoryTag.NONE, freshNumber.tag)
+        assertEquals(CustomerHistoryTag.NEW_CALLER, freshNumber.tag)
         assertFalse(freshNumber.savedOnTargetDate)
+
+        // Same-day duplicate records or blank/non-ISO callDate must NOT falsely mark 1st-day caller as Regular Caller
+        val sameDayDupRecords = listOf(
+            CrmRecord(id = "d1", phone = "0774444444", callDate = "2026-12-17", status = "Price asking"),
+            CrmRecord(id = "d2", phone = "0774444444", callDate = "17/12/2026", status = "Will Come"),
+            CrmRecord(id = "d3", phone = "0775555555", callDate = "", status = "Price asking")
+        )
+        assertEquals(
+            CustomerHistoryTag.NEW_CALLER,
+            CrmRepository.customerHistoryInfo("0774444444", sameDayDupRecords, "2026-12-17").tag
+        )
+        assertEquals(
+            CustomerHistoryTag.NEW_CALLER,
+            CrmRepository.customerHistoryInfo("0774444444", sameDayDupRecords, "2026-12-17", currentRecordId = "d1").tag
+        )
+        assertEquals(
+            CustomerHistoryTag.NEW_CALLER,
+            CrmRepository.customerHistoryInfo("0775555555", sameDayDupRecords, "2026-12-17").tag
+        )
+        assertEquals("2026-12-17", FormatUtils.normalizeIsoDate("2026-12-17T09:30:00Z"))
+        assertEquals("2026-12-17", FormatUtils.normalizeIsoDate("17/12/2026"))
+        assertEquals("", FormatUtils.normalizeIsoDate(""))
+
+        // Customer deduplication matches local and +94 phones, or falls back to lowercase name
+        assertEquals(
+            CrmRepository.customerDedupKey(closedTwiceFirst),
+            CrmRepository.customerDedupKey(closedTwiceSecond)
+        )
+        assertEquals(
+            CrmRepository.customerDedupKey(CrmRecord(id = "a", customerName = "Kasun")),
+            CrmRepository.customerDedupKey(CrmRecord(id = "b", customerName = " kasun "))
+        )
     }
 
     @Test
@@ -603,5 +659,61 @@ class FirestoreRestCodecTest {
             duplicateNameExists = true
         )
         assertEquals(listOf("u_k1"), filteredForKamal1.map { it.uriString })
+    }
+
+    @Test
+    fun `same-day duplicate detector never merges phone-less generic caller names`() {
+        val date = "2026-12-17"
+        val existingUnknown = CrmRecord(
+            id = "rec_unk_1",
+            callDate = date,
+            customerName = "Unknown",
+            phone = "",
+            callType = "Price asking",
+            status = "Price asking"
+        )
+        val existingCustomer = CrmRecord(
+            id = "rec_cust_1",
+            callDate = date,
+            customerName = "Customer",
+            phone = "",
+            callType = "Watch",
+            status = "Watch"
+        )
+        val existingNamedVoip = CrmRecord(
+            id = "rec_named_1",
+            callDate = date,
+            customerName = "Kasun Fernando",
+            phone = "",
+            callType = "Silver",
+            status = "Silver"
+        )
+        val existingPhoneRecord = CrmRecord(
+            id = "rec_phone_1",
+            callDate = date,
+            customerName = "Unknown",
+            phone = "0771234567",
+            callType = "Price asking",
+            status = "Price asking"
+        )
+        val records = listOf(existingUnknown, existingCustomer, existingNamedVoip, existingPhoneRecord)
+
+        // Generic names without phone must NOT collapse into one record
+        assertNull(CrmRepository.findSameDayDuplicateRecord(records, "", "Unknown", date))
+        assertNull(CrmRepository.findSameDayDuplicateRecord(records, "", "Customer", date))
+        assertNull(CrmRepository.findSameDayDuplicateRecord(records, "", "Caller", date))
+        assertNull(CrmRepository.findSameDayDuplicateRecord(records, "", "", date))
+
+        // Specific VoIP caller name without phone still deduplicates same day
+        assertEquals(
+            "rec_named_1",
+            CrmRepository.findSameDayDuplicateRecord(records, "", "kasun fernando", date)?.id
+        )
+
+        // Phone match still deduplicates same day regardless of generic name
+        assertEquals(
+            "rec_phone_1",
+            CrmRepository.findSameDayDuplicateRecord(records, "+94 77 123 4567", "Unknown", date)?.id
+        )
     }
 }

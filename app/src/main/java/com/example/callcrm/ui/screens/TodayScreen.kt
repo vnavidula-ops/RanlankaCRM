@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CrmRecord
+import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.ui.components.CrmRecordCard
 import com.example.callcrm.ui.components.SearchBarField
 import com.example.callcrm.ui.theme.StatusBlue
@@ -66,6 +67,7 @@ private enum class TodayFilter(val label: String) {
 @Composable
 fun TodayScreen(
     records: List<CrmRecord>,
+    pendingRecordIds: Set<String> = emptySet(),
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onToggleFollowUp: (CrmRecord, Boolean) -> Unit,
@@ -80,22 +82,44 @@ fun TodayScreen(
     var filter by remember { mutableStateOf(TodayFilter.ALL) }
 
     val today = remember { FormatUtils.todayDate() }
-    val regularKeys = remember(records) { CrmRepository.regularPhoneKeys(records) }
-    val callerKeys = remember(records) { CrmRepository.callerPhoneKeys(records) }
+
+    val dedupComparator = remember(today) {
+        compareByDescending<CrmRecord> { CrmRepository.needsFollowUp(it, today) }
+            .thenByDescending { !it.followUpDone }
+            .thenByDescending { it.isClosedBusiness() }
+            .thenByDescending { CrmRepository.isAppointmentOrWillCome(it) }
+            .thenByDescending { it.callDate.take(10) }
+            .thenByDescending { it.time }
+            .thenByDescending { it.id }
+    }
+
+    val deduplicatedFollowUps = remember(records, today) {
+        records
+            .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            .filter { CrmRepository.needsFollowUp(it, today) }
+            .groupBy { CrmRepository.customerDedupKey(it) }
+            .values
+            .map { it.sortedWith(dedupComparator).first() }
+    }
 
     val todayItems = remember(records, search, filter, today) {
-        val base = records.filter { rec ->
-            val isTodayCall = rec.callDate.take(10) == today
-            val isFollowUp = CrmRepository.needsFollowUp(rec, today)
-            val isPastDue = CrmRepository.isPreviousDayFollowUp(rec, today)
+        val base = records
+            .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            .filter { rec ->
+                val isTodayCall = rec.callDate.take(10) == today
+                val isFollowUp = CrmRepository.needsFollowUp(rec, today)
+                val isPastDue = CrmRepository.isPreviousDayFollowUp(rec, today)
 
-            when (filter) {
-                TodayFilter.ALL -> isTodayCall || isFollowUp
-                TodayFilter.FOLLOW_UPS -> isFollowUp
-                TodayFilter.PREVIOUS_DAYS -> isPastDue
-                TodayFilter.CALLS_TODAY -> isTodayCall
+                when (filter) {
+                    TodayFilter.ALL -> isTodayCall || isFollowUp
+                    TodayFilter.FOLLOW_UPS -> isFollowUp
+                    TodayFilter.PREVIOUS_DAYS -> isPastDue
+                    TodayFilter.CALLS_TODAY -> isTodayCall
+                }
             }
-        }
+            .groupBy { CrmRepository.customerDedupKey(it) }
+            .values
+            .map { it.sortedWith(dedupComparator).first() }
 
         val searched = if (search.isBlank()) base else {
             val q = search.trim()
@@ -116,11 +140,9 @@ fun TodayScreen(
         )
     }
 
-    val followUpPendingCount = remember(records, today) {
-        records.count { CrmRepository.needsFollowUp(it, today) }
-    }
-    val previousDayCount = remember(records, today) {
-        records.count { CrmRepository.isPreviousDayFollowUp(it, today) }
+    val followUpPendingCount = deduplicatedFollowUps.size
+    val previousDayCount = remember(deduplicatedFollowUps, today) {
+        deduplicatedFollowUps.count { CrmRepository.isPreviousDayFollowUp(it, today) }
     }
 
     PullToRefreshBox(
@@ -223,9 +245,18 @@ fun TodayScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(todayItems, key = { it.id.ifBlank { "${it.phone}_${it.time}" } }) { record ->
-                        val phoneKey = FormatUtils.normalizePhoneKey(record.phone)
-                        val isRegular = phoneKey in regularKeys
-                        val isRegularCaller = !isRegular && phoneKey in callerKeys
+                        val history = remember(record, records, today) {
+                            CrmRepository.customerHistoryInfo(
+                                phone = record.phone,
+                                records = records,
+                                targetDate = today,
+                                currentRecordId = record.id
+                            )
+                        }
+                        val isRegular = history.tag == CustomerHistoryTag.REGULAR_CUSTOMER
+                        val isNewCustomer = history.tag == CustomerHistoryTag.NEW_CUSTOMER ||
+                            (history.tag == CustomerHistoryTag.NONE && record.isClosedBusiness())
+                        val isRegularCaller = history.tag == CustomerHistoryTag.REGULAR_CALLER
                         val isFollowUp = CrmRepository.needsFollowUp(record, today)
                         val isEligible = CrmRepository.isFollowUpEligible(record)
                         val isApptOrWillCome = CrmRepository.isAppointmentOrWillCome(record)
@@ -234,7 +265,9 @@ fun TodayScreen(
                         CrmRecordCard(
                             record = record,
                             isRegular = isRegular,
+                            isNewCustomer = isNewCustomer,
                             isRegularCaller = isRegularCaller,
+                            isPendingSync = record.id in pendingRecordIds,
                             showFollowUpCheckbox = isEligible,
                             onToggleFollowUp = { checked ->
                                 if (checked && isFollowUp && !isApptOrWillCome) {

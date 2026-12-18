@@ -355,6 +355,7 @@ object DeviceCallLogReader {
         memberNumbers: List<MemberNumber> = emptyList(),
         suggestedCallerNames: Map<String, String> = emptyMap(),
         voipCalls: List<VoipCallLogEntry> = emptyList(),
+        pendingRecordIds: Set<String> = emptySet(),
         limit: Int = 250
     ): List<DeviceCallLogEntry> {
         val hasLogPerm = hasCallLogPermission(context)
@@ -367,24 +368,28 @@ object DeviceCallLogReader {
             .filter { it.isNotEmpty() }
             .toSet()
 
-        val closedKeys = CrmRepository.regularPhoneKeys(crmRecords)
+        val regularCustomerKeys = CrmRepository.regularPhoneKeys(crmRecords)
+        val newCustomerKeys = CrmRepository.newCustomerPhoneKeys(crmRecords)
         val crmNamesByPhone = linkedMapOf<String, String>()
+        val crmPhoneByName = linkedMapOf<String, String>()
         for (rec in crmRecords) {
             val key = FormatUtils.normalizePhoneKey(rec.phone)
-            if (key.isNotEmpty() && rec.customerName.isNotBlank() && key !in crmNamesByPhone) {
-                crmNamesByPhone[key] = rec.customerName
+            if (key.isNotEmpty() && rec.customerName.isNotBlank()) {
+                if (key !in crmNamesByPhone) crmNamesByPhone[key] = rec.customerName
+                val nameLower = rec.customerName.trim().lowercase()
+                if (nameLower !in crmPhoneByName) crmPhoneByName[nameLower] = key
             }
         }
         val crmByPhoneAndDate = crmRecords
             .mapNotNull { rec ->
                 val key = FormatUtils.normalizePhoneKey(rec.phone)
-                if (key.isEmpty()) null else "$key|${rec.callDate}"
+                val dateIso = CrmRepository.recordCallDateIso(rec)
+                if (key.length < 7 || dateIso.isEmpty()) null else "$key|$dateIso"
             }
             .toSet()
-        val crmAllPhoneKeys = crmRecords
-            .map { FormatUtils.normalizePhoneKey(it.phone) }
-            .filter { it.isNotEmpty() }
-            .toSet()
+        val distinctCrmRecords = crmRecords.distinctBy {
+            it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" }
+        }
 
         return runCatching {
             val rawRows = mutableListOf<RawCallRow>()
@@ -490,14 +495,30 @@ object DeviceCallLogReader {
 
             rawRows.sortByDescending { it.timestampMillis }
 
-            // Group by normalized phone key (or voip app+name fallback if number unavailable)
+            // Build name -> phoneKey index from rows that have phone numbers so VoIP name-only rows merge cleanly
+            val rowPhoneByName = linkedMapOf<String, String>()
+            for (row in rawRows) {
+                val pKey = FormatUtils.normalizePhoneKey(row.phone)
+                val nLower = row.cachedName.trim().lowercase()
+                if (pKey.length >= 7 && nLower.isNotBlank() && nLower !in rowPhoneByName) {
+                    rowPhoneByName[nLower] = pKey
+                }
+            }
+
+            // Group by normalized phone key (or resolved/cleaned name key so same customer never splits 2-3x)
             val grouped = linkedMapOf<String, MutableList<RawCallRow>>()
             for (row in rawRows) {
                 val normPhone = FormatUtils.normalizePhoneKey(row.phone)
-                val key = when {
+                val cleanNameLower = row.cachedName.trim().lowercase()
+                val resolvedPhoneKey = when {
                     normPhone.isNotEmpty() -> normPhone
-                    row.cachedName.isNotBlank() && row.callSource.isNotBlank() ->
-                        "voip_${row.callSource.lowercase()}_${row.cachedName.trim().lowercase()}"
+                    cleanNameLower.isNotBlank() ->
+                        rowPhoneByName[cleanNameLower] ?: crmPhoneByName[cleanNameLower].orEmpty()
+                    else -> ""
+                }
+                val key = when {
+                    resolvedPhoneKey.isNotEmpty() -> resolvedPhoneKey
+                    cleanNameLower.isNotBlank() -> "name_$cleanNameLower"
                     else -> "id_${row.id}"
                 }
                 grouped.getOrPut(key) { mutableListOf() }.add(row)
@@ -505,10 +526,12 @@ object DeviceCallLogReader {
 
             val out = mutableListOf<DeviceCallLogEntry>()
             var contactLookupBudget = 30
-            for ((groupKey, attempts) in grouped) {
+            for ((_, attempts) in grouped) {
                 if (out.size >= limit) break
                 val lastCall = attempts.first() // newest call first -> LAST call direction & timestamp
-                val phoneKey = FormatUtils.normalizePhoneKey(lastCall.phone)
+                val bestPhone = attempts.firstOrNull { FormatUtils.normalizePhoneKey(it.phone).isNotEmpty() }?.phone
+                    ?: lastCall.phone
+                val phoneKey = FormatUtils.normalizePhoneKey(bestPhone)
 
                 // TODAY ONLY duration sum for this phone number / customer
                 val todayDurationSumSec = attempts
@@ -522,9 +545,9 @@ object DeviceCallLogReader {
 
                 val cached = attempts.firstOrNull { it.cachedName.isNotBlank() }?.cachedName.orEmpty()
                 val contactName = cached.ifBlank {
-                    if (lastCall.phone.isNotBlank() && contactLookupBudget > 0) {
+                    if (bestPhone.isNotBlank() && contactLookupBudget > 0) {
                         contactLookupBudget--
-                        lookupContactName(context, lastCall.phone)
+                        lookupContactName(context, bestPhone)
                     } else ""
                 }
                 val truecallerName = if (phoneKey.isNotEmpty()) suggestedCallerNames[phoneKey].orEmpty() else ""
@@ -541,23 +564,41 @@ object DeviceCallLogReader {
                     else -> ""
                 }
 
-                val isClosed = phoneKey.isNotEmpty() && phoneKey in closedKeys
-                val savedOnCallDate = if (phoneKey.isNotEmpty()) {
-                    lastCall.callDate.isNotBlank() && "$phoneKey|${lastCall.callDate}" in crmByPhoneAndDate
+                val isRegularCustomer = phoneKey.length >= 7 && phoneKey in regularCustomerKeys
+                val isNewCustomer = phoneKey.length >= 7 && phoneKey in newCustomerKeys
+                val isClosed = isRegularCustomer || isNewCustomer
+                val lastCallDateIso = FormatUtils.normalizeIsoDate(lastCall.callDate)
+                val matchingCrm = if (phoneKey.length >= 7) {
+                    distinctCrmRecords.filter { FormatUtils.normalizePhoneKey(it.phone) == phoneKey }
+                } else if (resolvedName.isNotBlank()) {
+                    distinctCrmRecords.filter { it.customerName.equals(resolvedName, ignoreCase = true) }
+                } else emptyList()
+
+                val todayMatchingCrm = if (lastCallDateIso.isNotBlank()) {
+                    matchingCrm.filter { CrmRepository.recordCallDateIso(it) == lastCallDateIso }
+                } else emptyList()
+
+                val savedOnCallDate = if (phoneKey.length >= 7) {
+                    lastCallDateIso.isNotBlank() && "$phoneKey|$lastCallDateIso" in crmByPhoneAndDate
                 } else {
-                    resolvedName.isNotBlank() && crmRecords.any {
-                        it.callDate == lastCall.callDate &&
-                            it.customerName.equals(resolvedName, ignoreCase = true)
-                    }
+                    todayMatchingCrm.isNotEmpty()
                 }
-                val hasPriorCrmHistory = phoneKey.isNotEmpty() && phoneKey in crmAllPhoneKeys
-                val isRegularCaller = !isClosed && hasPriorCrmHistory
+                val isPendingSync = savedOnCallDate && todayMatchingCrm.any { it.id in pendingRecordIds }
+
+                val matchingDates = if (phoneKey.length >= 7) {
+                    matchingCrm
+                        .mapNotNull { CrmRepository.recordCallDateIso(it).takeIf { d -> d.length == 10 } }
+                        .distinct()
+                } else emptyList()
+                val hasPriorHistory = (lastCallDateIso.length == 10 && matchingDates.any { it < lastCallDateIso }) ||
+                    matchingDates.size >= 2
+                val isRegularCaller = !isClosed && hasPriorHistory
 
                 out.add(
                     DeviceCallLogEntry(
                         id = lastCall.id,
                         name = resolvedName,
-                        phone = lastCall.phone,
+                        phone = bestPhone,
                         direction = lastCall.direction,
                         durationText = FormatUtils.formatDurationSeconds(todayDurationSumSec),
                         durationSeconds = todayDurationSumSec,
@@ -585,8 +626,10 @@ object DeviceCallLogReader {
                         callSource = effectiveSource,
                         isInCrm = savedOnCallDate,
                         isSavedOnCallDate = savedOnCallDate,
+                        isPendingSync = isPendingSync,
                         isClosedCustomer = isClosed,
-                        isRegularCustomer = isClosed,
+                        isNewCustomer = isNewCustomer,
+                        isRegularCustomer = isRegularCustomer,
                         isRegularCaller = isRegularCaller
                     )
                 )

@@ -101,7 +101,9 @@ private enum class CallLogFilter(val label: String) {
     NOT_SAVED("Not Saved"),
     SAVED("Saved"),
     REGULAR_CUSTOMERS("Regular Customer"),
-    REGULAR_CALLERS("Regular Caller")
+    NEW_CUSTOMERS("New Customer"),
+    REGULAR_CALLERS("Regular Caller"),
+    NEW_CALLERS("New Caller")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -149,7 +151,9 @@ fun RecentCallsScreen(
             CallLogFilter.NOT_SAVED -> calls.filter { !it.isSavedOnCallDate }
             CallLogFilter.SAVED -> calls.filter { it.isSavedOnCallDate }
             CallLogFilter.REGULAR_CUSTOMERS -> calls.filter { it.isRegularCustomer }
+            CallLogFilter.NEW_CUSTOMERS -> calls.filter { it.isNewCustomer }
             CallLogFilter.REGULAR_CALLERS -> calls.filter { it.isRegularCaller }
+            CallLogFilter.NEW_CALLERS -> calls.filter { !it.isRegularCustomer && !it.isNewCustomer && !it.isRegularCaller }
         }
         if (search.isBlank()) base else {
             val q = search.trim()
@@ -496,15 +500,16 @@ private fun RecentCallCard(
                             tint = StatusBlue
                         )
                     }
-                    if (entry.isSavedOnCallDate) {
-                        InfoChip(text = "✓ Saved", tint = StatusGreen)
-                    } else {
-                        InfoChip(text = "Not Saved", tint = StatusAmber)
+                    when {
+                        entry.isPendingSync -> InfoChip(text = "⏳ Pending Sync", tint = StatusAmber)
+                        entry.isSavedOnCallDate -> InfoChip(text = "✓ Saved", tint = StatusGreen)
+                        else -> InfoChip(text = "Not Saved", tint = StatusAmber)
                     }
-                    if (entry.isRegularCustomer) {
-                        InfoChip(text = "★ Regular Customer", tint = GoldAccent)
-                    } else if (entry.isRegularCaller) {
-                        InfoChip(text = "Regular Caller", tint = StatusBlue)
+                    when {
+                        entry.isRegularCustomer -> InfoChip(text = "★ Regular Customer", tint = GoldAccent)
+                        entry.isNewCustomer -> InfoChip(text = "New Customer", tint = StatusGreen)
+                        entry.isRegularCaller -> InfoChip(text = "Regular Caller", tint = StatusBlue)
+                        else -> InfoChip(text = "New Caller", tint = StatusAmber)
                     }
                 }
             }
@@ -680,10 +685,10 @@ private fun CallCustomerDetailSheet(
                         )
                     }
                 }
-                if (entry.isSavedOnCallDate) {
-                    InfoChip(text = "✓ Saved", tint = StatusGreen)
-                } else {
-                    InfoChip(text = "Not Saved", tint = StatusAmber)
+                when {
+                    entry.isPendingSync -> InfoChip(text = "⏳ Pending Sync", tint = StatusAmber)
+                    entry.isSavedOnCallDate -> InfoChip(text = "✓ Saved", tint = StatusGreen)
+                    else -> InfoChip(text = "Not Saved", tint = StatusAmber)
                 }
             }
 
@@ -691,10 +696,11 @@ private fun CallCustomerDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (entry.isRegularCustomer) {
-                    InfoChip(text = "★ Regular Customer", tint = GoldAccent)
-                } else if (entry.isRegularCaller) {
-                    InfoChip(text = "Regular Caller", tint = StatusBlue)
+                when {
+                    entry.isRegularCustomer -> InfoChip(text = "★ Regular Customer", tint = GoldAccent)
+                    entry.isNewCustomer -> InfoChip(text = "New Customer", tint = StatusGreen)
+                    entry.isRegularCaller -> InfoChip(text = "Regular Caller", tint = StatusBlue)
+                    else -> InfoChip(text = "New Caller", tint = StatusAmber)
                 }
                 if (entry.nameSource == "Truecaller") {
                     InfoChip(text = "Truecaller Suggested", tint = StatusBlue)

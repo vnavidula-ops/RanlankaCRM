@@ -2,6 +2,7 @@ package com.example.callcrm.data
 
 import com.example.callcrm.model.PendingMutation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,9 +23,9 @@ class FirestoreRestException(
 class FirestoreRestClient {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(18, TimeUnit.SECONDS)
-        .writeTimeout(18, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -69,7 +70,7 @@ class FirestoreRestClient {
             return@withContext fetchSharedStateRaw(projectId, apiKey)
         }
 
-        val maxAttempts = 4
+        val maxAttempts = 6
         var lastError: Throwable? = null
 
         for (attempt in 1..maxAttempts) {
@@ -114,6 +115,7 @@ class FirestoreRestClient {
             if (!result.isPreconditionConflict || attempt == maxAttempts) {
                 throw result
             }
+            delay((250L * attempt).coerceAtMost(1200L))
         }
 
         throw lastError ?: FirestoreRestException(500, "Failed to update shared_state")

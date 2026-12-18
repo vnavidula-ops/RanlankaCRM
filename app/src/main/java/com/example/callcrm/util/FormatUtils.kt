@@ -154,6 +154,27 @@ object FormatUtils {
         }
     }
 
+    /**
+     * Normalizes "yyyy-MM-dd", ISO timestamps ("yyyy-MM-ddTHH:mm..."), "yyyy/MM/dd",
+     * and "dd/MM/yyyy" / "dd-MM-yyyy" into "yyyy-MM-dd", or "" if blank/invalid.
+     */
+    fun normalizeIsoDate(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val datePart = trimmed.substringBefore('T').substringBefore(' ').trim()
+        val isoDash = Regex("""^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$""").matchEntire(datePart)
+        if (isoDash != null) {
+            val (y, m, d) = isoDash.destructured
+            return "${y.padStart(4, '0')}-${m.padStart(2, '0')}-${d.padStart(2, '0')}"
+        }
+        val dmy = Regex("""^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$""").matchEntire(datePart)
+        if (dmy != null) {
+            val (d, m, y) = dmy.destructured
+            return "${y.padStart(4, '0')}-${m.padStart(2, '0')}-${d.padStart(2, '0')}"
+        }
+        return ""
+    }
+
     fun normalizeShowroom(branchOrShowroom: String): String {
         val lower = branchOrShowroom.trim().lowercase()
         return when {

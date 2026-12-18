@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CrmRecord
+import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.ui.components.CrmRecordCard
 import com.example.callcrm.ui.components.SearchBarField
 import com.example.callcrm.ui.theme.StatusGreen
@@ -58,6 +59,7 @@ private enum class QueueFilter(val label: String) {
 @Composable
 fun QueueScreen(
     records: List<CrmRecord>,
+    pendingRecordIds: Set<String> = emptySet(),
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onMarkVisitedOnly: (CrmRecord) -> Unit,
@@ -68,56 +70,79 @@ fun QueueScreen(
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(QueueFilter.TODAY_QUEUE) }
     val today = remember { FormatUtils.todayDate() }
-    val regularKeys = remember(records) { CrmRepository.regularPhoneKeys(records) }
-    val callerKeys = remember(records) { CrmRepository.callerPhoneKeys(records) }
 
     val queueItems = remember(records, search, filter, today) {
+        fun effectiveVisitOrCloseDay(rec: CrmRecord): String {
+            return rec.customValues["outcomeDate"].orEmpty().take(10)
+                .ifBlank { rec.apptDate.take(10) }
+                .ifBlank { rec.callDate.take(10) }
+        }
+
+        val distinct = records.distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
         val base = when (filter) {
             QueueFilter.TODAY_QUEUE -> {
-                records.filter { rec ->
+                distinct.filter { rec ->
                     if (rec.isClosedBusiness() || rec.isCancelledStatus()) return@filter false
                     val isApptOrWillCome = rec.status.equals("Appointment", true) ||
                         rec.status.equals("Will Come", true) ||
+                        rec.status.equals("Rescheduled", true) ||
                         rec.callType.equals("Appointment", true) ||
                         rec.callType.equals("Will Come", true)
                     val isVisitedOnly = rec.status.equals("Visited Only", true) ||
                         rec.status.equals("Without Call Visit", true)
 
                     when {
-                        rec.isWalkIn -> {
-                            val walkInDay = rec.apptDate.ifBlank { rec.callDate }.take(10)
-                            walkInDay == today
-                        }
-                        isVisitedOnly -> {
-                            val visitDay = rec.apptDate.ifBlank { rec.callDate }.take(10)
-                            visitDay == today
-                        }
-                        isApptOrWillCome -> {
-                            // Strictly ONLY today's scheduled appointments / will come (never future/other days)
-                            rec.apptDate.take(10) == today
-                        }
+                        rec.isWalkIn -> effectiveVisitOrCloseDay(rec) == today
+                        isVisitedOnly -> effectiveVisitOrCloseDay(rec) == today
+                        isApptOrWillCome -> rec.apptDate.take(10) == today
                         else -> false
                     }
-                }
+                }.groupBy { CrmRepository.customerDedupKey(it) }
+                    .values
+                    .map { group ->
+                        group.sortedWith(
+                            compareByDescending<CrmRecord> { it.isWalkIn }
+                                .thenByDescending { it.time }
+                                .thenByDescending { it.id }
+                        ).first()
+                    }
             }
             QueueFilter.VISITED -> {
-                records.filter { rec ->
+                distinct.filter { rec ->
                     !rec.isClosedBusiness() && !rec.isCancelledStatus() &&
-                        (rec.status.equals("Visited Only", true) || rec.status.equals("Without Call Visit", true))
-                }
+                        (rec.status.equals("Visited Only", true) || rec.status.equals("Without Call Visit", true)) &&
+                        effectiveVisitOrCloseDay(rec) == today
+                }.groupBy { CrmRepository.customerDedupKey(it) }
+                    .values
+                    .map { group ->
+                        group.sortedByDescending { it.time }.first()
+                    }
             }
             QueueFilter.CLOSED_CUSTOMERS -> {
-                records.filter { it.isClosedBusiness() }
+                distinct.filter { rec ->
+                    rec.isClosedBusiness() && effectiveVisitOrCloseDay(rec) == today
+                }
             }
             QueueFilter.APPOINTMENTS -> {
-                // Shows all appointments including "Appointment Cancelled"
-                records.filter { rec ->
-                    rec.status.equals("Appointment", true) ||
+                // Strictly today's appointments only (past data lives on web CRM)
+                distinct.filter { rec ->
+                    val isApptOrCancelled = rec.status.equals("Appointment", true) ||
                         rec.status.equals("Will Come", true) ||
+                        rec.status.equals("Rescheduled", true) ||
                         rec.callType.equals("Appointment", true) ||
                         rec.callType.equals("Will Come", true) ||
                         rec.isCancelledStatus()
-                }
+                    val apptDay = rec.apptDate.take(10).ifBlank { rec.callDate.take(10) }
+                    isApptOrCancelled && apptDay == today
+                }.groupBy { CrmRepository.customerDedupKey(it) }
+                    .values
+                    .map { group ->
+                        group.sortedWith(
+                            compareByDescending<CrmRecord> { !it.isCancelledStatus() }
+                                .thenByDescending { it.time }
+                                .thenByDescending { it.id }
+                        ).first()
+                    }
             }
         }
 
@@ -215,9 +240,9 @@ fun QueueScreen(
                         Text(
                             text = when (filter) {
                                 QueueFilter.TODAY_QUEUE -> "Today's queue is clear"
-                                QueueFilter.VISITED -> "No Visited Only customers"
-                                QueueFilter.CLOSED_CUSTOMERS -> "No Closed Customers yet"
-                                QueueFilter.APPOINTMENTS -> "No appointments found"
+                                QueueFilter.VISITED -> "No Visited Only customers today"
+                                QueueFilter.CLOSED_CUSTOMERS -> "No Closed Customers today"
+                                QueueFilter.APPOINTMENTS -> "No appointments today"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
@@ -225,8 +250,9 @@ fun QueueScreen(
                         Text(
                             text = when (filter) {
                                 QueueFilter.TODAY_QUEUE -> "Only today's Appointments, Will Come, and Direct Walk-Ins appear here."
-                                QueueFilter.CLOSED_CUSTOMERS -> "Deals closed via 'Closed Business' move here automatically."
-                                else -> "Pull down to refresh or add a call / walk-in."
+                                QueueFilter.VISITED -> "Only today's Visited Only customers appear here. Past records are on Web CRM."
+                                QueueFilter.CLOSED_CUSTOMERS -> "Only today's closed deals appear here. Past closed history is on Web CRM."
+                                QueueFilter.APPOINTMENTS -> "Only today's scheduled appointments appear here."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -240,15 +266,26 @@ fun QueueScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(queueItems, key = { it.id.ifBlank { "${it.phone}_${it.time}" } }) { record ->
-                        val phoneKey = FormatUtils.normalizePhoneKey(record.phone)
-                        val isRegular = phoneKey in regularKeys
-                        val isRegularCaller = !isRegular && phoneKey in callerKeys
+                        val history = remember(record, records, today) {
+                            CrmRepository.customerHistoryInfo(
+                                phone = record.phone,
+                                records = records,
+                                targetDate = today,
+                                currentRecordId = record.id
+                            )
+                        }
+                        val isRegular = history.tag == CustomerHistoryTag.REGULAR_CUSTOMER
+                        val isNewCustomer = history.tag == CustomerHistoryTag.NEW_CUSTOMER ||
+                            (history.tag == CustomerHistoryTag.NONE && record.isClosedBusiness())
+                        val isRegularCaller = history.tag == CustomerHistoryTag.REGULAR_CALLER
                         val showActions = !record.isClosedBusiness() && !record.isCancelledStatus()
 
                         CrmRecordCard(
                             record = record,
                             isRegular = isRegular,
+                            isNewCustomer = isNewCustomer,
                             isRegularCaller = isRegularCaller,
+                            isPendingSync = record.id in pendingRecordIds,
                             onClick = { onEditRecord(record) }
                         ) {
                             if (showActions) {

@@ -298,6 +298,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                     when (tab) {
                         MainTab.TODAY -> TodayScreen(
                             records = sharedState.records,
+                            pendingRecordIds = sharedState.pendingRecordIds,
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel.syncNow() },
                             onToggleFollowUp = { rec, done -> viewModel.toggleFollowUpDone(rec, done) },
@@ -310,6 +311,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                         )
                         MainTab.QUEUE -> QueueScreen(
                             records = sharedState.records,
+                            pendingRecordIds = sharedState.pendingRecordIds,
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel.syncNow() },
                             onMarkVisitedOnly = { viewModel.openVisitedOnlyDialog(it) },
@@ -319,6 +321,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                         )
                         MainTab.ADD -> AddScreen(
                             records = sharedState.records,
+                            pendingRecordIds = sharedState.pendingRecordIds,
                             webSettings = sharedState.settings,
                             customFieldsConfig = sharedState.customFieldsConfig,
                             onSaveCall = { name, phone, company, callType, status, location, branch, apptDate, apptTime, duration, note, detailsShared, customVals, onSuccess ->
@@ -383,6 +386,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         QuickCallEntryBottomSheet(
             capturedCall = activeCall,
             records = sharedState.records,
+            pendingRecordIds = sharedState.pendingRecordIds,
             allRecentCalls = recentCalls,
             webSettings = sharedState.settings,
             customFieldsConfig = sharedState.customFieldsConfig,

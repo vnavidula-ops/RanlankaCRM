@@ -61,6 +61,7 @@ import com.example.callcrm.util.FormatUtils
 @Composable
 fun AddScreen(
     records: List<CrmRecord>,
+    pendingRecordIds: Set<String> = emptySet(),
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
     onSaveCall: (
@@ -128,6 +129,7 @@ fun AddScreen(
             if (mode == 0) {
                 ManualCallForm(
                     records = records,
+                    pendingRecordIds = pendingRecordIds,
                     webSettings = webSettings,
                     customFieldsConfig = customFieldsConfig,
                     onSaveCall = onSaveCall
@@ -135,6 +137,7 @@ fun AddScreen(
             } else {
                 DirectWalkInForm(
                     records = records,
+                    pendingRecordIds = pendingRecordIds,
                     webSettings = webSettings,
                     onSaveWalkIn = onSaveWalkIn
                 )
@@ -147,6 +150,7 @@ fun AddScreen(
 @Composable
 private fun ManualCallForm(
     records: List<CrmRecord>,
+    pendingRecordIds: Set<String> = emptySet(),
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
     onSaveCall: (
@@ -240,7 +244,11 @@ private fun ManualCallForm(
             modifier = Modifier.fillMaxWidth()
         )
 
-        CustomerHistoryBanner(phone = phone, records = records)
+        CustomerHistoryBanner(
+            phone = phone,
+            records = records,
+            pendingRecordIds = pendingRecordIds
+        )
 
         DropdownSelector(
             label = "Company Name",
@@ -494,6 +502,7 @@ private fun ManualCallForm(
 @Composable
 private fun DirectWalkInForm(
     records: List<CrmRecord>,
+    pendingRecordIds: Set<String> = emptySet(),
     webSettings: CrmWebSettings,
     onSaveWalkIn: (
         customerName: String,
@@ -573,7 +582,11 @@ private fun DirectWalkInForm(
             modifier = Modifier.fillMaxWidth()
         )
 
-        CustomerHistoryBanner(phone = phone, records = records)
+        CustomerHistoryBanner(
+            phone = phone,
+            records = records,
+            pendingRecordIds = pendingRecordIds
+        )
 
         Button(
             onClick = {
