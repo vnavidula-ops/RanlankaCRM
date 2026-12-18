@@ -10,6 +10,7 @@ import com.example.callcrm.model.AuthSessionState
 import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmSharedState
+import com.example.callcrm.model.CrmUserAccount
 import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.PendingMutation
@@ -87,6 +88,9 @@ class CrmRepository(private val context: Context) {
                     records = effectiveRecords,
                     pendingRecordIds = pendingIds
                 )
+                if (cachedJson.isNotBlank()) {
+                    reconcileSignedInAccount(baseState.accessControl)
+                }
 
                 val current = _syncStatus.value
                 val nextType = when {
@@ -319,66 +323,343 @@ class CrmRepository(private val context: Context) {
         preferences.updateSettings(transform)
     }
 
-    suspend fun selectNonAdminRole(role: CrmUserRole) {
-        if (role == CrmUserRole.ADMIN) return
+    suspend fun selectNonAdminRole(role: CrmUserRole): Result<Unit> = withContext(scope.coroutineContext) {
+        if (role == CrmUserRole.ADMIN) {
+            return@withContext Result.failure(IllegalArgumentException("Admin requires password login."))
+        }
+        val currentSession = authSessionFlow.first()
+        val hasTeamAccounts = sharedState.value.accessControl.accounts.isNotEmpty()
+        if (hasTeamAccounts && !currentSession.isAdmin) {
+            return@withContext Result.failure(
+                SecurityException("Role switching is locked. Sign in with your email and password account.")
+            )
+        }
+        // Admin may preview non-Admin views only before switching; clearing adminVerified keeps privilege separation.
+        if (hasTeamAccounts && currentSession.isAdmin) {
+            return@withContext Result.failure(
+                SecurityException("Use Sign Out to switch from Admin to a team account.")
+            )
+        }
         preferences.updateAuthSession {
             it.copy(
                 activeRole = role,
                 adminVerified = false
             )
         }
+        Result.success(Unit)
+    }
+
+    suspend fun signInWithAccount(email: String, password: String): Result<CrmUserRole> =
+        withContext(scope.coroutineContext) {
+            val cleanEmail = email.trim().lowercase()
+            if (cleanEmail.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Please enter your email address."))
+            }
+            if (password.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Please enter your password."))
+            }
+
+            val settings = preferences.getSettings()
+            val access = sharedState.value.accessControl
+            val configuredAdminEmail = access.adminEmail.trim().lowercase()
+                .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL.lowercase() }
+            val isAdminEmail = cleanEmail == configuredAdminEmail
+
+            if (isAdminEmail && !access.adminPasswordChanged) {
+                if (FirebaseAuthRestClient.matchesInitialSetupPassword(password)) {
+                    preferences.updateAuthSession {
+                        it.copy(
+                            activeRole = CrmUserRole.ADMIN,
+                            adminVerified = true,
+                            adminEmail = cleanEmail,
+                            isAccountSignedIn = true,
+                            accountEmail = cleanEmail,
+                            accountDisplayName = "Admin"
+                        )
+                    }
+                    return@withContext Result.success(CrmUserRole.ADMIN)
+                }
+                val authAttempt = authClient.signInWithPassword(settings.apiKey, cleanEmail, password)
+                if (authAttempt.isSuccess) {
+                    val tokens = authAttempt.getOrThrow()
+                    preferences.updateAuthSession {
+                        it.copy(
+                            activeRole = CrmUserRole.ADMIN,
+                            adminVerified = true,
+                            adminEmail = tokens.email,
+                            adminIdToken = tokens.idToken,
+                            adminRefreshToken = tokens.refreshToken,
+                            adminLocalId = tokens.localId,
+                            isAccountSignedIn = true,
+                            accountUid = tokens.localId,
+                            accountEmail = tokens.email,
+                            accountDisplayName = "Admin",
+                            accountIdToken = tokens.idToken,
+                            accountRefreshToken = tokens.refreshToken
+                        )
+                    }
+                    return@withContext Result.success(CrmUserRole.ADMIN)
+                }
+                return@withContext Result.failure(
+                    IllegalArgumentException("Incorrect initial Admin password. Enter 123 to unlock initial Admin setup.")
+                )
+            }
+
+            val authRes = authClient.signInWithPassword(settings.apiKey, cleanEmail, password)
+            val tokens = authRes.getOrElse { return@withContext Result.failure(it) }
+            val resolvedEmail = tokens.email.trim().lowercase().ifBlank { cleanEmail }
+
+            if (resolvedEmail == configuredAdminEmail) {
+                preferences.updateAuthSession {
+                    it.copy(
+                        activeRole = CrmUserRole.ADMIN,
+                        adminVerified = true,
+                        adminEmail = resolvedEmail,
+                        adminIdToken = tokens.idToken,
+                        adminRefreshToken = tokens.refreshToken,
+                        adminLocalId = tokens.localId,
+                        isAccountSignedIn = true,
+                        accountUid = tokens.localId,
+                        accountEmail = resolvedEmail,
+                        accountDisplayName = "Admin",
+                        accountIdToken = tokens.idToken,
+                        accountRefreshToken = tokens.refreshToken
+                    )
+                }
+                return@withContext Result.success(CrmUserRole.ADMIN)
+            }
+
+            val matchedAccount = access.findAccountByEmail(resolvedEmail)
+                ?: access.accounts.firstOrNull { tokens.localId.isNotBlank() && it.uid == tokens.localId }
+
+            if (matchedAccount == null) {
+                return@withContext Result.failure(
+                    SecurityException("This account is not registered in Ran Lanka CRM. Ask Admin to add your email.")
+                )
+            }
+            if (!matchedAccount.active) {
+                return@withContext Result.failure(
+                    SecurityException("This account has been disabled by Admin. Please contact Admin.")
+                )
+            }
+
+            val assignedRole = matchedAccount.role
+            val isRoleAdmin = assignedRole == CrmUserRole.ADMIN
+            preferences.updateAuthSession {
+                it.copy(
+                    activeRole = assignedRole,
+                    adminVerified = isRoleAdmin,
+                    adminEmail = if (isRoleAdmin) resolvedEmail else it.adminEmail,
+                    adminIdToken = if (isRoleAdmin) tokens.idToken else "",
+                    adminRefreshToken = if (isRoleAdmin) tokens.refreshToken else "",
+                    adminLocalId = if (isRoleAdmin) tokens.localId else "",
+                    isAccountSignedIn = true,
+                    accountUid = tokens.localId.ifBlank { matchedAccount.uid },
+                    accountEmail = resolvedEmail,
+                    accountDisplayName = matchedAccount.displayName.ifBlank { resolvedEmail.substringBefore('@') },
+                    accountIdToken = tokens.idToken,
+                    accountRefreshToken = tokens.refreshToken
+                )
+            }
+            Result.success(assignedRole)
+        }
+
+    suspend fun signOutAccount() = withContext(scope.coroutineContext) {
+        preferences.updateAuthSession {
+            it.copy(
+                activeRole = CrmUserRole.STAFF,
+                adminVerified = false,
+                adminIdToken = "",
+                adminRefreshToken = "",
+                adminLocalId = "",
+                isAccountSignedIn = false,
+                accountUid = "",
+                accountEmail = "",
+                accountDisplayName = "",
+                accountIdToken = "",
+                accountRefreshToken = ""
+            )
+        }
+    }
+
+    suspend fun createTeamAccount(
+        displayName: String,
+        email: String,
+        password: String,
+        role: CrmUserRole,
+        assignedCompanies: List<String>
+    ): Result<CrmUserAccount> = withContext(scope.coroutineContext) {
+        val currentSession = authSessionFlow.first()
+        if (!currentSession.isAdmin) {
+            return@withContext Result.failure(SecurityException("Only Admin can create team accounts."))
+        }
+        val cleanName = FormatUtils.capitalizeWordsStart(displayName.trim())
+        val cleanEmail = email.trim().lowercase()
+        val access = sharedState.value.accessControl
+        val adminEmail = access.adminEmail.trim().lowercase()
+
+        if (cleanName.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Please enter the person's name."))
+        }
+        if (cleanEmail.isBlank() || !cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            return@withContext Result.failure(IllegalArgumentException("Please enter a valid email address."))
+        }
+        if (password.length < 6) {
+            return@withContext Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
+        }
+        if (role == CrmUserRole.ADMIN) {
+            return@withContext Result.failure(IllegalArgumentException("Create accounts as Boss, Manager, or Staff."))
+        }
+        if (cleanEmail == adminEmail) {
+            return@withContext Result.failure(IllegalArgumentException("That email is already assigned to Admin."))
+        }
+        if (access.findAccountByEmail(cleanEmail) != null) {
+            return@withContext Result.failure(IllegalArgumentException("An account for $cleanEmail already exists."))
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withContext Result.failure(IOException("Internet connection required to create a Firebase account."))
+        }
+
+        val settings = preferences.getSettings()
+        // Never overwrite Admin's stored DataStore session tokens when creating another user!
+        val signUpRes = authClient.signUpWithPassword(settings.apiKey, cleanEmail, password)
+        val createdUid = if (signUpRes.isSuccess) {
+            signUpRes.getOrThrow().localId
+        } else {
+            val errMsg = signUpRes.exceptionOrNull()?.message.orEmpty()
+            if (errMsg.contains("already exists", ignoreCase = true)) {
+                // Allow re-linking an existing Firebase Auth user only if password verifies.
+                val verifyExisting = authClient.signInWithPassword(settings.apiKey, cleanEmail, password)
+                if (verifyExisting.isSuccess) {
+                    verifyExisting.getOrThrow().localId
+                } else {
+                    return@withContext Result.failure(
+                        IllegalArgumentException("Email already exists in Firebase Auth. Use a new email or enter that user's existing password to link it.")
+                    )
+                }
+            } else {
+                return@withContext Result.failure(signUpRes.exceptionOrNull() ?: IllegalStateException("Failed to create account."))
+            }
+        }
+
+        val allowedLower = access.companies.map { it.lowercase() }.toSet()
+        val cleanAssigned = FormatUtils.normalizeRanLankaCompanyList(assignedCompanies, fallbackToDefaults = false)
+            .filter { it.lowercase() in allowedLower }
+
+        val newAccount = CrmUserAccount(
+            uid = createdUid,
+            email = cleanEmail,
+            displayName = cleanName,
+            role = role,
+            assignedCompanies = cleanAssigned,
+            active = true,
+            createdAt = FormatUtils.todayDate()
+        )
+        val saveRes = saveAccessControlConfig(
+            access.copy(
+                accounts = access.accounts + newAccount,
+                configured = true
+            )
+        )
+        if (saveRes.isFailure) {
+            return@withContext Result.failure(saveRes.exceptionOrNull() ?: IOException("Failed to save account to Firestore."))
+        }
+        Result.success(newAccount)
+    }
+
+    suspend fun updateTeamAccount(updated: CrmUserAccount): Result<Unit> = withContext(scope.coroutineContext) {
+        val currentSession = authSessionFlow.first()
+        if (!currentSession.isAdmin) {
+            return@withContext Result.failure(SecurityException("Only Admin can edit team accounts."))
+        }
+        val access = sharedState.value.accessControl
+        val idx = access.accounts.indexOfFirst {
+            (updated.uid.isNotBlank() && it.uid == updated.uid) ||
+                it.email.equals(updated.email, ignoreCase = true)
+        }
+        if (idx == -1) {
+            return@withContext Result.failure(IllegalArgumentException("Account not found."))
+        }
+        val allowedLower = access.companies.map { it.lowercase() }.toSet()
+        val sanitized = updated.copy(
+            email = updated.email.trim().lowercase(),
+            displayName = FormatUtils.capitalizeWordsStart(updated.displayName.trim()),
+            assignedCompanies = FormatUtils.normalizeRanLankaCompanyList(updated.assignedCompanies, fallbackToDefaults = false)
+                .filter { it.lowercase() in allowedLower }
+        )
+        val nextAccounts = access.accounts.toMutableList().apply { set(idx, sanitized) }
+        saveAccessControlConfig(access.copy(accounts = nextAccounts, configured = true))
+    }
+
+    suspend fun removeTeamAccount(uidOrEmail: String): Result<Unit> = withContext(scope.coroutineContext) {
+        val currentSession = authSessionFlow.first()
+        if (!currentSession.isAdmin) {
+            return@withContext Result.failure(SecurityException("Only Admin can remove team accounts."))
+        }
+        val access = sharedState.value.accessControl
+        val target = uidOrEmail.trim()
+        val nextAccounts = access.accounts.filterNot { acc ->
+            (acc.uid.isNotBlank() && acc.uid == target) || acc.email.equals(target, ignoreCase = true)
+        }
+        if (nextAccounts.size == access.accounts.size) {
+            return@withContext Result.failure(IllegalArgumentException("Account not found."))
+        }
+        saveAccessControlConfig(access.copy(accounts = nextAccounts, configured = true))
+    }
+
+    suspend fun sendAccountPasswordReset(email: String): Result<Unit> = withContext(scope.coroutineContext) {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Email is required."))
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withContext Result.failure(IOException("Internet connection required to send reset email."))
+        }
+        val apiKey = preferences.getSettings().apiKey
+        authClient.sendPasswordResetEmail(apiKey, cleanEmail)
+    }
+
+    private suspend fun reconcileSignedInAccount(accessControl: CrmAccessControlConfig) {
+        val session = authSessionFlow.first()
+        if (!session.isAccountSignedIn) return
+        val adminEmail = accessControl.adminEmail.trim().lowercase()
+            .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL.lowercase() }
+        if (session.isAdmin && session.accountEmail.equals(adminEmail, ignoreCase = true)) {
+            return
+        }
+        if (session.isAdmin) return
+
+        val matched = accessControl.findAccountByEmail(session.accountEmail)
+            ?: accessControl.accounts.firstOrNull { session.accountUid.isNotBlank() && it.uid == session.accountUid }
+
+        if (matched == null || !matched.active) {
+            // Admin disabled or deleted this account — sign out cleanly on this phone.
+            signOutAccount()
+            return
+        }
+        if (matched.role != session.activeRole ||
+            (matched.displayName.isNotBlank() && matched.displayName != session.accountDisplayName)
+        ) {
+            preferences.updateAuthSession { cur ->
+                cur.copy(
+                    activeRole = matched.role,
+                    adminVerified = matched.role == CrmUserRole.ADMIN,
+                    accountDisplayName = matched.displayName.ifBlank { cur.accountDisplayName }
+                )
+            }
+        }
     }
 
     suspend fun signInAdmin(email: String, password: String): Result<Unit> = withContext(scope.coroutineContext) {
         val cleanEmail = email.trim().ifBlank { sharedState.value.accessControl.adminEmail }
-        val settings = preferences.getSettings()
-        val access = sharedState.value.accessControl
-
-        if (!access.adminPasswordChanged) {
-            if (FirebaseAuthRestClient.matchesInitialSetupPassword(password)) {
-                preferences.updateAuthSession {
-                    it.copy(
-                        activeRole = CrmUserRole.ADMIN,
-                        adminVerified = true,
-                        adminEmail = cleanEmail
-                    )
-                }
-                return@withContext Result.success(Unit)
-            }
-            // Also try Firebase Auth in case password was already created on Web or another device
-            val authAttempt = authClient.signInWithPassword(settings.apiKey, cleanEmail, password)
-            if (authAttempt.isSuccess) {
-                val tokens = authAttempt.getOrThrow()
-                preferences.updateAuthSession {
-                    it.copy(
-                        activeRole = CrmUserRole.ADMIN,
-                        adminVerified = true,
-                        adminEmail = tokens.email,
-                        adminIdToken = tokens.idToken,
-                        adminRefreshToken = tokens.refreshToken,
-                        adminLocalId = tokens.localId
-                    )
-                }
-                return@withContext Result.success(Unit)
-            }
+        val res = signInWithAccount(cleanEmail, password)
+        val role = res.getOrElse { return@withContext Result.failure(it) }
+        if (role != CrmUserRole.ADMIN) {
             return@withContext Result.failure(
-                IllegalArgumentException("Incorrect initial Admin password. Enter initial password 123 to set up Firebase Auth.")
+                SecurityException("This account has the ${role.displayName} role. Admin access requires an Admin account.")
             )
         }
-
-        val res = authClient.signInWithPassword(settings.apiKey, cleanEmail, password)
-        res.map { tokens ->
-            preferences.updateAuthSession {
-                it.copy(
-                    activeRole = CrmUserRole.ADMIN,
-                    adminVerified = true,
-                    adminEmail = tokens.email,
-                    adminIdToken = tokens.idToken,
-                    adminRefreshToken = tokens.refreshToken,
-                    adminLocalId = tokens.localId
-                )
-            }
-        }
+        Result.success(Unit)
     }
 
     suspend fun changeAdminPassword(
@@ -458,8 +739,8 @@ class CrmRepository(private val context: Context) {
 
     suspend fun getValidIdTokenForCurrentSession(): String = withContext(scope.coroutineContext) {
         val session = authSessionFlow.first()
+        val apiKey = preferences.getSettings().apiKey
         if (session.adminRefreshToken.isNotBlank()) {
-            val apiKey = preferences.getSettings().apiKey
             val refreshed = authClient.refreshIdToken(apiKey, session.adminRefreshToken)
             if (refreshed.isSuccess) {
                 val t = refreshed.getOrThrow()
@@ -468,14 +749,32 @@ class CrmRepository(private val context: Context) {
                         cur.copy(
                             adminIdToken = t.idToken,
                             adminRefreshToken = t.refreshToken.ifBlank { cur.adminRefreshToken },
-                            adminLocalId = t.localId.ifBlank { cur.adminLocalId }
+                            adminLocalId = t.localId.ifBlank { cur.adminLocalId },
+                            accountIdToken = if (cur.isAdmin) t.idToken else cur.accountIdToken,
+                            accountRefreshToken = if (cur.isAdmin) t.refreshToken.ifBlank { cur.accountRefreshToken } else cur.accountRefreshToken
                         )
                     }
                     return@withContext t.idToken
                 }
             }
         }
-        session.adminIdToken
+        if (session.accountRefreshToken.isNotBlank()) {
+            val refreshed = authClient.refreshIdToken(apiKey, session.accountRefreshToken)
+            if (refreshed.isSuccess) {
+                val t = refreshed.getOrThrow()
+                if (t.idToken.isNotBlank()) {
+                    preferences.updateAuthSession { cur ->
+                        cur.copy(
+                            accountIdToken = t.idToken,
+                            accountRefreshToken = t.refreshToken.ifBlank { cur.accountRefreshToken },
+                            accountUid = t.localId.ifBlank { cur.accountUid }
+                        )
+                    }
+                    return@withContext t.idToken
+                }
+            }
+        }
+        session.adminIdToken.ifBlank { session.accountIdToken }
     }
 
     suspend fun savePhotoClosedBusiness(
@@ -501,7 +800,7 @@ class CrmRepository(private val context: Context) {
         val activeRole = effectiveSession.effectiveRole
         val accessConfig = sharedState.value.accessControl
 
-        val allowedCompanies = accessConfig.companiesForRole(activeRole)
+        val allowedCompanies = accessConfig.companiesForSession(effectiveSession)
         val isAuthorizedCompany = activeRole == CrmUserRole.ADMIN || allowedCompanies.any { allowed ->
             FormatUtils.matchesCompanyEntry(
                 company = company,
@@ -546,8 +845,7 @@ class CrmRepository(private val context: Context) {
         val createdByUid = effectiveSession.effectiveUid()
         val createdByRole = activeRole.displayName
         val createdByName = cleanStaff.ifBlank {
-            if (effectiveSession.isAdmin) effectiveSession.adminEmail.substringBefore('@')
-            else "${activeRole.displayName} User"
+            effectiveSession.effectiveDisplayName
         }
 
         val idToken = getValidIdTokenForCurrentSession()
@@ -671,12 +969,14 @@ class CrmRepository(private val context: Context) {
     suspend fun loadAuthorizedRecordPhoto(record: CrmRecord): Result<ByteArray> {
         val session = authSessionFlow.first()
         val idToken = getValidIdTokenForCurrentSession()
+        val access = sharedState.value.accessControl
         return storageClient.loadAuthorizedSlipBytes(
             context = context,
             record = record,
             activeRole = session.effectiveRole,
-            accessControl = sharedState.value.accessControl,
-            idToken = idToken
+            accessControl = access,
+            idToken = idToken,
+            allowedCompaniesOverride = access.companiesForSession(session)
         )
     }
 

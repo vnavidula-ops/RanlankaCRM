@@ -273,10 +273,11 @@ object SummaryReportCalculator {
     fun canUserAccessRecord(
         record: CrmRecord,
         role: CrmUserRole,
-        accessControl: CrmAccessControlConfig
+        accessControl: CrmAccessControlConfig,
+        allowedCompaniesOverride: List<String>? = null
     ): Boolean {
         if (role == CrmUserRole.ADMIN) return true
-        val allowed = accessControl.companiesForRole(role)
+        val allowed = allowedCompaniesOverride ?: accessControl.companiesForRole(role)
         if (allowed.isEmpty()) return false
         if (record.company.isBlank() && record.branch.isBlank() && record.showroom.isBlank()) {
             return false
@@ -291,21 +292,46 @@ object SummaryReportCalculator {
         }
     }
 
+    fun canUserAccessRecord(
+        record: CrmRecord,
+        session: com.example.callcrm.model.AuthSessionState,
+        accessControl: CrmAccessControlConfig
+    ): Boolean = canUserAccessRecord(
+        record = record,
+        role = session.effectiveRole,
+        accessControl = accessControl,
+        allowedCompaniesOverride = accessControl.companiesForSession(session)
+    )
+
     fun filterRecordsByRoleCompanies(
         records: List<CrmRecord>,
         role: CrmUserRole,
-        accessControl: CrmAccessControlConfig
+        accessControl: CrmAccessControlConfig,
+        allowedCompaniesOverride: List<String>? = null
     ): List<CrmRecord> {
         if (role == CrmUserRole.ADMIN) return records
-        val allowed = accessControl.companiesForRole(role)
+        val allowed = allowedCompaniesOverride ?: accessControl.companiesForRole(role)
         if (allowed.isEmpty()) return emptyList()
         if (allowed.size >= accessControl.companies.size &&
             accessControl.companies.all { c -> allowed.any { it.equals(c, ignoreCase = true) } }
         ) {
             return records
         }
-        return records.filter { rec -> canUserAccessRecord(rec, role, accessControl) }
+        return records.filter { rec ->
+            canUserAccessRecord(rec, role, accessControl, allowedCompaniesOverride = allowed)
+        }
     }
+
+    fun filterRecordsBySessionCompanies(
+        records: List<CrmRecord>,
+        session: com.example.callcrm.model.AuthSessionState,
+        accessControl: CrmAccessControlConfig
+    ): List<CrmRecord> = filterRecordsByRoleCompanies(
+        records = records,
+        role = session.effectiveRole,
+        accessControl = accessControl,
+        allowedCompaniesOverride = accessControl.companiesForSession(session)
+    )
 
     private fun recordOrderKey(record: CrmRecord): Pair<String, Long> {
         val datePart = FormatUtils.normalizeIsoDate(record.callDate)

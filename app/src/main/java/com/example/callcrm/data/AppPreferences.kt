@@ -59,6 +59,12 @@ class AppPreferences(private val context: Context) {
         val ADMIN_REFRESH_TOKEN = stringPreferencesKey("admin_refresh_token")
         val ADMIN_LOCAL_ID = stringPreferencesKey("admin_local_id")
         val DEVICE_UID = stringPreferencesKey("device_uid")
+        val ACCOUNT_SIGNED_IN = booleanPreferencesKey("account_signed_in")
+        val ACCOUNT_UID = stringPreferencesKey("account_uid")
+        val ACCOUNT_EMAIL = stringPreferencesKey("account_email")
+        val ACCOUNT_DISPLAY_NAME = stringPreferencesKey("account_display_name")
+        val ACCOUNT_ID_TOKEN = stringPreferencesKey("account_id_token")
+        val ACCOUNT_REFRESH_TOKEN = stringPreferencesKey("account_refresh_token")
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.callCrmDataStore.data.map { prefs ->
@@ -108,7 +114,13 @@ class AppPreferences(private val context: Context) {
             adminIdToken = prefs[Keys.ADMIN_ID_TOKEN] ?: "",
             adminRefreshToken = prefs[Keys.ADMIN_REFRESH_TOKEN] ?: "",
             adminLocalId = prefs[Keys.ADMIN_LOCAL_ID] ?: "",
-            deviceUid = prefs[Keys.DEVICE_UID] ?: ""
+            deviceUid = prefs[Keys.DEVICE_UID] ?: "",
+            isAccountSignedIn = prefs[Keys.ACCOUNT_SIGNED_IN] ?: false,
+            accountUid = prefs[Keys.ACCOUNT_UID] ?: "",
+            accountEmail = prefs[Keys.ACCOUNT_EMAIL] ?: "",
+            accountDisplayName = prefs[Keys.ACCOUNT_DISPLAY_NAME] ?: "",
+            accountIdToken = prefs[Keys.ACCOUNT_ID_TOKEN] ?: "",
+            accountRefreshToken = prefs[Keys.ACCOUNT_REFRESH_TOKEN] ?: ""
         )
     }
 
@@ -138,7 +150,13 @@ class AppPreferences(private val context: Context) {
                 adminIdToken = prefs[Keys.ADMIN_ID_TOKEN] ?: "",
                 adminRefreshToken = prefs[Keys.ADMIN_REFRESH_TOKEN] ?: "",
                 adminLocalId = prefs[Keys.ADMIN_LOCAL_ID] ?: "",
-                deviceUid = deviceUid
+                deviceUid = deviceUid,
+                isAccountSignedIn = prefs[Keys.ACCOUNT_SIGNED_IN] ?: false,
+                accountUid = prefs[Keys.ACCOUNT_UID] ?: "",
+                accountEmail = prefs[Keys.ACCOUNT_EMAIL] ?: "",
+                accountDisplayName = prefs[Keys.ACCOUNT_DISPLAY_NAME] ?: "",
+                accountIdToken = prefs[Keys.ACCOUNT_ID_TOKEN] ?: "",
+                accountRefreshToken = prefs[Keys.ACCOUNT_REFRESH_TOKEN] ?: ""
             )
             val updated = transform(current)
             prefs[Keys.ACTIVE_ROLE] = updated.activeRole.name
@@ -148,6 +166,12 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.ADMIN_REFRESH_TOKEN] = updated.adminRefreshToken
             prefs[Keys.ADMIN_LOCAL_ID] = updated.adminLocalId
             prefs[Keys.DEVICE_UID] = updated.deviceUid.ifBlank { deviceUid }
+            prefs[Keys.ACCOUNT_SIGNED_IN] = updated.isAccountSignedIn
+            prefs[Keys.ACCOUNT_UID] = updated.accountUid
+            prefs[Keys.ACCOUNT_EMAIL] = updated.accountEmail
+            prefs[Keys.ACCOUNT_DISPLAY_NAME] = updated.accountDisplayName
+            prefs[Keys.ACCOUNT_ID_TOKEN] = updated.accountIdToken
+            prefs[Keys.ACCOUNT_REFRESH_TOKEN] = updated.accountRefreshToken
         }
     }
 

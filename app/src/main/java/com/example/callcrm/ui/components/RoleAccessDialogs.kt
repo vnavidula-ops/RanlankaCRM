@@ -74,11 +74,19 @@ fun RoleSwitcherAndAdminLoginDialog(
     accessControl: CrmAccessControlConfig,
     onDismiss: () -> Unit,
     onSelectNonAdminRole: (CrmUserRole) -> Unit,
-    onSignInAdmin: (email: String, password: String, onResult: (Result<Unit>) -> Unit) -> Unit
+    onSignInAdmin: (email: String, password: String, onResult: (Result<Unit>) -> Unit) -> Unit,
+    onSignInAccount: (email: String, password: String, onResult: (Result<CrmUserRole>) -> Unit) -> Unit = { email, pw, cb ->
+        onSignInAdmin(email, pw) { res -> cb(res.map { CrmUserRole.ADMIN }) }
+    },
+    onSignOut: () -> Unit = {}
 ) {
-    var showAdminPasswordPrompt by remember { mutableStateOf(false) }
-    var emailInput by remember(accessControl.adminEmail) {
-        mutableStateOf(accessControl.adminEmail.ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL })
+    val hasTeamAccounts = accessControl.accounts.isNotEmpty()
+    var showPasswordPrompt by remember(hasTeamAccounts) { mutableStateOf(hasTeamAccounts) }
+    var emailInput by remember(accessControl.adminEmail, hasTeamAccounts) {
+        mutableStateOf(
+            if (hasTeamAccounts) authSession.displayEmail
+            else accessControl.adminEmail.ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL }
+        )
     }
     var passwordInput by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -94,14 +102,69 @@ fun RoleSwitcherAndAdminLoginDialog(
             ) {
                 Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = GoldAccent)
                 Text(
-                    text = if (showAdminPasswordPrompt) "Admin Sign In" else "Select CRM Role",
+                    text = if (showPasswordPrompt) {
+                        if (hasTeamAccounts) "Account Sign In" else "Admin Sign In"
+                    } else {
+                        "Select CRM Role"
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!showAdminPasswordPrompt) {
+                if (authSession.isSignedIn) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaroonPrimary.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${authSession.effectiveRole.badgeEmoji} ${authSession.effectiveDisplayName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaroonPrimary
+                                )
+                                if (authSession.displayEmail.isNotBlank()) {
+                                    Text(
+                                        text = authSession.displayEmail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "Remembered on this phone",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StatusGreen,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onSignOut()
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("dialog_sign_out_button")
+                            ) {
+                                Text("Sign Out", color = StatusRed)
+                            }
+                        }
+                    }
+                }
+
+                if (!showPasswordPrompt) {
                     Text(
                         text = "Active Role: ${authSession.effectiveRole.badgeEmoji} ${authSession.effectiveRole.displayName}",
                         style = MaterialTheme.typography.bodyMedium,
@@ -118,7 +181,7 @@ fun RoleSwitcherAndAdminLoginDialog(
                                         onDismiss()
                                     } else {
                                         errorMsg = null
-                                        showAdminPasswordPrompt = true
+                                        showPasswordPrompt = true
                                     }
                                 } else {
                                     onSelectNonAdminRole(role)
@@ -151,7 +214,7 @@ fun RoleSwitcherAndAdminLoginDialog(
                                     )
                                     Text(
                                         text = when (role) {
-                                            CrmUserRole.ADMIN -> "Full access • Companies, Staff & Passwords"
+                                            CrmUserRole.ADMIN -> "Full access • Companies, Accounts & Passwords"
                                             else -> "$assignedCount assigned companies • Summary & records"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
@@ -175,7 +238,13 @@ fun RoleSwitcherAndAdminLoginDialog(
                         }
                     }
                 } else {
-                    if (!accessControl.adminPasswordChanged) {
+                    if (hasTeamAccounts) {
+                        Text(
+                            text = "Sign in with a different Admin, Boss, Manager, or Staff email and password. This phone remembers the signed-in account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (!accessControl.adminPasswordChanged) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = StatusAmber.copy(alpha = 0.12f),
@@ -191,8 +260,11 @@ fun RoleSwitcherAndAdminLoginDialog(
                     }
                     OutlinedTextField(
                         value = emailInput,
-                        onValueChange = { emailInput = it },
-                        label = { Text("Admin Email") },
+                        onValueChange = {
+                            emailInput = it
+                            errorMsg = null
+                        },
+                        label = { Text(if (hasTeamAccounts) "Account Email" else "Admin Email") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = RoundedCornerShape(12.dp),
@@ -206,7 +278,7 @@ fun RoleSwitcherAndAdminLoginDialog(
                             passwordInput = it
                             errorMsg = null
                         },
-                        label = { Text("Admin Password") },
+                        label = { Text("Password") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -233,18 +305,29 @@ fun RoleSwitcherAndAdminLoginDialog(
             }
         },
         confirmButton = {
-            if (showAdminPasswordPrompt) {
+            if (showPasswordPrompt) {
                 Button(
-                    enabled = !isSubmitting && passwordInput.isNotEmpty(),
+                    enabled = !isSubmitting && emailInput.isNotBlank() && passwordInput.isNotEmpty(),
                     onClick = {
                         isSubmitting = true
                         errorMsg = null
-                        onSignInAdmin(emailInput, passwordInput) { res ->
-                            isSubmitting = false
-                            if (res.isSuccess) {
-                                onDismiss()
-                            } else {
-                                errorMsg = res.exceptionOrNull()?.message ?: "Sign in failed"
+                        if (hasTeamAccounts) {
+                            onSignInAccount(emailInput, passwordInput) { res ->
+                                isSubmitting = false
+                                if (res.isSuccess) {
+                                    onDismiss()
+                                } else {
+                                    errorMsg = res.exceptionOrNull()?.message ?: "Sign in failed"
+                                }
+                            }
+                        } else {
+                            onSignInAdmin(emailInput, passwordInput) { res ->
+                                isSubmitting = false
+                                if (res.isSuccess) {
+                                    onDismiss()
+                                } else {
+                                    errorMsg = res.exceptionOrNull()?.message ?: "Sign in failed"
+                                }
                             }
                         }
                     },
@@ -254,7 +337,7 @@ fun RoleSwitcherAndAdminLoginDialog(
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text("Unlock Admin")
+                    Text(if (hasTeamAccounts) "Sign In" else "Unlock Admin")
                 }
             } else {
                 TextButton(onClick = onDismiss) {
@@ -263,9 +346,13 @@ fun RoleSwitcherAndAdminLoginDialog(
             }
         },
         dismissButton = {
-            if (showAdminPasswordPrompt) {
-                TextButton(onClick = { showAdminPasswordPrompt = false }) {
+            if (showPasswordPrompt && !hasTeamAccounts) {
+                TextButton(onClick = { showPasswordPrompt = false }) {
                     Text("Back")
+                }
+            } else if (showPasswordPrompt && hasTeamAccounts) {
+                TextButton(onClick = onDismiss) {
+                    Text("Close")
                 }
             }
         }

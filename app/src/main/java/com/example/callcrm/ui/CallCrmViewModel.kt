@@ -490,10 +490,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     followUpDone = isClosed || isCancelled,
                     isWalkIn = false,
                     cancelled = isCancelled,
-                    createdById = "android_app",
-                    createdByName = "Android App",
+                    createdById = authSession.value.effectiveUid(),
+                    createdByName = authSession.value.effectiveDisplayName,
                     source = source,
-                    customValues = cleanCustom
+                    customValues = cleanCustom + mapOf(
+                        "createdByRole" to authSession.value.effectiveRole.displayName
+                    )
                 )
                 val outcome = repository.addRecord(record)
                 lastSavedSignature = signature
@@ -534,10 +536,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 followUpDone = false,
                 isWalkIn = true,
                 cancelled = false,
-                createdById = "android_app",
-                createdByName = "Android App",
+                createdById = authSession.value.effectiveUid(),
+                createdByName = authSession.value.effectiveDisplayName,
                 source = "android",
-                customValues = emptyMap()
+                customValues = mapOf(
+                    "createdByRole" to authSession.value.effectiveRole.displayName
+                )
             )
             val outcome = repository.addRecord(record)
             emitOutcomeSnackbar(outcome, customSyncMsg = "Direct Walk-In added to Queue!")
@@ -1202,8 +1206,90 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectNonAdminRole(role: CrmUserRole) {
         viewModelScope.launch {
-            repository.selectNonAdminRole(role)
-            _snackbarEvents.tryEmit("Switched view to ${role.displayName} role")
+            val res = repository.selectNonAdminRole(role)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Switched view to ${role.displayName} role")
+            } else {
+                _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "Role switch unavailable")
+            }
+        }
+    }
+
+    fun signInWithAccount(
+        email: String,
+        password: String,
+        onResult: (Result<CrmUserRole>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.signInWithAccount(email, password)
+            res.onSuccess { role ->
+                _snackbarEvents.tryEmit("Signed in as ${role.displayName}")
+            }
+            onResult(res)
+        }
+    }
+
+    fun signOutAccount() {
+        viewModelScope.launch {
+            repository.signOutAccount()
+            _showSettings.value = false
+            _snackbarEvents.tryEmit("Signed out")
+        }
+    }
+
+    fun createTeamAccount(
+        displayName: String,
+        email: String,
+        password: String,
+        role: CrmUserRole,
+        assignedCompanies: List<String>,
+        onResult: (Result<com.example.callcrm.model.CrmUserAccount>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.createTeamAccount(displayName, email, password, role, assignedCompanies)
+            res.onSuccess { acc ->
+                _snackbarEvents.tryEmit("Account created for ${acc.displayName} (${acc.role.displayName})")
+            }
+            onResult(res)
+        }
+    }
+
+    fun updateTeamAccount(
+        account: com.example.callcrm.model.CrmUserAccount,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateTeamAccount(account)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Updated account for ${account.displayName}")
+            }
+            onResult(res)
+        }
+    }
+
+    fun removeTeamAccount(
+        uidOrEmail: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.removeTeamAccount(uidOrEmail)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Account removed")
+            }
+            onResult(res)
+        }
+    }
+
+    fun sendAccountPasswordReset(
+        email: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.sendAccountPasswordReset(email)
+            if (res.isSuccess) {
+                _snackbarEvents.tryEmit("Password reset email sent to $email")
+            }
+            onResult(res)
         }
     }
 
@@ -1366,8 +1452,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 saveError = null
             )
             val state = sharedState.value
-            val role = authSession.value.effectiveRole
-            val roleCompanies = state.accessControl.companiesForRole(role)
+            val roleCompanies = state.accessControl.companiesForSession(authSession.value)
                 .ifEmpty { state.settings.companies }
             val branches = state.settings.branches.ifEmpty { listOf("Nawala", "Mount Lavinia") }
 

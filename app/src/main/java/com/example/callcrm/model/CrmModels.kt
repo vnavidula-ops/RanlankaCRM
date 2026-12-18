@@ -255,6 +255,16 @@ enum class CrmUserRole(val displayName: String, val badgeEmoji: String) {
     STAFF("Staff", "🎧")
 }
 
+data class CrmUserAccount(
+    val uid: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val role: CrmUserRole = CrmUserRole.STAFF,
+    val assignedCompanies: List<String> = emptyList(),
+    val active: Boolean = true,
+    val createdAt: String = ""
+)
+
 data class CrmAccessControlConfig(
     val companies: List<String> = DEFAULT_COMPANIES_CONFIG,
     val bossCompanies: List<String> = DEFAULT_COMPANIES_CONFIG,
@@ -263,13 +273,30 @@ data class CrmAccessControlConfig(
     val adminEmail: String = DEFAULT_ADMIN_EMAIL,
     val adminPasswordChanged: Boolean = false,
     val configured: Boolean = false,
-    val companiesSchemaVersion: Int = 0
+    val companiesSchemaVersion: Int = 0,
+    val accounts: List<CrmUserAccount> = emptyList()
 ) {
     fun companiesForRole(role: CrmUserRole): List<String> = when (role) {
         CrmUserRole.ADMIN -> companies
         CrmUserRole.BOSS -> bossCompanies.filter { b -> companies.any { it.equals(b, ignoreCase = true) } }
         CrmUserRole.MANAGER -> managerCompanies.filter { m -> companies.any { it.equals(m, ignoreCase = true) } }
         CrmUserRole.STAFF -> staffCompanies.filter { s -> companies.any { it.equals(s, ignoreCase = true) } }
+    }
+
+    fun findAccountByEmail(email: String): CrmUserAccount? {
+        val clean = email.trim()
+        if (clean.isEmpty()) return null
+        return accounts.firstOrNull { it.email.equals(clean, ignoreCase = true) }
+    }
+
+    fun companiesForSession(session: AuthSessionState): List<String> {
+        val role = session.effectiveRole
+        if (role == CrmUserRole.ADMIN) return companies
+        val matched = findAccountByEmail(session.accountEmail)
+            ?: accounts.firstOrNull { session.accountUid.isNotBlank() && it.uid == session.accountUid }
+        val custom = matched?.assignedCompanies.orEmpty()
+            .filter { c -> companies.any { it.equals(c, ignoreCase = true) } }
+        return custom.ifEmpty { companiesForRole(role) }
     }
 
     companion object {
@@ -294,7 +321,13 @@ data class AuthSessionState(
     val adminIdToken: String = "",
     val adminRefreshToken: String = "",
     val adminLocalId: String = "",
-    val deviceUid: String = ""
+    val deviceUid: String = "",
+    val isAccountSignedIn: Boolean = false,
+    val accountUid: String = "",
+    val accountEmail: String = "",
+    val accountDisplayName: String = "",
+    val accountIdToken: String = "",
+    val accountRefreshToken: String = ""
 ) {
     val effectiveRole: CrmUserRole
         get() = if (activeRole == CrmUserRole.ADMIN && !adminVerified) CrmUserRole.STAFF else activeRole
@@ -302,8 +335,26 @@ data class AuthSessionState(
     val isAdmin: Boolean
         get() = effectiveRole == CrmUserRole.ADMIN
 
+    val isSignedIn: Boolean
+        get() = adminVerified || isAccountSignedIn
+
+    val displayEmail: String
+        get() = when {
+            isAdmin && adminEmail.isNotBlank() -> adminEmail
+            accountEmail.isNotBlank() -> accountEmail
+            else -> ""
+        }
+
+    val effectiveDisplayName: String
+        get() = when {
+            accountDisplayName.isNotBlank() -> accountDisplayName
+            isAdmin -> adminEmail.substringBefore('@').ifBlank { "Admin" }
+            else -> effectiveRole.displayName
+        }
+
     fun effectiveUid(): String = when {
         isAdmin && adminLocalId.isNotBlank() -> adminLocalId
+        isAccountSignedIn && accountUid.isNotBlank() -> accountUid
         deviceUid.isNotBlank() -> "${effectiveRole.name.lowercase()}_$deviceUid"
         else -> "android_${effectiveRole.name.lowercase()}"
     }

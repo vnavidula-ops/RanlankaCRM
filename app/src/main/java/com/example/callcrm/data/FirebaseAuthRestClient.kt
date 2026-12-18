@@ -80,6 +80,33 @@ class FirebaseAuthRestClient {
         )
     }
 
+    suspend fun sendPasswordResetEmail(
+        apiKey: String,
+        email: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
+            val url = "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$encodedKey"
+            val payload = JSONObject().apply {
+                put("requestType", "PASSWORD_RESET")
+                put("email", email.trim())
+            }
+            val req = Request.Builder()
+                .url(url)
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val code = runCatching {
+                        JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
+                    }.getOrDefault("")
+                    throw IOException(humanizeFirebaseAuthError(code, response.code))
+                }
+            }
+        }
+    }
+
     suspend fun refreshIdToken(
         apiKey: String,
         refreshToken: String
@@ -164,13 +191,13 @@ class FirebaseAuthRestClient {
                 upper.contains("INVALID_LOGIN_CREDENTIALS") ||
                     upper.contains("INVALID_PASSWORD") ||
                     upper.contains("EMAIL_NOT_FOUND") ->
-                    "Incorrect Admin email or password."
+                    "Incorrect email or password."
                 upper.contains("WEAK_PASSWORD") ->
-                    "New password must be at least 6 characters for Firebase Authentication."
+                    "Password must be at least 6 characters for Firebase Authentication."
                 upper.contains("EMAIL_EXISTS") ->
-                    "This Admin email already exists in Firebase Authentication."
+                    "This email already has an account in Firebase Authentication."
                 upper.contains("INVALID_EMAIL") ->
-                    "Please enter a valid Admin email address."
+                    "Please enter a valid email address."
                 upper.contains("OPERATION_NOT_ALLOWED") ->
                     "Enable Email/Password sign-in in Firebase Console -> Authentication -> Sign-in method."
                 upper.contains("TOO_MANY_ATTEMPTS") ->

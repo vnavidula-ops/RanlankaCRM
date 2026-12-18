@@ -117,7 +117,11 @@ fun SummaryScreen(
     onSelectNonAdminRole: (CrmUserRole) -> Unit = {},
     onSignInAdmin: (email: String, password: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, cb ->
         cb(Result.failure(IllegalStateException("Unavailable")))
-    }
+    },
+    onSignInAccount: (email: String, password: String, onResult: (Result<CrmUserRole>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onSignOutAccount: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -137,14 +141,14 @@ fun SummaryScreen(
     var showRoleSwitcher by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
 
-    val visibleCompanyNames = remember(accessControl, activeRole) {
-        accessControl.companiesForRole(activeRole)
+    val visibleCompanyNames = remember(accessControl, authSession) {
+        accessControl.companiesForSession(authSession)
     }
 
-    val roleScopedRecords = remember(records, activeRole, accessControl) {
-        SummaryReportCalculator.filterRecordsByRoleCompanies(
+    val roleScopedRecords = remember(records, authSession, accessControl) {
+        SummaryReportCalculator.filterRecordsBySessionCompanies(
             records = records,
-            role = activeRole,
+            session = authSession,
             accessControl = accessControl
         )
     }
@@ -931,7 +935,9 @@ fun SummaryScreen(
             accessControl = accessControl,
             onDismiss = { showRoleSwitcher = false },
             onSelectNonAdminRole = onSelectNonAdminRole,
-            onSignInAdmin = onSignInAdmin
+            onSignInAdmin = onSignInAdmin,
+            onSignInAccount = onSignInAccount,
+            onSignOut = onSignOutAccount
         )
     }
 }

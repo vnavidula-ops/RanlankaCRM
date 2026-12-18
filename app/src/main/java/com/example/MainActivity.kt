@@ -229,11 +229,18 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         )
     }
 
-    val activeRole = authSession.effectiveRole
-    val roleFilteredRecords = remember(sharedState.records, activeRole, sharedState.accessControl) {
-        SummaryReportCalculator.filterRecordsByRoleCompanies(
+    if (sharedState.accessControl.accounts.isNotEmpty() && !authSession.isSignedIn) {
+        com.example.callcrm.ui.components.AccountSignInScreen(
+            accessControl = sharedState.accessControl,
+            onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) }
+        )
+        return
+    }
+
+    val roleFilteredRecords = remember(sharedState.records, authSession, sharedState.accessControl) {
+        SummaryReportCalculator.filterRecordsBySessionCompanies(
             records = sharedState.records,
-            role = activeRole,
+            session = authSession,
             accessControl = sharedState.accessControl
         )
     }
@@ -246,6 +253,14 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             accessControl = sharedState.accessControl,
             onSelectNonAdminRole = { viewModel.selectNonAdminRole(it) },
             onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) },
+            onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
+            onSignOutAccount = { viewModel.signOutAccount() },
+            onCreateTeamAccount = { name, email, pw, role, companies, cb ->
+                viewModel.createTeamAccount(name, email, pw, role, companies, cb)
+            },
+            onUpdateTeamAccount = { acc, cb -> viewModel.updateTeamAccount(acc, cb) },
+            onDeleteTeamAccount = { id, cb -> viewModel.removeTeamAccount(id, cb) },
+            onSendPasswordReset = { email, cb -> viewModel.sendAccountPasswordReset(email, cb) },
             onChangeAdminPassword = { email, cur, next, cb ->
                 viewModel.changeAdminPassword(email, cur, next, cb)
             },
@@ -387,7 +402,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             canViewSlipPhoto = { rec ->
                                 SummaryReportCalculator.canUserAccessRecord(
                                     record = rec,
-                                    role = activeRole,
+                                    session = authSession,
                                     accessControl = sharedState.accessControl
                                 )
                             },
@@ -482,7 +497,9 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             accessControl = sharedState.accessControl,
                             authSession = authSession,
                             onSelectNonAdminRole = { viewModel.selectNonAdminRole(it) },
-                            onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) }
+                            onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) },
+                            onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
+                            onSignOutAccount = { viewModel.signOutAccount() }
                         )
                     }
                 }
@@ -615,7 +632,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     if (editingRecord != null) {
         val canViewPhoto = SummaryReportCalculator.canUserAccessRecord(
             record = editingRecord,
-            role = activeRole,
+            session = authSession,
             accessControl = sharedState.accessControl
         )
         RecordEditDialog(

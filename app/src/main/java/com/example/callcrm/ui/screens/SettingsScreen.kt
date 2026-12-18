@@ -81,10 +81,12 @@ import com.example.callcrm.call.CallerIdNotificationListener
 import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.model.AuthSessionState
 import com.example.callcrm.model.CrmAccessControlConfig
+import com.example.callcrm.model.CrmUserAccount
 import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.components.AdminCompanyAndRoleConfigCard
 import com.example.callcrm.ui.components.AdminPasswordManagementCard
+import com.example.callcrm.ui.components.AdminTeamAccountsCard
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
@@ -106,6 +108,27 @@ fun SettingsScreen(
     accessControl: CrmAccessControlConfig = CrmAccessControlConfig(),
     onSelectNonAdminRole: (CrmUserRole) -> Unit = {},
     onSignInAdmin: (email: String, password: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onSignInAccount: (email: String, password: String, onResult: (Result<CrmUserRole>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onSignOutAccount: () -> Unit = {},
+    onCreateTeamAccount: (
+        displayName: String,
+        email: String,
+        password: String,
+        role: CrmUserRole,
+        assignedCompanies: List<String>,
+        onResult: (Result<CrmUserAccount>) -> Unit
+    ) -> Unit = { _, _, _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
+    onUpdateTeamAccount: (CrmUserAccount, (Result<Unit>) -> Unit) -> Unit = { _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onDeleteTeamAccount: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onSendPasswordReset: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb ->
         cb(Result.failure(IllegalStateException("Unavailable")))
     },
     onChangeAdminPassword: (email: String, currentPw: String, newPw: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, _, cb ->
@@ -192,19 +215,27 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Active Role & Access Card
-            SettingsCard(title = "👤 CRM Role & Access") {
-                val assignedCompanies = accessControl.companiesForRole(activeRole)
+            SettingsCard(title = "👤 CRM Account & Access") {
+                val assignedCompanies = accessControl.companiesForSession(authSession)
                 Text(
-                    text = "Current Role: ${activeRole.badgeEmoji} ${activeRole.displayName}",
+                    text = "${activeRole.badgeEmoji} ${authSession.effectiveDisplayName} (${activeRole.displayName})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaroonPrimary
                 )
+                if (authSession.displayEmail.isNotBlank()) {
+                    Text(
+                        text = "${authSession.displayEmail} • Remembered on this phone",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusGreen,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Text(
                     text = if (isAdmin) {
-                        "Full Admin privileges unlocked: Companies (${assignedCompanies.size}), Staff/Boss/Manager visibility, Password Management, and Firebase Connection."
+                        "Full Admin privileges unlocked: Companies (${assignedCompanies.size}), Team Accounts, Staff/Boss/Manager visibility, Password Management, and Firebase Connection."
                     } else {
-                        "Assigned companies (${assignedCompanies.size}). Admin Settings & Password Management are restricted to Admin only."
+                        "Assigned companies (${assignedCompanies.size}). Admin Settings & Account Management are restricted to Admin only."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -230,18 +261,45 @@ fun SettingsScreen(
                         }
                     }
                 }
-                Button(
-                    onClick = { showRoleDialog = true },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_switch_role_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(if (isAdmin) "Switch Role" else "🔐 Switch Role / Admin Sign In", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = { showRoleDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_switch_role_button")
+                    ) {
+                        Text(
+                            if (accessControl.accounts.isNotEmpty()) "Switch Account"
+                            else if (isAdmin) "Switch Role"
+                            else "🔐 Role / Admin Sign In",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (authSession.isSignedIn) {
+                        OutlinedButton(
+                            onClick = onSignOutAccount,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("settings_sign_out_button")
+                        ) {
+                            Text("Sign Out", color = StatusRed, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
 
             if (isAdmin) {
+                AdminTeamAccountsCard(
+                    accessControl = accessControl,
+                    onCreateAccount = onCreateTeamAccount,
+                    onUpdateAccount = onUpdateTeamAccount,
+                    onDeleteAccount = onDeleteTeamAccount,
+                    onSendPasswordReset = onSendPasswordReset
+                )
+
                 AdminPasswordManagementCard(
                     accessControl = accessControl,
                     onChangePassword = onChangeAdminPassword
@@ -725,7 +783,9 @@ fun SettingsScreen(
             accessControl = accessControl,
             onDismiss = { showRoleDialog = false },
             onSelectNonAdminRole = onSelectNonAdminRole,
-            onSignInAdmin = onSignInAdmin
+            onSignInAdmin = onSignInAdmin,
+            onSignInAccount = onSignInAccount,
+            onSignOut = onSignOutAccount
         )
     }
 }

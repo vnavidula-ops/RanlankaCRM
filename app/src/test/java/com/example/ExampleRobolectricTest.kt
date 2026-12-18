@@ -293,4 +293,116 @@ class ExampleRobolectricTest {
       reparsed.accessControl.companiesForRole(com.example.callcrm.model.CrmUserRole.STAFF)
     )
   }
+
+  @Test
+  fun `team accounts round-trip through firestore without secrets and preserve on company saves`() {
+    val config = CrmAccessControlConfig(
+      companies = listOf(
+        "Cash My Gold (CMG)",
+        "Ran Lanka - Mount Lavinia (RNLMLV)",
+        "Ran Lanka - Nawala (RNLNWL)"
+      ),
+      bossCompanies = listOf("Cash My Gold (CMG)", "Ran Lanka - Mount Lavinia (RNLMLV)"),
+      managerCompanies = listOf("Ran Lanka - Mount Lavinia (RNLMLV)"),
+      staffCompanies = listOf("Ran Lanka - Nawala (RNLNWL)"),
+      configured = true,
+      companiesSchemaVersion = CrmAccessControlConfig.CURRENT_COMPANIES_SCHEMA_VERSION,
+      accounts = listOf(
+        com.example.callcrm.model.CrmUserAccount(
+          uid = "uid_boss_1",
+          email = "Boss@RanLanka.com",
+          displayName = "Ruwan Fernando",
+          role = com.example.callcrm.model.CrmUserRole.BOSS,
+          assignedCompanies = emptyList(),
+          active = true,
+          createdAt = "2026-12-18"
+        ),
+        com.example.callcrm.model.CrmUserAccount(
+          uid = "uid_staff_1",
+          email = "kasun@ranlanka.com",
+          displayName = "Kasun Perera",
+          role = com.example.callcrm.model.CrmUserRole.STAFF,
+          assignedCompanies = listOf("Cash My Gold (CMG)"),
+          active = false,
+          createdAt = "2026-12-18"
+        )
+      )
+    )
+
+    val patchJson = FirestoreRestCodec.buildAccessControlPatchBody(config, CrmWebSettings())
+    assertFalse(patchJson.contains("\"password\"", ignoreCase = true))
+    assertFalse(patchJson.contains("\"tempPassword\"", ignoreCase = true))
+    assertFalse(patchJson.contains("\"passwordHash\"", ignoreCase = true))
+    assertFalse(patchJson.contains("\"idToken\"", ignoreCase = true))
+    assertFalse(patchJson.contains("\"refreshToken\"", ignoreCase = true))
+
+    val wrappedDoc = """{"updateTime":"2026-12-18T00:00:00Z","fields":${org.json.JSONObject(patchJson).getJSONObject("fields")}}"""
+    val reparsed = FirestoreRestCodec.parseDocumentResponse(wrappedDoc)
+    assertEquals(2, reparsed.accessControl.accounts.size)
+
+    val boss = reparsed.accessControl.findAccountByEmail("boss@ranlanka.com")!!
+    assertEquals("uid_boss_1", boss.uid)
+    assertEquals("Ruwan Fernando", boss.displayName)
+    assertEquals(com.example.callcrm.model.CrmUserRole.BOSS, boss.role)
+    assertTrue(boss.active)
+    assertTrue(boss.assignedCompanies.isEmpty())
+
+    val staff = reparsed.accessControl.findAccountByEmail("kasun@ranlanka.com")!!
+    assertEquals(com.example.callcrm.model.CrmUserRole.STAFF, staff.role)
+    assertEquals(listOf("Cash My Gold (CMG)"), staff.assignedCompanies)
+    assertFalse(staff.active)
+  }
+
+  @Test
+  fun `companiesForSession respects per-user override and AuthSessionState tracks remembered identity`() {
+    val access = CrmAccessControlConfig(
+      companies = listOf("Cash My Gold (CMG)", "Ran Lanka - Mount Lavinia (RNLMLV)", "Ran Lanka - Nawala (RNLNWL)"),
+      bossCompanies = listOf("Cash My Gold (CMG)", "Ran Lanka - Mount Lavinia (RNLMLV)"),
+      staffCompanies = listOf("Ran Lanka - Nawala (RNLNWL)"),
+      accounts = listOf(
+        com.example.callcrm.model.CrmUserAccount(
+          uid = "u1",
+          email = "nimal@ranlanka.com",
+          displayName = "Nimal Silva",
+          role = com.example.callcrm.model.CrmUserRole.STAFF,
+          assignedCompanies = listOf("Cash My Gold (CMG)")
+        ),
+        com.example.callcrm.model.CrmUserAccount(
+          uid = "u2",
+          email = "boss@ranlanka.com",
+          displayName = "Boss Ranlanka",
+          role = com.example.callcrm.model.CrmUserRole.BOSS,
+          assignedCompanies = emptyList()
+        )
+      )
+    )
+
+    val staffSession = com.example.callcrm.model.AuthSessionState(
+      activeRole = com.example.callcrm.model.CrmUserRole.STAFF,
+      isAccountSignedIn = true,
+      accountUid = "u1",
+      accountEmail = "nimal@ranlanka.com",
+      accountDisplayName = "Nimal Silva"
+    )
+    assertTrue(staffSession.isSignedIn)
+    assertEquals("Nimal Silva", staffSession.effectiveDisplayName)
+    assertEquals("u1", staffSession.effectiveUid())
+    assertEquals(listOf("Cash My Gold (CMG)"), access.companiesForSession(staffSession))
+
+    val bossSession = com.example.callcrm.model.AuthSessionState(
+      activeRole = com.example.callcrm.model.CrmUserRole.BOSS,
+      isAccountSignedIn = true,
+      accountUid = "u2",
+      accountEmail = "boss@ranlanka.com",
+      accountDisplayName = "Boss Ranlanka"
+    )
+    assertEquals(
+      listOf("Cash My Gold (CMG)", "Ran Lanka - Mount Lavinia (RNLMLV)"),
+      access.companiesForSession(bossSession)
+    )
+
+    val signedOut = com.example.callcrm.model.AuthSessionState(deviceUid = "dev99")
+    assertFalse(signedOut.isSignedIn)
+    assertEquals("staff_dev99", signedOut.effectiveUid())
+  }
 }

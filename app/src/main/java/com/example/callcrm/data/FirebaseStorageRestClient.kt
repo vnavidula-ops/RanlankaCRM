@@ -80,9 +80,10 @@ class FirebaseStorageRestClient {
         record: CrmRecord,
         activeRole: CrmUserRole,
         accessControl: CrmAccessControlConfig,
-        idToken: String
+        idToken: String,
+        allowedCompaniesOverride: List<String>? = null
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
-        if (!SummaryReportCalculator.canUserAccessRecord(record, activeRole, accessControl)) {
+        if (!SummaryReportCalculator.canUserAccessRecord(record, activeRole, accessControl, allowedCompaniesOverride)) {
             return@withContext Result.failure(
                 SecurityException("Access restricted: ${activeRole.displayName} cannot view photos for ${record.company.ifBlank { "this company" }}.")
             )

@@ -151,8 +151,8 @@ fun PhotoClosedBusinessPane(
 ) {
     val context = LocalContext.current
     val activeRole = authSession.effectiveRole
-    val allowedCompanies = remember(accessControl, activeRole, webSettings.companies) {
-        accessControl.companiesForRole(activeRole)
+    val allowedCompanies = remember(accessControl, authSession, webSettings.companies) {
+        accessControl.companiesForSession(authSession)
             .ifEmpty { webSettings.companies }
     }
     val branchOptions = remember(webSettings.branches) {
@@ -301,11 +301,8 @@ fun PhotoClosedBusinessPane(
     var manualAmountOverride by rememberSaveable { mutableStateOf(false) }
     var transactionDate by rememberSaveable { mutableStateOf(FormatUtils.todayDate()) }
     var notes by rememberSaveable { mutableStateOf("") }
-    var staffMember by rememberSaveable {
-        mutableStateOf(
-            if (authSession.isAdmin) authSession.adminEmail.substringBefore('@')
-            else activeRole.displayName
-        )
+    var staffMember by rememberSaveable(authSession.accountUid, authSession.accountDisplayName, authSession.activeRole) {
+        mutableStateOf(authSession.effectiveDisplayName)
     }
     var showPreviewCard by rememberSaveable { mutableStateOf(true) }
 

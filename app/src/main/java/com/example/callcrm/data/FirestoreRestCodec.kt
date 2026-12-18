@@ -290,6 +290,7 @@ object FirestoreRestCodec {
         val adminEmail = readString(fields.optJSONObject("adminEmail"))
             .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL }
         val adminPasswordChanged = readBoolean(fields.optJSONObject("adminPasswordChanged"))
+        val accounts = parseAccounts(fields.optJSONObject("accounts"))
 
         return CrmAccessControlConfig(
             companies = companies,
@@ -299,7 +300,8 @@ object FirestoreRestCodec {
             adminEmail = adminEmail,
             adminPasswordChanged = adminPasswordChanged,
             configured = configured,
-            companiesSchemaVersion = schemaVersion
+            companiesSchemaVersion = schemaVersion,
+            accounts = accounts
         )
     }
 
@@ -330,6 +332,7 @@ object FirestoreRestCodec {
                 "companiesSchemaVersion",
                 JSONObject().put("integerValue", CrmAccessControlConfig.CURRENT_COMPANIES_SCHEMA_VERSION.toString())
             )
+            put("accounts", encodeAccounts(config.accounts, allowedSet))
         }
 
         // Write exact saved company list to settings.companies too so deleted companies never resurrect
@@ -342,6 +345,75 @@ object FirestoreRestCodec {
             put("settings", JSONObject().put("mapValue", JSONObject().put("fields", settingsFields)))
         }
         return JSONObject().put("fields", fields).toString()
+    }
+
+    private fun parseAccounts(field: JSONObject?): List<com.example.callcrm.model.CrmUserAccount> {
+        val values = field?.optJSONObject("arrayValue")?.optJSONArray("values") ?: return emptyList()
+        val result = mutableListOf<com.example.callcrm.model.CrmUserAccount>()
+        val seenEmails = mutableSetOf<String>()
+        for (i in 0 until values.length()) {
+            val mapFields = values.optJSONObject(i)
+                ?.optJSONObject("mapValue")
+                ?.optJSONObject("fields") ?: continue
+            val email = readString(mapFields.optJSONObject("email")).trim().lowercase()
+            if (email.isBlank() || email in seenEmails) continue
+            seenEmails.add(email)
+            val roleStr = readString(mapFields.optJSONObject("role")).trim().uppercase()
+            val role = when (roleStr) {
+                "BOSS" -> com.example.callcrm.model.CrmUserRole.BOSS
+                "MANAGER" -> com.example.callcrm.model.CrmUserRole.MANAGER
+                "ADMIN" -> com.example.callcrm.model.CrmUserRole.ADMIN
+                else -> com.example.callcrm.model.CrmUserRole.STAFF
+            }
+            val active = if (mapFields.has("active")) readBoolean(mapFields.optJSONObject("active")) else true
+            val rawAssigned = readStringList(mapFields.optJSONObject("assignedCompanies"))
+            val assigned = if (rawAssigned.isNotEmpty()) {
+                FormatUtils.normalizeRanLankaCompanyList(rawAssigned, fallbackToDefaults = false)
+            } else {
+                emptyList()
+            }
+            result.add(
+                com.example.callcrm.model.CrmUserAccount(
+                    uid = readString(mapFields.optJSONObject("uid")).trim(),
+                    email = email,
+                    displayName = readString(mapFields.optJSONObject("displayName")).trim(),
+                    role = role,
+                    assignedCompanies = assigned,
+                    active = active,
+                    createdAt = readString(mapFields.optJSONObject("createdAt")).trim()
+                )
+            )
+        }
+        return result
+    }
+
+    private fun encodeAccounts(
+        accounts: List<com.example.callcrm.model.CrmUserAccount>,
+        allowedCompaniesLower: Set<String>
+    ): JSONObject {
+        val arr = JSONArray()
+        val seenEmails = mutableSetOf<String>()
+        accounts.forEach { acc ->
+            val cleanEmail = acc.email.trim().lowercase()
+            if (cleanEmail.isBlank() || cleanEmail in seenEmails) return@forEach
+            seenEmails.add(cleanEmail)
+            val cleanAssigned = FormatUtils.normalizeRanLankaCompanyList(
+                acc.assignedCompanies,
+                fallbackToDefaults = false
+            ).filter { it.lowercase() in allowedCompaniesLower }
+            // Never store passwords or auth tokens in Firestore — metadata only.
+            val fields = JSONObject().apply {
+                put("uid", stringVal(acc.uid.trim()))
+                put("email", stringVal(cleanEmail))
+                put("displayName", stringVal(acc.displayName.trim()))
+                put("role", stringVal(acc.role.name))
+                put("assignedCompanies", stringArrayVal(cleanAssigned))
+                put("active", boolVal(acc.active))
+                put("createdAt", stringVal(acc.createdAt.trim()))
+            }
+            arr.put(JSONObject().put("mapValue", JSONObject().put("fields", fields)))
+        }
+        return JSONObject().put("arrayValue", JSONObject().put("values", arr))
     }
 
     private fun stringArrayVal(items: List<String>): JSONObject {
