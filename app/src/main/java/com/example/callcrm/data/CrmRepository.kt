@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmSharedState
+import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.PendingMutation
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.model.SyncStatusType
@@ -153,7 +154,6 @@ class CrmRepository(private val context: Context) {
             }
 
             preferences.saveCachedDocumentJson(updatedRawJson)
-            expirePastAppointmentsIfNeeded(settings)
             val remainingQueue = preferences.getPendingQueue()
             _syncStatus.value = SyncStatusState(
                 type = if (remainingQueue.isEmpty()) SyncStatusType.LIVE_SYNCED else SyncStatusType.OFFLINE_QUEUED,
@@ -328,9 +328,15 @@ class CrmRepository(private val context: Context) {
     }
 
     companion object {
+        data class CustomerHistoryInfo(
+            val tag: CustomerHistoryTag = CustomerHistoryTag.NONE,
+            val priorRecordCount: Int = 0,
+            val savedOnTargetDate: Boolean = false
+        )
+
         /**
-         * Requirement 7: Only customers who already have a saved Closed Business record
-         * are marked as "Regular".
+         * Customers who already have at least one saved Closed Business record
+         * are marked as "Regular Customer".
          */
         fun regularPhoneKeys(records: List<CrmRecord>): Set<String> {
             return records
@@ -340,16 +346,46 @@ class CrmRepository(private val context: Context) {
                 .toSet()
         }
 
+        /**
+         * Any customer phone number that already appears in CRM history (called/entered before).
+         */
+        fun callerPhoneKeys(records: List<CrmRecord>): Set<String> {
+            return records
+                .map { FormatUtils.normalizePhoneKey(it.phone) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }
+
+        fun customerHistoryInfo(
+            phone: String,
+            records: List<CrmRecord>,
+            targetDate: String = FormatUtils.todayDate()
+        ): CustomerHistoryInfo {
+            val key = FormatUtils.normalizePhoneKey(phone)
+            if (key.length < 7) return CustomerHistoryInfo()
+            val matching = records.filter { FormatUtils.normalizePhoneKey(it.phone) == key }
+            if (matching.isEmpty()) return CustomerHistoryInfo()
+
+            val hasClosed = matching.any { it.isClosedBusiness() }
+            val savedOnDate = matching.any { it.callDate.take(10) == targetDate.take(10) }
+            return CustomerHistoryInfo(
+                tag = if (hasClosed) CustomerHistoryTag.REGULAR_CUSTOMER else CustomerHistoryTag.REGULAR_CALLER,
+                priorRecordCount = matching.size,
+                savedOnTargetDate = savedOnDate
+            )
+        }
+
         private val FOLLOW_UP_VALUES = setOf(
             "positive",
             "appointment",
             "will come",
+            "rescheduled",
             "follow-up",
             "follow up"
         )
 
         /**
-         * Requirement 2: Only show a call in Follow-Ups when it is Positive / Appointment / Will Come
+         * Only show a call in Follow-Ups when it is Positive / Appointment / Will Come / Rescheduled
          * (or explicitly marked for follow-up via manualFollowUp) — NEVER every Pending/unclosed call.
          */
         fun isFollowUpEligible(record: CrmRecord): Boolean {
@@ -363,24 +399,26 @@ class CrmRepository(private val context: Context) {
 
         fun needsFollowUp(record: CrmRecord, today: String = FormatUtils.todayDate()): Boolean {
             if (record.isCancelledStatus() || record.followUpDone || record.isClosedBusiness()) return false
-            if (record.status.equals("Visited Only", ignoreCase = true) ||
-                record.status.equals("Without Call Visit", ignoreCase = true)
+            val normStatus = record.status.trim().lowercase()
+            if (normStatus == "visited only" ||
+                normStatus == "without call visit" ||
+                normStatus == "not visited / not answer" ||
+                normStatus == "not visited" ||
+                normStatus == "not answer"
             ) return false
 
             if (!isFollowUpEligible(record)) return false
 
-            val normStatus = record.status.trim().lowercase()
-            val normType = record.callType.trim().lowercase()
-            val isApptOrWillCome = normStatus == "will come" || normStatus == "appointment" ||
-                normType == "will come" || normType == "appointment"
+            // Keep both today's AND previous days' uncompleted follow-ups visible until resolved,
+            // while keeping future scheduled dates hidden until that date arrives.
             val scheduled = record.apptDate.trim().take(10)
+            return scheduled.isEmpty() || scheduled <= today
+        }
 
-            return if (isApptOrWillCome) {
-                scheduled.isEmpty() || scheduled == today
-            } else {
-                // Positive or manually marked follow-up: keep visible until marked done (or future scheduled date arrives)
-                scheduled.isEmpty() || scheduled <= today
-            }
+        fun isPreviousDayFollowUp(record: CrmRecord, today: String = FormatUtils.todayDate()): Boolean {
+            if (!needsFollowUp(record, today)) return false
+            val effectiveDate = record.apptDate.trim().take(10).ifBlank { record.callDate.trim().take(10) }
+            return effectiveDate.length == 10 && effectiveDate < today
         }
 
         fun isExpiredUncompletedAppointment(
@@ -389,7 +427,7 @@ class CrmRepository(private val context: Context) {
         ): Boolean {
             if (record.isCancelledStatus() || record.isClosedBusiness()) return false
             if (record.status.equals("Visited Only", ignoreCase = true)) return false
-            val apptStatuses = setOf("will come", "appointment")
+            val apptStatuses = setOf("will come", "appointment", "rescheduled")
             val isApptOrWillCome = record.status.trim().lowercase() in apptStatuses ||
                 record.callType.trim().lowercase() in apptStatuses
             if (!isApptOrWillCome) return false
@@ -399,7 +437,7 @@ class CrmRepository(private val context: Context) {
 
         fun isTomorrowAppointment(record: CrmRecord, tomorrow: String = FormatUtils.tomorrowDate()): Boolean {
             if (record.isCancelledStatus() || record.isClosedBusiness()) return false
-            val apptStatuses = setOf("will come", "appointment")
+            val apptStatuses = setOf("will come", "appointment", "rescheduled")
             val matchesState = record.status.trim().lowercase() in apptStatuses ||
                 record.callType.trim().lowercase() in apptStatuses
             return matchesState && record.apptDate.take(10) == tomorrow

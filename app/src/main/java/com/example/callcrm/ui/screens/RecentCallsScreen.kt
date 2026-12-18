@@ -98,9 +98,10 @@ import kotlinx.coroutines.withContext
 
 private enum class CallLogFilter(val label: String) {
     ALL("All"),
-    NOT_IN_CRM("Not in CRM"),
-    CLOSED("Closed"),
-    REGULARS("Regulars")
+    NOT_SAVED("Not Saved"),
+    SAVED("Saved"),
+    REGULAR_CUSTOMERS("Regular Customer"),
+    REGULAR_CALLERS("Regular Caller")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -145,9 +146,10 @@ fun RecentCallsScreen(
     val filtered = remember(calls, search, filter) {
         val base = when (filter) {
             CallLogFilter.ALL -> calls
-            CallLogFilter.NOT_IN_CRM -> calls.filter { !it.isInCrm }
-            CallLogFilter.CLOSED -> calls.filter { it.isClosedCustomer }
-            CallLogFilter.REGULARS -> calls.filter { it.isRegularCustomer }
+            CallLogFilter.NOT_SAVED -> calls.filter { !it.isSavedOnCallDate }
+            CallLogFilter.SAVED -> calls.filter { it.isSavedOnCallDate }
+            CallLogFilter.REGULAR_CUSTOMERS -> calls.filter { it.isRegularCustomer }
+            CallLogFilter.REGULAR_CALLERS -> calls.filter { it.isRegularCaller }
         }
         if (search.isBlank()) base else {
             val q = search.trim()
@@ -488,10 +490,15 @@ private fun RecentCallCard(
                             tint = StatusBlue
                         )
                     }
-                    if (entry.isClosedCustomer) {
-                        InfoChip(text = "Closed", tint = StatusGreen)
-                    } else if (entry.isInCrm) {
-                        InfoChip(text = "In CRM", tint = StatusAmber)
+                    if (entry.isSavedOnCallDate) {
+                        InfoChip(text = "✓ Saved", tint = StatusGreen)
+                    } else {
+                        InfoChip(text = "Not Saved", tint = StatusAmber)
+                    }
+                    if (entry.isRegularCustomer) {
+                        InfoChip(text = "★ Regular Customer", tint = GoldAccent)
+                    } else if (entry.isRegularCaller) {
+                        InfoChip(text = "Regular Caller", tint = StatusBlue)
                     }
                 }
             }
@@ -662,8 +669,10 @@ private fun CallCustomerDetailSheet(
                         )
                     }
                 }
-                if (entry.isClosedCustomer) {
-                    InfoChip(text = "Closed", tint = StatusGreen)
+                if (entry.isSavedOnCallDate) {
+                    InfoChip(text = "✓ Saved", tint = StatusGreen)
+                } else {
+                    InfoChip(text = "Not Saved", tint = StatusAmber)
                 }
             }
 
@@ -671,6 +680,11 @@ private fun CallCustomerDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (entry.isRegularCustomer) {
+                    InfoChip(text = "★ Regular Customer", tint = GoldAccent)
+                } else if (entry.isRegularCaller) {
+                    InfoChip(text = "Regular Caller", tint = StatusBlue)
+                }
                 if (entry.nameSource == "Truecaller") {
                     InfoChip(text = "Truecaller Suggested", tint = StatusBlue)
                 } else if (entry.nameSource == "CRM") {

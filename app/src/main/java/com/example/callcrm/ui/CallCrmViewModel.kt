@@ -3,6 +3,7 @@ package com.example.callcrm.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.callcrm.CallCrmApplication
 import com.example.callcrm.call.CallCaptureBus
 import com.example.callcrm.data.CrmRepository
@@ -18,6 +19,9 @@ import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.service.CallMonitorService
 import com.example.callcrm.ui.theme.ThemeMode
+import com.example.callcrm.update.AppUpdateManager
+import com.example.callcrm.update.AppUpdateState
+import com.example.callcrm.update.GitHubReleaseInfo
 import com.example.callcrm.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,9 +83,25 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private val _cancelTarget = MutableStateFlow<CrmRecord?>(null)
     val cancelTarget: StateFlow<CrmRecord?> = _cancelTarget.asStateFlow()
 
+    private val _notVisitedTarget = MutableStateFlow<CrmRecord?>(null)
+    val notVisitedTarget: StateFlow<CrmRecord?> = _notVisitedTarget.asStateFlow()
+
+    private val _visitedOnlyTarget = MutableStateFlow<CrmRecord?>(null)
+    val visitedOnlyTarget: StateFlow<CrmRecord?> = _visitedOnlyTarget.asStateFlow()
+
+    private val _rescheduleTarget = MutableStateFlow<CrmRecord?>(null)
+    val rescheduleTarget: StateFlow<CrmRecord?> = _rescheduleTarget.asStateFlow()
+
     private val _editTarget = MutableStateFlow<CrmRecord?>(null)
     val editTarget: StateFlow<CrmRecord?> = _editTarget.asStateFlow()
 
+    private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
+    private var hasAutoCheckedUpdates = false
     private var pollingJob: Job? = null
 
     init {
@@ -98,6 +118,13 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         startPollingLoop()
+        viewModelScope.launch {
+            delay(2500L)
+            if (!hasAutoCheckedUpdates && settings.value.autoCheckUpdates && settings.value.permissionsPromptCompleted) {
+                hasAutoCheckedUpdates = true
+                checkForUpdates(manual = false)
+            }
+        }
     }
 
     private fun startPollingLoop() {
@@ -124,6 +151,14 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             )
             if (cfg.autoSyncEnabled) {
                 repository.syncNow()
+            }
+            val currentUpdate = _updateState.value
+            if (currentUpdate is AppUpdateState.NeedsInstallPermission && AppUpdateManager.canInstallPackages(app)) {
+                _updateState.value = AppUpdateState.ReadyToInstall(currentUpdate.release, currentUpdate.apkFilePath)
+                AppUpdateManager.launchApkInstaller(app, currentUpdate.apkFilePath)
+            } else if (!hasAutoCheckedUpdates && cfg.autoCheckUpdates && cfg.permissionsPromptCompleted) {
+                hasAutoCheckedUpdates = true
+                checkForUpdates(manual = false)
             }
         }
     }
@@ -332,31 +367,98 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun markVisitedOnly(record: CrmRecord) {
+    fun openVisitedOnlyDialog(record: CrmRecord) {
+        _visitedOnlyTarget.value = record
+    }
+
+    fun dismissVisitedOnlyDialog() {
+        _visitedOnlyTarget.value = null
+    }
+
+    fun submitVisitedOnlyReason(record: CrmRecord, reason: String) {
         viewModelScope.launch {
+            val cleanReason = FormatUtils.capitalizeFirst(reason.trim().ifBlank { "Visited Only" })
             val outcome = repository.updateRecordFields(
                 recordId = record.id,
                 overlayFields = mapOf(
                     "status" to "Visited Only",
-                    "followUpDone" to true
+                    "cancelReason" to cleanReason,
+                    "followUpDone" to true,
+                    "cancelled" to false
+                ),
+                customValuesOverlay = mapOf(
+                    "followUpOutcome" to "Visited Only",
+                    "visitOnlyReason" to cleanReason,
+                    "outcomeDate" to FormatUtils.todayDate()
                 )
             )
+            _visitedOnlyTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Marked Visited Only & synced")
         }
     }
 
-    fun resolveFollowUpNoAnswerCancel(record: CrmRecord) {
+    fun openNotVisitedDialog(record: CrmRecord) {
+        _notVisitedTarget.value = record
+    }
+
+    fun dismissNotVisitedDialog() {
+        _notVisitedTarget.value = null
+    }
+
+    fun submitNotVisitedNoAnswer(record: CrmRecord, detail: String) {
         viewModelScope.launch {
+            val cleanDetail = FormatUtils.capitalizeFirst(detail.trim().ifBlank { "Not Visited / Not Answer" })
             val outcome = repository.updateRecordFields(
                 recordId = record.id,
                 overlayFields = mapOf(
-                    "status" to "Appointment Cancelled",
+                    "status" to "Not Visited / Not Answer",
                     "cancelled" to true,
-                    "cancelReason" to "No answer / did not arrive",
+                    "cancelReason" to cleanDetail,
                     "followUpDone" to true
+                ),
+                customValuesOverlay = mapOf(
+                    "followUpOutcome" to "Not Visited / Not Answer",
+                    "followUpOutcomeNote" to cleanDetail,
+                    "outcomeDate" to FormatUtils.todayDate()
                 )
             )
-            emitOutcomeSnackbar(outcome, customSyncMsg = "Follow-up resolved as Appointment Cancelled")
+            _notVisitedTarget.value = null
+            emitOutcomeSnackbar(outcome, customSyncMsg = "Saved: $cleanDetail")
+        }
+    }
+
+    fun openRescheduleDialog(record: CrmRecord) {
+        _rescheduleTarget.value = record
+    }
+
+    fun dismissRescheduleDialog() {
+        _rescheduleTarget.value = null
+    }
+
+    fun submitRescheduleFollowUp(record: CrmRecord, newDate: String, newTime: String, note: String) {
+        viewModelScope.launch {
+            val cleanNote = FormatUtils.capitalizeFirst(note.trim())
+            val overlay = mutableMapOf<String, Any?>(
+                "status" to "Rescheduled",
+                "apptDate" to newDate.trim(),
+                "apptTime" to newTime.trim(),
+                "followUpDone" to false,
+                "cancelled" to false
+            )
+            if (cleanNote.isNotBlank()) {
+                overlay["note"] = cleanNote
+            }
+            val outcome = repository.updateRecordFields(
+                recordId = record.id,
+                overlayFields = overlay,
+                customValuesOverlay = mapOf(
+                    "rescheduled" to "true",
+                    "followUpOutcome" to "Rescheduled",
+                    "outcomeDate" to FormatUtils.todayDate()
+                )
+            )
+            _rescheduleTarget.value = null
+            emitOutcomeSnackbar(outcome, customSyncMsg = "Rescheduled to $newDate")
         }
     }
 
@@ -390,10 +492,16 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 "followUpDone" to true,
                 "cancelled" to false
             )
+            val customOverlay = customValues.filterValues { it.isNotBlank() }.toMutableMap().apply {
+                if (CrmRepository.isFollowUpEligible(record) || record.isWalkIn) {
+                    put("followUpOutcome", "Closed Business")
+                    put("outcomeDate", FormatUtils.todayDate())
+                }
+            }
             val outcome = repository.updateRecordFields(
                 recordId = record.id,
                 overlayFields = overlay,
-                customValuesOverlay = customValues.filterValues { it.isNotBlank() }
+                customValuesOverlay = customOverlay
             )
             _closeDealTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Business Closed & moved to Closed Customers!")
@@ -410,15 +518,21 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     fun submitCancelAppointment(record: CrmRecord, reason: String) {
         viewModelScope.launch {
+            val cleanReason = FormatUtils.capitalizeFirst(reason.trim())
             val overlay = mapOf(
                 "status" to "Appointment Cancelled",
                 "cancelled" to true,
-                "cancelReason" to FormatUtils.capitalizeFirst(reason.trim()),
+                "cancelReason" to cleanReason,
                 "followUpDone" to true
             )
             val outcome = repository.updateRecordFields(
                 recordId = record.id,
-                overlayFields = overlay
+                overlayFields = overlay,
+                customValuesOverlay = mapOf(
+                    "followUpOutcome" to "Not Visited / Not Answer",
+                    "followUpOutcomeNote" to cleanReason,
+                    "outcomeDate" to FormatUtils.todayDate()
+                )
             )
             _cancelTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Saved as Appointment Cancelled")
@@ -591,6 +705,110 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     fun markBatteryPromptShown() {
         viewModelScope.launch {
             repository.updateSettings { it.copy(batteryPromptShown = true) }
+        }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(autoCheckUpdates = enabled) }
+        }
+    }
+
+    fun updateGithubRepo(repo: String) {
+        val clean = AppUpdateManager.sanitizeRepo(repo)
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(githubRepo = clean) }
+            _snackbarEvents.tryEmit("Update source saved: $clean")
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun openUpdateDialogIfReady() {
+        val st = _updateState.value
+        if (st is AppUpdateState.UpdateAvailable ||
+            st is AppUpdateState.Downloading ||
+            st is AppUpdateState.ReadyToInstall ||
+            st is AppUpdateState.NeedsInstallPermission
+        ) {
+            _showUpdateDialog.value = true
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (_updateState.value is AppUpdateState.Checking ||
+            _updateState.value is AppUpdateState.Downloading
+        ) return
+        viewModelScope.launch {
+            _updateState.value = AppUpdateState.Checking
+            val repo = settings.value.githubRepo
+            val result = AppUpdateManager.fetchLatestRelease(repo)
+            result.onSuccess { release ->
+                if (release == null) {
+                    _updateState.value = AppUpdateState.UpToDate(BuildConfig.VERSION_NAME)
+                    if (manual) {
+                        _snackbarEvents.tryEmit("No GitHub Releases published yet for $repo")
+                    }
+                } else if (AppUpdateManager.isUpdateAvailable(release)) {
+                    _updateState.value = AppUpdateState.UpdateAvailable(release)
+                    _showUpdateDialog.value = true
+                } else {
+                    _updateState.value = AppUpdateState.UpToDate(BuildConfig.VERSION_NAME)
+                    if (manual) {
+                        _snackbarEvents.tryEmit("CallCRM is up to date (v${BuildConfig.VERSION_NAME})")
+                    }
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Unable to check updates"
+                _updateState.value = if (manual) AppUpdateState.Error(msg) else AppUpdateState.Idle
+                if (manual) {
+                    _snackbarEvents.tryEmit(msg)
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(release: GitHubReleaseInfo) {
+        if (_updateState.value is AppUpdateState.Downloading) return
+        viewModelScope.launch {
+            _updateState.value = AppUpdateState.Downloading(release, 0f)
+            val downloadResult = AppUpdateManager.downloadApk(
+                context = app,
+                release = release,
+                onProgress = { pct ->
+                    _updateState.value = AppUpdateState.Downloading(release, pct)
+                }
+            )
+            downloadResult.onSuccess { apkFile ->
+                val path = apkFile.absolutePath
+                if (AppUpdateManager.canInstallPackages(app)) {
+                    _updateState.value = AppUpdateState.ReadyToInstall(release, path)
+                    val launched = AppUpdateManager.launchApkInstaller(app, path)
+                    if (!launched) {
+                        _snackbarEvents.tryEmit("Tap Install Update to open the Android installer.")
+                    }
+                } else {
+                    _updateState.value = AppUpdateState.NeedsInstallPermission(release, path)
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Failed to download APK"
+                _updateState.value = AppUpdateState.Error(msg)
+                _snackbarEvents.tryEmit(msg)
+            }
+        }
+    }
+
+    fun installDownloadedUpdate(release: GitHubReleaseInfo, apkFilePath: String) {
+        if (!AppUpdateManager.canInstallPackages(app)) {
+            _updateState.value = AppUpdateState.NeedsInstallPermission(release, apkFilePath)
+            AppUpdateManager.openInstallUnknownAppsSettings(app)
+            return
+        }
+        val launched = AppUpdateManager.launchApkInstaller(app, apkFilePath)
+        if (!launched) {
+            _snackbarEvents.tryEmit("Could not open APK file. Try downloading again.")
         }
     }
 

@@ -16,8 +16,9 @@ android {
     applicationId = "com.example.callcrm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    versionCode = ciRunNumber?.let { 100 + it } ?: 2
+    versionName = ciRunNumber?.let { "1.1.$it" } ?: "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

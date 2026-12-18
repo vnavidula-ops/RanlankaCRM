@@ -61,6 +61,7 @@ import com.example.callcrm.util.FormatUtils
 @Composable
 fun QuickCallEntryBottomSheet(
     capturedCall: CapturedCall,
+    records: List<CrmRecord> = emptyList(),
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
     onDismiss: () -> Unit,
@@ -237,6 +238,12 @@ fun QuickCallEntryBottomSheet(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMono),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
+            )
+
+            CustomerHistoryBanner(
+                phone = phone,
+                records = records,
+                targetDate = capturedCall.callDate.ifBlank { FormatUtils.todayDate() }
             )
 
             DropdownSelector(
@@ -721,6 +728,200 @@ fun CancelAppointmentDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Keep")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun NotVisitedNoAnswerDialog(
+    record: CrmRecord,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var detail by remember(record) { mutableStateOf("") }
+    val presets = listOf(
+        "Not Visited",
+        "Not Answer",
+        "No Answer - Ringing",
+        "Phone Switched Off",
+        "Customer Postponed"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Not Visited / Not Answer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Customer: ${record.customerName.ifBlank { record.phone }}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = detail.equals(preset, ignoreCase = true),
+                            onClick = { detail = preset },
+                            label = { Text(preset) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = detail,
+                    onValueChange = { detail = FormatUtils.capitalizeFirst(it) },
+                    label = { Text("Type status / reason (optional)") },
+                    placeholder = { Text("e.g. Not Visited, Not Answer, Call back evening") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    minLines = 2,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(detail.trim().ifBlank { "Not Visited / Not Answer" }) },
+                colors = ButtonDefaults.buttonColors(containerColor = StatusRed)
+            ) {
+                Text("Save Outcome")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun VisitedOnlyReasonDialog(
+    record: CrmRecord,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var reason by remember(record) { mutableStateOf("") }
+    val presets = listOf(
+        "Rate checking only",
+        "Customer will think & return",
+        "Bringing more items later",
+        "Testing done only",
+        "Document / ID issue"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Visited Only • Add Reason") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Customer: ${record.customerName.ifBlank { record.phone }}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = reason.equals(preset, ignoreCase = true),
+                            onClick = { reason = preset },
+                            label = { Text(preset) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = FormatUtils.capitalizeFirst(it) },
+                    label = { Text("Visited Only Reason *") },
+                    placeholder = { Text("Enter why deal wasn't closed...") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    minLines = 2,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(reason.trim().ifBlank { "Visited Only" }) }
+            ) {
+                Text("Save Visited Only")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun RescheduleFollowUpDialog(
+    record: CrmRecord,
+    onDismiss: () -> Unit,
+    onConfirm: (newDate: String, newTime: String, note: String) -> Unit
+) {
+    var newDate by remember(record) {
+        mutableStateOf(FormatUtils.tomorrowDate())
+    }
+    var newTime by remember(record) {
+        mutableStateOf(record.apptTime.ifBlank { FormatUtils.currentTimeHm() })
+    }
+    var note by remember(record) {
+        mutableStateOf(FormatUtils.capitalizeFirst(record.note))
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reschedule Follow-Up") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Customer: ${record.customerName.ifBlank { record.phone }}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                DatePickerField(
+                    label = "New Date",
+                    value = newDate,
+                    onValueChange = { newDate = it }
+                )
+                TimePickerField(
+                    label = "New Time",
+                    value = newTime,
+                    onValueChange = { newTime = it }
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = FormatUtils.capitalizeFirst(it) },
+                    label = { Text("Note (optional)") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    minLines = 2,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(newDate.trim(), newTime.trim(), note.trim()) },
+                enabled = newDate.isNotBlank()
+            ) {
+                Text("Save Reschedule")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
             }
         }
     )

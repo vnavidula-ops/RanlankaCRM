@@ -209,7 +209,7 @@ object FirestoreRestCodec {
 
         val parsedCompanies = readStringList(fields.optJSONObject("companies"))
             .ifEmpty { CrmWebSettings.DEFAULT_COMPANIES }
-        val companies = (parsedCompanies + "Gold Brothers").distinct()
+        val companies = (parsedCompanies + CrmWebSettings.DEFAULT_COMPANIES).distinct()
 
         val callTypes = CrmWebSettings.CALL_TYPES
 

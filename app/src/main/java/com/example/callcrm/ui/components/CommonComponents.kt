@@ -80,9 +80,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CustomFieldConfig
 import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.model.SyncStatusType
 import com.example.callcrm.ui.theme.GoldAccent
@@ -614,18 +616,72 @@ fun CustomFieldsSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+fun CustomerHistoryBanner(
+    phone: String,
+    records: List<CrmRecord>,
+    targetDate: String = FormatUtils.todayDate(),
+    modifier: Modifier = Modifier
+) {
+    val info = remember(phone, records, targetDate) {
+        CrmRepository.customerHistoryInfo(phone = phone, records = records, targetDate = targetDate)
+    }
+    if (info.tag == CustomerHistoryTag.NONE) return
+
+    val accent = when (info.tag) {
+        CustomerHistoryTag.REGULAR_CUSTOMER -> GoldAccent
+        CustomerHistoryTag.REGULAR_CALLER -> StatusBlue
+        CustomerHistoryTag.NONE -> MaterialTheme.colorScheme.primary
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        FlowRow(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            InfoChip(
+                text = when (info.tag) {
+                    CustomerHistoryTag.REGULAR_CUSTOMER -> "★ Regular Customer (${info.priorRecordCount} records)"
+                    CustomerHistoryTag.REGULAR_CALLER -> "Regular Caller (${info.priorRecordCount} prior)"
+                    CustomerHistoryTag.NONE -> ""
+                },
+                tint = accent
+            )
+            if (info.savedOnTargetDate) {
+                InfoChip(text = "✓ Saved Today", tint = StatusGreen)
+            } else {
+                InfoChip(text = "Not Saved Today", tint = StatusAmber)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun CrmRecordCard(
     record: CrmRecord,
     isRegular: Boolean,
+    isRegularCaller: Boolean = false,
     showFollowUpCheckbox: Boolean = false,
     onToggleFollowUp: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
+    trailingMenuContent: @Composable (() -> Unit)? = null,
     actionContent: @Composable (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val today = remember { FormatUtils.todayDate() }
+    val effectiveDueDate = record.apptDate.trim().take(10).ifBlank {
+        if (!record.isClosedBusiness() && !record.followUpDone && CrmRepository.isFollowUpEligible(record)) {
+            record.callDate.trim().take(10)
+        } else ""
+    }
     val isOverdue = !record.isCancelledStatus() && !record.followUpDone && !record.isClosedBusiness() &&
-        record.apptDate.isNotBlank() && FormatUtils.isDateOverdue(record.apptDate, today)
+        effectiveDueDate.isNotBlank() && FormatUtils.isDateOverdue(effectiveDueDate, today)
 
     Card(
         onClick = onClick,
@@ -690,12 +746,14 @@ fun CrmRecordCard(
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
-                                        text = "Regular",
+                                        text = "Regular Customer",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
                             }
+                        } else if (isRegularCaller) {
+                            InfoChip(text = "Regular Caller", tint = StatusBlue)
                         }
                     }
 
@@ -724,6 +782,10 @@ fun CrmRecordCard(
                             )
                         }
                     }
+                }
+
+                if (trailingMenuContent != null) {
+                    trailingMenuContent()
                 }
             }
 
@@ -755,6 +817,11 @@ fun CrmRecordCard(
                         text = if (isOverdue) "Overdue • ${record.apptDate}$timePart" else "Appt • ${record.apptDate}$timePart",
                         tint = if (isOverdue) StatusRed else StatusAmber
                     )
+                } else if (isOverdue && record.callDate.isNotBlank()) {
+                    InfoChip(
+                        text = "Past Day • ${record.callDate}",
+                        tint = StatusRed
+                    )
                 }
                 if (record.callDuration.isNotBlank()) {
                     InfoChip(text = "Dur: ${record.callDuration}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -779,9 +846,15 @@ fun CrmRecordCard(
 
             if (record.isCancelledStatus() && record.cancelReason.isNotBlank()) {
                 Text(
-                    text = "Cancelled: ${record.cancelReason}",
+                    text = "Outcome: ${record.cancelReason}",
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusRed
+                )
+            } else if (record.status.equals("Visited Only", ignoreCase = true) && record.cancelReason.isNotBlank()) {
+                Text(
+                    text = "Reason: ${record.cancelReason}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = GoldAccent
                 )
             }
 

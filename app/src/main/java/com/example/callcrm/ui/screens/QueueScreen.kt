@@ -69,6 +69,7 @@ fun QueueScreen(
     var filter by remember { mutableStateOf(QueueFilter.TODAY_QUEUE) }
     val today = remember { FormatUtils.todayDate() }
     val regularKeys = remember(records) { CrmRepository.regularPhoneKeys(records) }
+    val callerKeys = remember(records) { CrmRepository.callerPhoneKeys(records) }
 
     val queueItems = remember(records, search, filter, today) {
         val base = when (filter) {
@@ -239,12 +240,15 @@ fun QueueScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(queueItems, key = { it.id.ifBlank { "${it.phone}_${it.time}" } }) { record ->
-                        val isRegular = FormatUtils.normalizePhoneKey(record.phone) in regularKeys
+                        val phoneKey = FormatUtils.normalizePhoneKey(record.phone)
+                        val isRegular = phoneKey in regularKeys
+                        val isRegularCaller = !isRegular && phoneKey in callerKeys
                         val showActions = !record.isClosedBusiness() && !record.isCancelledStatus()
 
                         CrmRecordCard(
                             record = record,
                             isRegular = isRegular,
+                            isRegularCaller = isRegularCaller,
                             onClick = { onEditRecord(record) }
                         ) {
                             if (showActions) {

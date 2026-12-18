@@ -44,6 +44,8 @@ class AppPreferences(private val context: Context) {
         val SHOW_ALL_CALL_LOGS = booleanPreferencesKey("show_all_call_logs")
         val MEMBER_NUMBERS_JSON = stringPreferencesKey("member_numbers_json")
         val CALLER_ID_CACHE_JSON = stringPreferencesKey("caller_id_cache_json")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val GITHUB_REPO = stringPreferencesKey("github_repo")
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.callCrmDataStore.data.map { prefs ->
@@ -61,7 +63,9 @@ class AppPreferences(private val context: Context) {
             permissionsPromptCompleted = prefs[Keys.PERMISSIONS_PROMPT_COMPLETED] ?: false,
             batteryPromptShown = prefs[Keys.BATTERY_PROMPT_SHOWN] ?: false,
             showAllCallLogs = prefs[Keys.SHOW_ALL_CALL_LOGS] ?: false,
-            memberNumbers = decodeMembers(prefs[Keys.MEMBER_NUMBERS_JSON] ?: "")
+            memberNumbers = decodeMembers(prefs[Keys.MEMBER_NUMBERS_JSON] ?: ""),
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            githubRepo = prefs[Keys.GITHUB_REPO] ?: AppSettingsState.DEFAULT_GITHUB_REPO
         )
     }
 
@@ -95,7 +99,9 @@ class AppPreferences(private val context: Context) {
                 permissionsPromptCompleted = prefs[Keys.PERMISSIONS_PROMPT_COMPLETED] ?: false,
                 batteryPromptShown = prefs[Keys.BATTERY_PROMPT_SHOWN] ?: false,
                 showAllCallLogs = prefs[Keys.SHOW_ALL_CALL_LOGS] ?: false,
-                memberNumbers = decodeMembers(prefs[Keys.MEMBER_NUMBERS_JSON] ?: "")
+                memberNumbers = decodeMembers(prefs[Keys.MEMBER_NUMBERS_JSON] ?: ""),
+                autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+                githubRepo = prefs[Keys.GITHUB_REPO] ?: AppSettingsState.DEFAULT_GITHUB_REPO
             )
             val updated = transform(current)
             prefs[Keys.PROJECT_ID] = updated.projectId
@@ -110,6 +116,8 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.BATTERY_PROMPT_SHOWN] = updated.batteryPromptShown
             prefs[Keys.SHOW_ALL_CALL_LOGS] = updated.showAllCallLogs
             prefs[Keys.MEMBER_NUMBERS_JSON] = encodeMembers(updated.memberNumbers)
+            prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
+            prefs[Keys.GITHUB_REPO] = updated.githubRepo
         }
     }
 

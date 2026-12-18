@@ -57,14 +57,18 @@ data class CrmWebSettings(
             "Cash For Gold (C4G)",
             "Cash My Gold (CMG)",
             "Jewell Exchange (JE)",
-            "Ran Lanka - Nawala (RNL)",
-            "Ran Lanka - Mount Lavinia (RNL)",
+            "Ran Lanka - Nawala (RNLNWL)",
+            "Ran Lanka - Mount Lavinia (RNLMLV)",
             "Gold Brothers",
             "3CX"
         )
         val CALL_TYPES = listOf(
             "Positive / Price asking",
             "Appointment",
+            "Watch",
+            "Silver",
+            "Coin Buy",
+            "Coin Sell",
             "Long distance",
             "Money ex",
             "Testing report",
@@ -79,10 +83,16 @@ data class CrmWebSettings(
             "Positive",
             "Will Come",
             "Appointment",
+            "Watch",
+            "Silver",
+            "Coin Buy",
+            "Coin Sell",
             "Visited Only",
             "Business Closed",
             "Without Call Visit",
+            "Not Visited / Not Answer",
             "Appointment Cancelled",
+            "Rescheduled",
             "Follow-Up",
             "Long distance",
             "Money ex",
@@ -113,6 +123,9 @@ data class CrmWebSettings(
             "will come",
             "jewellery availability check",
             "watch",
+            "silver",
+            "coin buy",
+            "coin sell",
             "coin customer"
         )
 
@@ -136,6 +149,12 @@ data class CrmWebSettings(
             "appointment cancelled"
         )
     }
+}
+
+enum class CustomerHistoryTag {
+    NONE,
+    REGULAR_CALLER,
+    REGULAR_CUSTOMER
 }
 
 enum class CustomFieldTarget {
@@ -201,11 +220,14 @@ data class AppSettingsState(
     val permissionsPromptCompleted: Boolean = false,
     val batteryPromptShown: Boolean = false,
     val showAllCallLogs: Boolean = false,
-    val memberNumbers: List<MemberNumber> = emptyList()
+    val memberNumbers: List<MemberNumber> = emptyList(),
+    val autoCheckUpdates: Boolean = true,
+    val githubRepo: String = DEFAULT_GITHUB_REPO
 ) {
     companion object {
         const val DEFAULT_PROJECT_ID = "call-and-visit-crm"
         const val DEFAULT_API_KEY = "AIzaSyCquC3ea0EasrjjrxxCKtmSDP7Gbj9r-Kk"
+        const val DEFAULT_GITHUB_REPO = "vnavidula-ops/RanlankaCRM"
     }
 }
 
@@ -268,8 +290,10 @@ data class DeviceCallLogEntry(
     val simCompanyHint: String = "",
     val nameSource: String = "", // "", "Contact", "Truecaller", "CRM"
     val isInCrm: Boolean = false,
+    val isSavedOnCallDate: Boolean = false,
     val isClosedCustomer: Boolean = false,
-    val isRegularCustomer: Boolean = false
+    val isRegularCustomer: Boolean = false,
+    val isRegularCaller: Boolean = false
 )
 
 data class CallRecordingFile(

@@ -335,8 +335,9 @@ object DeviceCallLogReader {
                 }
 
                 val isClosed = phoneKey in closedKeys
-                val inCrm = (lastCall.callDate.isNotBlank() && "$phoneKey|${lastCall.callDate}" in crmByPhoneAndDate) ||
-                    phoneKey in crmAllPhoneKeys
+                val savedOnCallDate = lastCall.callDate.isNotBlank() && "$phoneKey|${lastCall.callDate}" in crmByPhoneAndDate
+                val hasPriorCrmHistory = phoneKey in crmAllPhoneKeys
+                val isRegularCaller = !isClosed && hasPriorCrmHistory
 
                 out.add(
                     DeviceCallLogEntry(
@@ -366,9 +367,11 @@ object DeviceCallLogReader {
                         simSlot = simAttempt.simSlot,
                         simCompanyHint = simAttempt.simHint,
                         nameSource = nameSource,
-                        isInCrm = inCrm,
+                        isInCrm = savedOnCallDate,
+                        isSavedOnCallDate = savedOnCallDate,
                         isClosedCustomer = isClosed,
-                        isRegularCustomer = isClosed
+                        isRegularCustomer = isClosed,
+                        isRegularCaller = isRegularCaller
                     )
                 )
             }

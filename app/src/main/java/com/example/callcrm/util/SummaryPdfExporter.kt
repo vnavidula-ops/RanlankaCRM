@@ -18,8 +18,20 @@ import com.example.callcrm.model.CrmWebSettings
 import java.io.File
 import java.io.FileOutputStream
 
+enum class SummaryPeriod(val label: String) {
+    DAILY("Daily"),
+    WEEKLY("Weekly"),
+    MONTHLY("Monthly")
+}
+
 enum class CallSummaryCategory {
-    POSITIVE,
+    PRICE_ASKING,
+    APPOINTMENT_WILL_COME,
+    WATCH,
+    SILVER,
+    COIN_BUY,
+    COIN_SELL,
+    OTHER_POSITIVE,
     LONG_DISTANCE,
     MONEY_EX,
     TESTING_REPORT,
@@ -27,14 +39,38 @@ enum class CallSummaryCategory {
     GEM,
     PAWN,
     DIAMOND_ONLY,
-    OTHER_NEGATIVE
+    OTHER_NEGATIVE;
+
+    fun isPositive(): Boolean = when (this) {
+        PRICE_ASKING,
+        APPOINTMENT_WILL_COME,
+        WATCH,
+        SILVER,
+        COIN_BUY,
+        COIN_SELL,
+        OTHER_POSITIVE -> true
+        else -> false
+    }
 }
 
 data class DailySummaryData(
     val date: String,
+    val startDate: String = date,
+    val endDate: String = date,
+    val period: SummaryPeriod = SummaryPeriod.DAILY,
+    val selectedCompanies: List<String> = emptyList(),
     val totalCalls: Int,
     val positiveCalls: Int,
     val negativeCalls: Int,
+    // Positive breakdown
+    val priceAskingCount: Int = 0,
+    val appointmentWillComeCount: Int = 0,
+    val watchCount: Int = 0,
+    val silverCount: Int = 0,
+    val coinBuyCount: Int = 0,
+    val coinSellCount: Int = 0,
+    val otherPositiveCount: Int = 0,
+    // Negative breakdown
     val longDistanceCount: Int,
     val moneyExCount: Int,
     val testingReportCount: Int,
@@ -43,7 +79,18 @@ data class DailySummaryData(
     val pawnCount: Int,
     val diamondOnlyCount: Int,
     val otherNegativeCount: Int,
+    // Follow-up outcomes in period
+    val followUpTotalCount: Int = 0,
+    val followUpVisitedOnlyCount: Int = 0,
+    val followUpClosedCount: Int = 0,
+    val followUpNotVisitedNoAnswerCount: Int = 0,
+    val followUpRescheduledCount: Int = 0,
+    val followUpPendingCount: Int = 0,
+    // Closed customers breakdown
     val closedBusinessCount: Int,
+    val closedRegularCustomerCount: Int = 0,
+    val closedRegularCallerCount: Int = 0,
+    val closedNewCustomerCount: Int = 0,
     val visitedOnlyCount: Int,
     val dealTotalLkr: Double,
     val totalWeightGrams: Double,
@@ -76,42 +123,115 @@ object SummaryReportCalculator {
                     CallSummaryCategory.PAWN
                 token in setOf("diamond only", "diamond_only", "diamond") ->
                     CallSummaryCategory.DIAMOND_ONLY
-                token in CrmWebSettings.POSITIVE_CALL_TYPES ||
-                    token.contains("price asking") ||
-                    token == "appointment" ||
-                    token == "will come" ||
-                    token == "positive" ->
-                    CallSummaryCategory.POSITIVE
-                token in setOf("not interested", "pending", "cancelled", "appointment cancelled", "no answer", "other") ->
-                    CallSummaryCategory.OTHER_NEGATIVE
+                token in setOf("watch", "watches") ->
+                    CallSummaryCategory.WATCH
+                token in setOf("silver", "silver rate", "silver inquiry") ->
+                    CallSummaryCategory.SILVER
+                token in setOf("coin buy", "coin_buy", "buy coin", "coins buy") ->
+                    CallSummaryCategory.COIN_BUY
+                token in setOf("coin sell", "coin_sell", "sell coin", "coins sell", "coin customer") ->
+                    CallSummaryCategory.COIN_SELL
+                token == "appointment" || token == "will come" || token == "positive / appointment" ->
+                    CallSummaryCategory.APPOINTMENT_WILL_COME
+                token in setOf("positive / price asking", "positive/price asking", "price asking", "price asking only") ||
+                    token.contains("price asking") ->
+                    CallSummaryCategory.PRICE_ASKING
+                token in setOf("positive", "location asking", "jewellery availability check") ||
+                    token in CrmWebSettings.POSITIVE_CALL_TYPES ->
+                    CallSummaryCategory.OTHER_POSITIVE
+                token in setOf(
+                    "not interested",
+                    "pending",
+                    "cancelled",
+                    "appointment cancelled",
+                    "not visited / not answer",
+                    "not visited",
+                    "not answer",
+                    "no answer",
+                    "other"
+                ) -> CallSummaryCategory.OTHER_NEGATIVE
                 else -> null
             }
         }
 
-        // Prioritize explicit callType first so outcomes like Closed/Cancelled don't alter call category,
-        // and fallback to status only if callType was empty/unrecognized (never defaulting blanks/Pending to Positive).
         return matchCategory(rawType)
             ?: matchCategory(rawStatus)
             ?: CallSummaryCategory.OTHER_NEGATIVE
     }
 
     fun isNegativeCall(record: CrmRecord): Boolean {
-        return classifyCallCategory(record) != CallSummaryCategory.POSITIVE
+        return !classifyCallCategory(record).isPositive()
     }
 
-    fun calculate(records: List<CrmRecord>, selectedDate: String): DailySummaryData {
+    private fun recordOrderKey(record: CrmRecord): Pair<String, Long> {
+        val datePart = record.callDate.take(10).ifBlank { record.apptDate.take(10) }
+        val idMillis = record.id.split("_").getOrNull(1)?.toLongOrNull() ?: 0L
+        return datePart to idMillis
+    }
+
+    private fun isBefore(candidate: CrmRecord, target: CrmRecord): Boolean {
+        val (d1, m1) = recordOrderKey(candidate)
+        val (d2, m2) = recordOrderKey(target)
+        return when {
+            d1.isNotBlank() && d2.isNotBlank() && d1 != d2 -> d1 < d2
+            m1 > 0L && m2 > 0L && m1 != m2 -> m1 < m2
+            else -> candidate.time < target.time
+        }
+    }
+
+    fun calculate(
+        records: List<CrmRecord>,
+        selectedDate: String,
+        period: SummaryPeriod = SummaryPeriod.DAILY,
+        selectedCompanyCodes: Set<String> = emptySet()
+    ): DailySummaryData {
         val target = selectedDate.take(10)
-        val distinctRecords = records.distinctBy {
+        val (startDate, endDate) = when (period) {
+            SummaryPeriod.DAILY -> target to target
+            SummaryPeriod.WEEKLY -> FormatUtils.weekRangeForDate(target)
+            SummaryPeriod.MONTHLY -> FormatUtils.monthRangeForDate(target)
+        }
+
+        fun inRange(dateStr: String): Boolean {
+            val clean = dateStr.trim().take(10)
+            return clean.length == 10 && clean >= startDate && clean <= endDate
+        }
+
+        val allDistinct = records.distinctBy {
             it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" }
         }
 
-        val recordsForDate = distinctRecords.filter {
-            it.callDate.take(10) == target || it.apptDate.take(10) == target
+        val companyFiltered = if (selectedCompanyCodes.isEmpty()) {
+            allDistinct
+        } else {
+            allDistinct.filter { rec ->
+                selectedCompanyCodes.any { code ->
+                    FormatUtils.matchesCompanyCode(
+                        company = rec.company,
+                        branch = rec.branch,
+                        showroom = rec.showroom,
+                        code = code
+                    )
+                }
+            }
         }
 
-        val callsForDate = distinctRecords.filter { !it.isWalkIn && it.callDate.take(10) == target }
+        val recordsForPeriod = companyFiltered.filter { rec ->
+            inRange(rec.callDate) ||
+                inRange(rec.apptDate) ||
+                inRange(rec.customValues["outcomeDate"].orEmpty())
+        }
 
-        var positiveCalls = 0
+        val callsForPeriod = companyFiltered.filter { !it.isWalkIn && inRange(it.callDate) }
+
+        var priceAskingCount = 0
+        var appointmentWillComeCount = 0
+        var watchCount = 0
+        var silverCount = 0
+        var coinBuyCount = 0
+        var coinSellCount = 0
+        var otherPositiveCount = 0
+
         var longDistanceCount = 0
         var moneyExCount = 0
         var testingReportCount = 0
@@ -121,9 +241,15 @@ object SummaryReportCalculator {
         var diamondOnlyCount = 0
         var otherNegativeCount = 0
 
-        for (call in callsForDate) {
+        for (call in callsForPeriod) {
             when (classifyCallCategory(call)) {
-                CallSummaryCategory.POSITIVE -> positiveCalls++
+                CallSummaryCategory.PRICE_ASKING -> priceAskingCount++
+                CallSummaryCategory.APPOINTMENT_WILL_COME -> appointmentWillComeCount++
+                CallSummaryCategory.WATCH -> watchCount++
+                CallSummaryCategory.SILVER -> silverCount++
+                CallSummaryCategory.COIN_BUY -> coinBuyCount++
+                CallSummaryCategory.COIN_SELL -> coinSellCount++
+                CallSummaryCategory.OTHER_POSITIVE -> otherPositiveCount++
                 CallSummaryCategory.LONG_DISTANCE -> longDistanceCount++
                 CallSummaryCategory.MONEY_EX -> moneyExCount++
                 CallSummaryCategory.TESTING_REPORT -> testingReportCount++
@@ -135,6 +261,14 @@ object SummaryReportCalculator {
             }
         }
 
+        val positiveCalls = priceAskingCount +
+            appointmentWillComeCount +
+            watchCount +
+            silverCount +
+            coinBuyCount +
+            coinSellCount +
+            otherPositiveCount
+
         val negativeCalls = longDistanceCount +
             moneyExCount +
             testingReportCount +
@@ -144,36 +278,112 @@ object SummaryReportCalculator {
             diamondOnlyCount +
             otherNegativeCount
 
-        // Use visit/appointment date when present (falling back to callDate) for visit/closed outcomes
-        // so cross-day appointments are counted cleanly on the actual visit/close date.
-        val closedForDate = distinctRecords.filter { rec ->
-            rec.isClosedBusiness() &&
-                rec.apptDate.take(10).ifBlank { rec.callDate.take(10) } == target
+        // Follow-up cohort & outcomes in period
+        val followUpCohort = companyFiltered.filter { rec ->
+            val outcomeDate = rec.customValues["outcomeDate"].orEmpty()
+            val hasFollowUpOrigin = rec.customValues["manualFollowUp"].equals("true", true) ||
+                rec.customValues.containsKey("followUpOutcome") ||
+                rec.callType.equals("Appointment", true) ||
+                rec.callType.equals("Will Come", true) ||
+                rec.callType.equals("Positive", true) ||
+                rec.status.equals("Appointment", true) ||
+                rec.status.equals("Will Come", true) ||
+                rec.status.equals("Rescheduled", true) ||
+                rec.status.equals("Positive", true) ||
+                rec.status.equals("Follow-Up", true) ||
+                rec.status.equals("Not Visited / Not Answer", true)
+
+            if (!hasFollowUpOrigin) return@filter false
+            val dateToCheck = outcomeDate.ifBlank { rec.apptDate.ifBlank { rec.callDate } }
+            inRange(dateToCheck)
         }
-        val visitedOnlyCount = distinctRecords.count { rec ->
+
+        var followUpVisitedOnlyCount = 0
+        var followUpClosedCount = 0
+        var followUpNotVisitedNoAnswerCount = 0
+        var followUpRescheduledCount = 0
+        var followUpPendingCount = 0
+
+        for (rec in followUpCohort) {
+            val outcomeTag = rec.customValues["followUpOutcome"].orEmpty().trim().lowercase()
+            val statusLower = rec.status.trim().lowercase()
+            when {
+                rec.isClosedBusiness() || outcomeTag == "closed business" -> followUpClosedCount++
+                statusLower == "visited only" || statusLower == "without call visit" || outcomeTag == "visited only" ->
+                    followUpVisitedOnlyCount++
+                statusLower == "rescheduled" ||
+                    outcomeTag == "rescheduled" ||
+                    rec.customValues["rescheduled"].equals("true", true) ->
+                    followUpRescheduledCount++
+                rec.isCancelledStatus() ||
+                    statusLower == "not visited / not answer" ||
+                    statusLower == "not visited" ||
+                    statusLower == "not answer" ||
+                    outcomeTag == "not visited / not answer" ->
+                    followUpNotVisitedNoAnswerCount++
+                else -> followUpPendingCount++
+            }
+        }
+
+        // Closed business & tier breakdown (Regular Customer vs Regular Caller vs New Customer)
+        val closedForPeriod = companyFiltered.filter { rec ->
+            val effectiveCloseDate = rec.customValues["outcomeDate"].orEmpty()
+                .ifBlank { rec.apptDate.ifBlank { rec.callDate } }
+            rec.isClosedBusiness() && inRange(effectiveCloseDate)
+        }
+
+        var closedRegularCustomerCount = 0
+        var closedRegularCallerCount = 0
+        var closedNewCustomerCount = 0
+
+        for (rec in closedForPeriod) {
+            val phoneKey = FormatUtils.normalizePhoneKey(rec.phone)
+            if (phoneKey.isEmpty()) {
+                closedNewCustomerCount++
+                continue
+            }
+            val earlierMatches = allDistinct.filter { other ->
+                other.id != rec.id &&
+                    FormatUtils.normalizePhoneKey(other.phone) == phoneKey &&
+                    isBefore(other, rec)
+            }
+            when {
+                earlierMatches.any { it.isClosedBusiness() } -> closedRegularCustomerCount++
+                earlierMatches.isNotEmpty() -> closedRegularCallerCount++
+                else -> closedNewCustomerCount++
+            }
+        }
+
+        val visitedOnlyCount = companyFiltered.count { rec ->
             val isVisited = rec.status.equals("Visited Only", ignoreCase = true) ||
                 rec.status.equals("Without Call Visit", ignoreCase = true)
-            isVisited && rec.apptDate.take(10).ifBlank { rec.callDate.take(10) } == target
+            val effectiveVisitDate = rec.customValues["outcomeDate"].orEmpty()
+                .ifBlank { rec.apptDate.ifBlank { rec.callDate } }
+            isVisited && inRange(effectiveVisitDate)
         }
 
-        val dealTotalLkr = closedForDate.sumOf { it.dealValue }
-        val totalWeightGrams = closedForDate.sumOf { it.weightGrams }
+        val dealTotalLkr = closedForPeriod.sumOf { it.dealValue }
+        val totalWeightGrams = closedForPeriod.sumOf { it.weightGrams }
 
-        val appointmentsCount = distinctRecords.count {
+        val appointmentsCount = companyFiltered.count {
             !it.isCancelledStatus() &&
                 (it.status.equals("Appointment", true) || it.status.equals("Will Come", true) ||
+                    it.status.equals("Rescheduled", true) ||
                     it.callType.equals("Appointment", true) || it.callType.equals("Will Come", true)) &&
-                it.apptDate.take(10) == target
+                inRange(it.apptDate)
         }
-        val cancelledCount = recordsForDate.count { it.isCancelledStatus() }
+        val cancelledCount = recordsForPeriod.count {
+            it.isCancelledStatus() ||
+                it.status.equals("Not Visited / Not Answer", true)
+        }
 
-        val byCompany = recordsForDate
+        val byCompany = recordsForPeriod
             .groupBy { it.company.ifBlank { "Other" } }
             .mapValues { it.value.size }
             .entries
             .sortedByDescending { it.value }
 
-        val byBranch = recordsForDate
+        val byBranch = recordsForPeriod
             .filter { it.branch.isNotBlank() }
             .groupBy { FormatUtils.normalizeShowroom(it.branch).ifBlank { it.branch } }
             .mapValues { it.value.size }
@@ -182,9 +392,20 @@ object SummaryReportCalculator {
 
         return DailySummaryData(
             date = target,
+            startDate = startDate,
+            endDate = endDate,
+            period = period,
+            selectedCompanies = selectedCompanyCodes.toList(),
             totalCalls = positiveCalls + negativeCalls,
             positiveCalls = positiveCalls,
             negativeCalls = negativeCalls,
+            priceAskingCount = priceAskingCount,
+            appointmentWillComeCount = appointmentWillComeCount,
+            watchCount = watchCount,
+            silverCount = silverCount,
+            coinBuyCount = coinBuyCount,
+            coinSellCount = coinSellCount,
+            otherPositiveCount = otherPositiveCount,
             longDistanceCount = longDistanceCount,
             moneyExCount = moneyExCount,
             testingReportCount = testingReportCount,
@@ -193,7 +414,16 @@ object SummaryReportCalculator {
             pawnCount = pawnCount,
             diamondOnlyCount = diamondOnlyCount,
             otherNegativeCount = otherNegativeCount,
-            closedBusinessCount = closedForDate.size,
+            followUpTotalCount = followUpCohort.size,
+            followUpVisitedOnlyCount = followUpVisitedOnlyCount,
+            followUpClosedCount = followUpClosedCount,
+            followUpNotVisitedNoAnswerCount = followUpNotVisitedNoAnswerCount,
+            followUpRescheduledCount = followUpRescheduledCount,
+            followUpPendingCount = followUpPendingCount,
+            closedBusinessCount = closedForPeriod.size,
+            closedRegularCustomerCount = closedRegularCustomerCount,
+            closedRegularCallerCount = closedRegularCallerCount,
+            closedNewCustomerCount = closedNewCustomerCount,
             visitedOnlyCount = visitedOnlyCount,
             dealTotalLkr = dealTotalLkr,
             totalWeightGrams = totalWeightGrams,
@@ -201,29 +431,83 @@ object SummaryReportCalculator {
             cancelledCount = cancelledCount,
             byCompany = byCompany,
             byBranch = byBranch,
-            dayRecords = recordsForDate.sortedBy { it.time }
+            dayRecords = recordsForPeriod.sortedWith(compareBy({ it.callDate }, { it.time }))
         )
     }
 
-    fun buildWhatsAppReport(summary: DailySummaryData): String {
-        val ddMmYyyy = FormatUtils.formatDdMmYyyy(summary.date)
+    fun defaultHeaderText(
+        period: SummaryPeriod,
+        startDate: String,
+        endDate: String,
+        selectedCompanies: List<String>
+    ): String {
+        val companyPrefix = if (selectedCompanies.isEmpty()) {
+            "ran lanka kohuwala"
+        } else {
+            selectedCompanies.joinToString(" / ")
+        }
+        val dateLabel = when (period) {
+            SummaryPeriod.DAILY -> "(${FormatUtils.formatDdMmYyyy(startDate)})"
+            SummaryPeriod.WEEKLY -> "Weekly (${FormatUtils.formatDdMmYyyy(startDate)} - ${FormatUtils.formatDdMmYyyy(endDate)})"
+            SummaryPeriod.MONTHLY -> "Monthly (${FormatUtils.formatMonthLabel(startDate)})"
+        }
+        return "$companyPrefix calls update* - $dateLabel"
+    }
+
+    fun buildWhatsAppReport(
+        summary: DailySummaryData,
+        customHeader: String = ""
+    ): String {
+        val headerLine = customHeader.trim().ifBlank {
+            defaultHeaderText(
+                period = summary.period,
+                startDate = summary.startDate,
+                endDate = summary.endDate,
+                selectedCompanies = summary.selectedCompanies
+            )
+        }
         return buildString {
-            appendLine("ran lanka kohuwala calls update* - ($ddMmYyyy)")
+            appendLine(headerLine)
+            if (summary.selectedCompanies.isNotEmpty()) {
+                appendLine("Companies: ${summary.selectedCompanies.joinToString(", ")}")
+            }
             appendLine()
             appendLine("Positive calls - ${summary.positiveCalls}")
-            appendLine("(Price asking) ")
+            appendLine("  Price asking - ${summary.priceAskingCount}")
+            appendLine("  Appointment / Will come - ${summary.appointmentWillComeCount}")
+            appendLine("  Watch - ${summary.watchCount}")
+            appendLine("  Silver - ${summary.silverCount}")
+            appendLine("  Coin buy - ${summary.coinBuyCount}")
+            appendLine("  Coin sell - ${summary.coinSellCount}")
+            if (summary.otherPositiveCount > 0) {
+                appendLine("  Other positive - ${summary.otherPositiveCount}")
+            }
             appendLine()
-            appendLine("Other/Negative calls \uD83D\uDC47")
-            appendLine("Long distance - ${summary.longDistanceCount}")
-            appendLine("Money ex - ${summary.moneyExCount}")
-            appendLine("Testing report - ${summary.testingReportCount}")
-            appendLine("Wrong - ${summary.wrongCount}")
-            appendLine("Gem - ${summary.gemCount}")
-            appendLine("Pawn - ${summary.pawnCount}")
-            appendLine("Diamond only - ${summary.diamondOnlyCount}")
+            appendLine("Other/Negative calls \uD83D\uDC47 - ${summary.negativeCalls}")
+            appendLine("  Long distance - ${summary.longDistanceCount}")
+            appendLine("  Money ex - ${summary.moneyExCount}")
+            appendLine("  Testing report - ${summary.testingReportCount}")
+            appendLine("  Wrong - ${summary.wrongCount}")
+            appendLine("  Gem - ${summary.gemCount}")
+            appendLine("  Pawn - ${summary.pawnCount}")
+            appendLine("  Diamond only - ${summary.diamondOnlyCount}")
+            if (summary.otherNegativeCount > 0) {
+                appendLine("  Other - ${summary.otherNegativeCount}")
+            }
+            appendLine()
+            appendLine("Special Item Calls:")
+            appendLine("  Watch: ${summary.watchCount} | Silver: ${summary.silverCount} | Coin Buy: ${summary.coinBuyCount} | Coin Sell: ${summary.coinSellCount} | Diamond: ${summary.diamondOnlyCount} | Gem: ${summary.gemCount}")
+            appendLine()
+            appendLine("Follow-Up Summary (${summary.followUpTotalCount}):")
+            appendLine("  Closed business - ${summary.followUpClosedCount}")
+            appendLine("  Visited only - ${summary.followUpVisitedOnlyCount}")
+            appendLine("  Not visited / Not answer - ${summary.followUpNotVisitedNoAnswerCount}")
+            appendLine("  Rescheduled - ${summary.followUpRescheduledCount}")
+            appendLine("  Pending - ${summary.followUpPendingCount}")
             appendLine("------------------------------------")
-            appendLine(" *Total calls*- ${summary.totalCalls}")
+            appendLine(" *Total calls* - ${summary.totalCalls}")
             appendLine(" *Closed* - ${summary.closedBusinessCount}")
+            appendLine("   (Regular Customer: ${summary.closedRegularCustomerCount} | Regular Caller: ${summary.closedRegularCallerCount} | New Customer: ${summary.closedNewCustomerCount})")
             append(" *Visited only* - ${summary.visitedOnlyCount}")
         }
     }
@@ -237,12 +521,20 @@ object SummaryPdfExporter {
         val savedToDownloads: Boolean
     )
 
-    fun exportDailySummaryPdf(context: Context, summary: DailySummaryData): Result<ExportResult> {
+    fun exportDailySummaryPdf(
+        context: Context,
+        summary: DailySummaryData,
+        customHeader: String = ""
+    ): Result<ExportResult> {
         return runCatching {
-            val fileName = "CallCRM_Summary_${summary.date}.pdf"
-            val document = buildPdfDocument(summary)
+            val tag = when (summary.period) {
+                SummaryPeriod.DAILY -> summary.date
+                SummaryPeriod.WEEKLY -> "${summary.startDate}_to_${summary.endDate}"
+                SummaryPeriod.MONTHLY -> summary.startDate.take(7)
+            }
+            val fileName = "CallCRM_${summary.period.label}_Summary_$tag.pdf"
+            val document = buildPdfDocument(summary, customHeader)
 
-            // 1. Save a shareable copy in app cache/exports
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val cacheFile = File(exportDir, fileName)
             FileOutputStream(cacheFile).use { out ->
@@ -254,7 +546,6 @@ object SummaryPdfExporter {
                 cacheFile
             )
 
-            // 2. Save to public Downloads folder
             var savedDownload = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
@@ -309,7 +600,7 @@ object SummaryPdfExporter {
         runCatching { context.startActivity(chooser) }
     }
 
-    private fun buildPdfDocument(summary: DailySummaryData): PdfDocument {
+    private fun buildPdfDocument(summary: DailySummaryData, customHeader: String): PdfDocument {
         val doc = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
@@ -319,6 +610,7 @@ object SummaryPdfExporter {
         val gold = Color.parseColor("#D4AF37")
         val green = Color.parseColor("#166534")
         val red = Color.parseColor("#B91C1C")
+        val blue = Color.parseColor("#1D4ED8")
         val muted = Color.parseColor("#64748B")
         val borderGray = Color.parseColor("#E2E8F0")
         val lightBg = Color.parseColor("#F8FAFC")
@@ -331,77 +623,84 @@ object SummaryPdfExporter {
         }
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 20f
+            textSize = 18f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = gold
-            textSize = 11f
+            textSize = 10.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = maroon
-            textSize = 13f
+            textSize = 12.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 10.5f
+            textSize = 10f
         }
         val boldBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 10.5f
+            textSize = 10f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val kpiValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 16f
+            textSize = 15f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val kpiLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = muted
-            textSize = 9.5f
+            textSize = 9f
         }
 
         var pageNum = 1
         var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
         var canvas = page.canvas
 
-        // Header banner
-        fillPaint.color = maroon
-        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 88f, fillPaint)
-        fillPaint.color = gold
-        canvas.drawRect(0f, 84f, pageWidth.toFloat(), 88f, fillPaint)
+        val headerTitle = customHeader.trim().ifBlank {
+            "CallCRM ${summary.period.label} Summary Report"
+        }.take(52)
+        val rangeLabel = if (summary.startDate == summary.endDate) {
+            "Date: ${summary.startDate}"
+        } else {
+            "Period: ${summary.startDate} to ${summary.endDate}"
+        }
+        val compLabel = if (summary.selectedCompanies.isEmpty()) "All Companies" else summary.selectedCompanies.joinToString(", ")
 
-        canvas.drawText("CallCRM Daily Summary Report", margin, 40f, titlePaint)
-        canvas.drawText("Report Date: ${summary.date}", margin, 62f, subHeaderPaint)
+        fillPaint.color = maroon
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 92f, fillPaint)
+        fillPaint.color = gold
+        canvas.drawRect(0f, 88f, pageWidth.toFloat(), 92f, fillPaint)
+
+        canvas.drawText(headerTitle, margin, 36f, titlePaint)
+        canvas.drawText("$rangeLabel  |  $compLabel", margin, 58f, subHeaderPaint)
         canvas.drawText(
             "Generated: ${FormatUtils.todayDate()} ${FormatUtils.currentTimeHm()}",
-            pageWidth - margin - 170f,
-            62f,
-            Paint(subHeaderPaint).apply { color = Color.WHITE }
+            margin,
+            75f,
+            Paint(subHeaderPaint).apply { color = Color.WHITE; textSize = 9.5f }
         )
 
         var y = 110f
 
-        // Deal Total Highlight Box
         fillPaint.color = lightBg
-        val heroRect = RectF(margin, y, pageWidth - margin, y + 60f)
+        val heroRect = RectF(margin, y, pageWidth - margin, y + 54f)
         canvas.drawRoundRect(heroRect, 8f, 8f, fillPaint)
         canvas.drawRoundRect(heroRect, 8f, 8f, strokePaint)
 
-        canvas.drawText("DEAL TOTAL (LKR)", margin + 14f, y + 20f, kpiLabelPaint)
+        canvas.drawText("DEAL TOTAL (LKR)", margin + 14f, y + 18f, kpiLabelPaint)
         kpiValuePaint.color = green
-        canvas.drawText(FormatUtils.formatLkr(summary.dealTotalLkr), margin + 14f, y + 44f, kpiValuePaint)
+        canvas.drawText(FormatUtils.formatLkr(summary.dealTotalLkr), margin + 14f, y + 40f, kpiValuePaint)
         canvas.drawText(
             "Gold Weight: ${FormatUtils.formatWeight(summary.totalWeightGrams)}",
             pageWidth - margin - 180f,
-            y + 42f,
+            y + 38f,
             boldBodyPaint
         )
-        y += 76f
+        y += 68f
 
-        // 5 KPI Cards (2 rows)
         val colWidth = (pageWidth - margin * 2 - 20f) / 3f
         val kpis = listOf(
             Triple("Total Calls", "${summary.totalCalls}", maroon),
@@ -409,66 +708,101 @@ object SummaryPdfExporter {
             Triple("Negative Calls", "${summary.negativeCalls}", red),
             Triple("Closed Business", "${summary.closedBusinessCount}", green),
             Triple("Visited Only", "${summary.visitedOnlyCount}", maroon),
-            Triple("Appointments", "${summary.appointmentsCount}", Color.parseColor("#1D4ED8"))
+            Triple("Follow-Ups", "${summary.followUpTotalCount}", blue)
         )
 
         kpis.chunked(3).forEach { row ->
             row.forEachIndexed { idx, (label, value, color) ->
                 val left = margin + idx * (colWidth + 10f)
-                val rect = RectF(left, y, left + colWidth, y + 54f)
+                val rect = RectF(left, y, left + colWidth, y + 48f)
                 fillPaint.color = Color.WHITE
                 canvas.drawRoundRect(rect, 8f, 8f, fillPaint)
                 canvas.drawRoundRect(rect, 8f, 8f, strokePaint)
-                canvas.drawText(label, left + 10f, y + 18f, kpiLabelPaint)
+                canvas.drawText(label, left + 10f, y + 16f, kpiLabelPaint)
                 kpiValuePaint.color = color
-                canvas.drawText(value, left + 10f, y + 42f, kpiValuePaint)
+                canvas.drawText(value, left + 10f, y + 38f, kpiValuePaint)
             }
-            y += 64f
+            y += 58f
         }
 
-        // Breakdown (Other/Negative, Company, Branch)
-        y += 6f
-        canvas.drawText("Call Category Breakdown", margin, y, sectionPaint)
-        y += 16f
-        val negBreakdown = "Long distance: ${summary.longDistanceCount}  |  Money ex: ${summary.moneyExCount}  |  Testing report: ${summary.testingReportCount}  |  Wrong: ${summary.wrongCount}"
-        canvas.drawText(negBreakdown, margin, y, bodyPaint)
+        y += 4f
+        canvas.drawText("Positive Calls Breakdown (${summary.positiveCalls})", margin, y, sectionPaint)
+        y += 15f
+        canvas.drawText(
+            "Price asking: ${summary.priceAskingCount}  |  Appt / Will Come: ${summary.appointmentWillComeCount}  |  Watch: ${summary.watchCount}  |  Silver: ${summary.silverCount}",
+            margin, y, bodyPaint
+        )
         y += 14f
-        val negBreakdown2 = "Gem: ${summary.gemCount}  |  Pawn: ${summary.pawnCount}  |  Diamond only: ${summary.diamondOnlyCount}" +
-            if (summary.otherNegativeCount > 0) "  |  Other: ${summary.otherNegativeCount}" else ""
-        canvas.drawText(negBreakdown2, margin, y, bodyPaint)
-        y += 16f
+        canvas.drawText(
+            "Coin Buy: ${summary.coinBuyCount}  |  Coin Sell: ${summary.coinSellCount}" +
+                if (summary.otherPositiveCount > 0) "  |  Other Positive: ${summary.otherPositiveCount}" else "",
+            margin, y, bodyPaint
+        )
+        y += 18f
+
+        canvas.drawText("Other / Negative Calls Breakdown (${summary.negativeCalls})", margin, y, sectionPaint)
+        y += 15f
+        canvas.drawText(
+            "Long distance: ${summary.longDistanceCount}  |  Money ex: ${summary.moneyExCount}  |  Testing report: ${summary.testingReportCount}  |  Wrong: ${summary.wrongCount}",
+            margin, y, bodyPaint
+        )
+        y += 14f
+        canvas.drawText(
+            "Gem: ${summary.gemCount}  |  Pawn: ${summary.pawnCount}  |  Diamond only: ${summary.diamondOnlyCount}" +
+                if (summary.otherNegativeCount > 0) "  |  Other: ${summary.otherNegativeCount}" else "",
+            margin, y, bodyPaint
+        )
+        y += 18f
+
+        canvas.drawText("Special Inquiries & Follow-Up Outcomes", margin, y, sectionPaint)
+        y += 15f
+        canvas.drawText(
+            "Watch: ${summary.watchCount}  |  Silver: ${summary.silverCount}  |  Coin Buy: ${summary.coinBuyCount}  |  Coin Sell: ${summary.coinSellCount}  |  Diamond: ${summary.diamondOnlyCount}  |  Gem: ${summary.gemCount}",
+            margin, y, bodyPaint
+        )
+        y += 14f
+        canvas.drawText(
+            "Follow-Ups (${summary.followUpTotalCount}): Closed ${summary.followUpClosedCount}  |  Visited Only ${summary.followUpVisitedOnlyCount}  |  Not Visited/Ans ${summary.followUpNotVisitedNoAnswerCount}  |  Rescheduled ${summary.followUpRescheduledCount}",
+            margin, y, bodyPaint
+        )
+        y += 14f
+        canvas.drawText(
+            "Closed Customers (${summary.closedBusinessCount}): Regular Customer ${summary.closedRegularCustomerCount}  |  Regular Caller ${summary.closedRegularCallerCount}  |  New Customer ${summary.closedNewCustomerCount}",
+            margin, y, boldBodyPaint
+        )
+        y += 18f
+
         if (summary.byCompany.isNotEmpty()) {
-            val companiesText = summary.byCompany.joinToString("  |  ") { "${it.key}: ${it.value}" }
+            val companiesText = summary.byCompany.joinToString("  |  ") { "${it.key}: ${it.value}" }.take(95)
             canvas.drawText("Companies: $companiesText", margin, y, bodyPaint)
             y += 15f
         }
         if (summary.byBranch.isNotEmpty()) {
-            val branchText = summary.byBranch.joinToString("  |  ") { "${it.key}: ${it.value}" }
+            val branchText = summary.byBranch.joinToString("  |  ") { "${it.key}: ${it.value}" }.take(95)
             canvas.drawText("Branches: $branchText", margin, y, bodyPaint)
-            y += 18f
+            y += 16f
         }
 
-        // Records Table
-        y += 8f
-        canvas.drawText("Activity Log for ${summary.date} (${summary.dayRecords.size} records)", margin, y, sectionPaint)
+        y += 6f
+        canvas.drawText("Activity Log (${summary.dayRecords.size} records)", margin, y, sectionPaint)
         y += 14f
 
         fun drawTableHeader() {
             fillPaint.color = lightBg
             canvas.drawRect(margin, y, pageWidth - margin, y + 20f, fillPaint)
             canvas.drawLine(margin, y + 20f, pageWidth - margin, y + 20f, strokePaint)
-            canvas.drawText("Time", margin + 4f, y + 14f, boldBodyPaint)
-            canvas.drawText("Customer / Phone", margin + 48f, y + 14f, boldBodyPaint)
-            canvas.drawText("Company", margin + 215f, y + 14f, boldBodyPaint)
-            canvas.drawText("Type / Status", margin + 325f, y + 14f, boldBodyPaint)
-            canvas.drawText("Deal", pageWidth - margin - 72f, y + 14f, boldBodyPaint)
+            canvas.drawText("Date/Time", margin + 4f, y + 14f, boldBodyPaint)
+            canvas.drawText("Customer / Phone", margin + 74f, y + 14f, boldBodyPaint)
+            canvas.drawText("Company", margin + 235f, y + 14f, boldBodyPaint)
+            canvas.drawText("Type / Status", margin + 335f, y + 14f, boldBodyPaint)
+            canvas.drawText("Deal", pageWidth - margin - 68f, y + 14f, boldBodyPaint)
             y += 24f
         }
 
         drawTableHeader()
 
         if (summary.dayRecords.isEmpty()) {
-            canvas.drawText("No CRM records logged on ${summary.date}.", margin + 4f, y + 14f, bodyPaint)
+            canvas.drawText("No CRM records logged for this period.", margin + 4f, y + 14f, bodyPaint)
         } else {
             for (rec in summary.dayRecords) {
                 if (y > pageHeight - 54f) {
@@ -479,19 +813,20 @@ object SummaryPdfExporter {
                     y = margin
                     drawTableHeader()
                 }
+                val dateTimeLabel = "${rec.callDate.drop(5)} ${rec.time}".trim().take(12)
                 val custLabel = buildString {
                     append(rec.customerName.ifBlank { "Unnamed" })
                     if (rec.phone.isNotBlank()) append(" (${rec.phone})")
-                }.take(30)
-                val compLabel = rec.company.take(18)
-                val typeStatus = "${rec.callType.ifBlank { "Call" }} / ${rec.status}".take(24)
+                }.take(28)
+                val compLabel = rec.company.take(16)
+                val typeStatus = "${rec.callType.ifBlank { "Call" }} / ${rec.status}".take(22)
                 val dealLabel = if (rec.dealValue > 0.0) FormatUtils.formatLkr(rec.dealValue) else "-"
 
-                canvas.drawText(rec.time.ifBlank { "-" }, margin + 4f, y + 12f, bodyPaint)
-                canvas.drawText(custLabel, margin + 48f, y + 12f, bodyPaint)
-                canvas.drawText(compLabel, margin + 215f, y + 12f, bodyPaint)
-                canvas.drawText(typeStatus, margin + 325f, y + 12f, bodyPaint)
-                canvas.drawText(dealLabel, pageWidth - margin - 72f, y + 12f, bodyPaint)
+                canvas.drawText(dateTimeLabel, margin + 4f, y + 12f, bodyPaint)
+                canvas.drawText(custLabel, margin + 74f, y + 12f, bodyPaint)
+                canvas.drawText(compLabel, margin + 235f, y + 12f, bodyPaint)
+                canvas.drawText(typeStatus, margin + 335f, y + 12f, bodyPaint)
+                canvas.drawText(dealLabel, pageWidth - margin - 68f, y + 12f, bodyPaint)
                 canvas.drawLine(margin, y + 17f, pageWidth - margin, y + 17f, strokePaint)
                 y += 19f
             }

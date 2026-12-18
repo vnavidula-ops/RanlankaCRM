@@ -54,11 +54,15 @@ import com.example.callcrm.notifications.NotificationHelper
 import com.example.callcrm.service.CallMonitorService
 import com.example.callcrm.ui.CallCrmViewModel
 import com.example.callcrm.ui.MainTab
+import com.example.callcrm.ui.components.AppUpdateDialog
 import com.example.callcrm.ui.components.CallCrmTopBar
 import com.example.callcrm.ui.components.CancelAppointmentDialog
 import com.example.callcrm.ui.components.CloseDealDialog
+import com.example.callcrm.ui.components.NotVisitedNoAnswerDialog
 import com.example.callcrm.ui.components.QuickCallEntryBottomSheet
 import com.example.callcrm.ui.components.RecordEditDialog
+import com.example.callcrm.ui.components.RescheduleFollowUpDialog
+import com.example.callcrm.ui.components.VisitedOnlyReasonDialog
 import com.example.callcrm.ui.screens.AddScreen
 import com.example.callcrm.ui.screens.BatteryOptimizationPromptDialog
 import com.example.callcrm.ui.screens.OnboardingPermissionsScreen
@@ -69,6 +73,7 @@ import com.example.callcrm.ui.screens.SummaryScreen
 import com.example.callcrm.ui.screens.TodayScreen
 import com.example.callcrm.ui.screens.requiredRuntimePermissions
 import com.example.callcrm.ui.theme.CallCrmTheme
+import com.example.callcrm.update.AppUpdateManager
 
 class MainActivity : ComponentActivity() {
 
@@ -136,7 +141,12 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val requestedTab by viewModel.requestedTab.collectAsStateWithLifecycle()
     val closeDealTarget by viewModel.closeDealTarget.collectAsStateWithLifecycle()
     val cancelTarget by viewModel.cancelTarget.collectAsStateWithLifecycle()
+    val notVisitedTarget by viewModel.notVisitedTarget.collectAsStateWithLifecycle()
+    val visitedOnlyTarget by viewModel.visitedOnlyTarget.collectAsStateWithLifecycle()
+    val rescheduleTarget by viewModel.rescheduleTarget.collectAsStateWithLifecycle()
     val editTarget by viewModel.editTarget.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showSyncErrorDetail by remember { mutableStateOf(false) }
@@ -198,6 +208,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     if (showSettings) {
         SettingsScreen(
             settings = settings,
+            updateState = updateState,
             onBack = { viewModel.closeSettings() },
             onViewAllCallLogs = { viewModel.setShowAllCallLogs(showAll = true, navigateToCalls = true) },
             onToggleShowAllCallLogs = { viewModel.setShowAllCallLogs(showAll = it) },
@@ -211,7 +222,17 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             onSetMorningTime = { h, m -> viewModel.setMorningReminderTime(h, m) },
             onSetThemeMode = { viewModel.setThemeMode(it) },
             onToggleCallMonitor = { viewModel.setCallMonitorEnabled(it) },
-            onOpenPermissionsSetup = { forceOnboarding = true }
+            onOpenPermissionsSetup = { forceOnboarding = true },
+            onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+            onSaveGithubRepo = { viewModel.updateGithubRepo(it) },
+            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+            onDownloadUpdate = { release ->
+                viewModel.downloadAndInstallUpdate(release)
+                viewModel.openUpdateDialogIfReady()
+            },
+            onInstallReadyApk = { release, apkPath ->
+                viewModel.installDownloadedUpdate(release, apkPath)
+            }
         )
     } else {
         Scaffold(
@@ -277,21 +298,23 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel.syncNow() },
                             onToggleFollowUp = { rec, done -> viewModel.toggleFollowUpDone(rec, done) },
-                            onMarkVisitedOnly = { viewModel.markVisitedOnly(it) },
+                            onOpenVisitedOnly = { viewModel.openVisitedOnlyDialog(it) },
                             onOpenCloseDeal = { viewModel.openCloseDeal(it) },
-                            onResolveNoAnswer = { viewModel.resolveFollowUpNoAnswerCancel(it) },
+                            onOpenNotVisitedNoAnswer = { viewModel.openNotVisitedDialog(it) },
+                            onOpenReschedule = { viewModel.openRescheduleDialog(it) },
                             onEditRecord = { viewModel.openEditRecord(it) }
                         )
                         MainTab.QUEUE -> QueueScreen(
                             records = sharedState.records,
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel.syncNow() },
-                            onMarkVisitedOnly = { viewModel.markVisitedOnly(it) },
+                            onMarkVisitedOnly = { viewModel.openVisitedOnlyDialog(it) },
                             onOpenCloseDeal = { viewModel.openCloseDeal(it) },
                             onOpenCancel = { viewModel.openCancelDialog(it) },
                             onEditRecord = { viewModel.openEditRecord(it) }
                         )
                         MainTab.ADD -> AddScreen(
+                            records = sharedState.records,
                             webSettings = sharedState.settings,
                             customFieldsConfig = sharedState.customFieldsConfig,
                             onSaveCall = { name, phone, company, callType, status, location, branch, apptDate, apptTime, duration, note, detailsShared, customVals, onSuccess ->
@@ -355,6 +378,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     if (activeCall != null) {
         QuickCallEntryBottomSheet(
             capturedCall = activeCall,
+            records = sharedState.records,
             webSettings = sharedState.settings,
             customFieldsConfig = sharedState.customFieldsConfig,
             onDismiss = { viewModel.dismissQuickCapture() },
@@ -415,6 +439,39 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         )
     }
 
+    val notVisitedRecord = notVisitedTarget
+    if (notVisitedRecord != null) {
+        NotVisitedNoAnswerDialog(
+            record = notVisitedRecord,
+            onDismiss = { viewModel.dismissNotVisitedDialog() },
+            onConfirm = { detail ->
+                viewModel.submitNotVisitedNoAnswer(notVisitedRecord, detail)
+            }
+        )
+    }
+
+    val visitedOnlyRecord = visitedOnlyTarget
+    if (visitedOnlyRecord != null) {
+        VisitedOnlyReasonDialog(
+            record = visitedOnlyRecord,
+            onDismiss = { viewModel.dismissVisitedOnlyDialog() },
+            onConfirm = { reason ->
+                viewModel.submitVisitedOnlyReason(visitedOnlyRecord, reason)
+            }
+        )
+    }
+
+    val rescheduleRecord = rescheduleTarget
+    if (rescheduleRecord != null) {
+        RescheduleFollowUpDialog(
+            record = rescheduleRecord,
+            onDismiss = { viewModel.dismissRescheduleDialog() },
+            onConfirm = { newDate, newTime, note ->
+                viewModel.submitRescheduleFollowUp(rescheduleRecord, newDate, newTime, note)
+            }
+        )
+    }
+
     val editingRecord = editTarget
     if (editingRecord != null) {
         RecordEditDialog(
@@ -468,6 +525,18 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 TextButton(onClick = { showSyncErrorDetail = false }) {
                     Text("Close")
                 }
+            }
+        )
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            updateState = updateState,
+            onDismiss = { viewModel.dismissUpdateDialog() },
+            onDownloadAndInstall = { release -> viewModel.downloadAndInstallUpdate(release) },
+            onInstallReadyApk = { release, path -> viewModel.installDownloadedUpdate(release, path) },
+            onOpenInstallPermission = {
+                AppUpdateManager.openInstallUnknownAppsSettings(viewModel.getApplication())
             }
         )
     }

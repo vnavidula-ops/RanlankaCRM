@@ -8,8 +8,12 @@ import com.example.callcrm.model.CallRecordingFile
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.DeviceCallLogEntry
+import com.example.callcrm.update.AppUpdateManager
+import com.example.callcrm.update.GitHubReleaseInfo
 import com.example.callcrm.util.FormatUtils
+import com.example.callcrm.util.SummaryPeriod
 import com.example.callcrm.util.SummaryReportCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,10 +41,14 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `call types include Positive Price asking, Appointment, and all Other Negative categories`() {
-        assertEquals(9, CrmWebSettings.CALL_TYPES.size)
+    fun `call types include Positive Price asking, Watch, Silver, Coin Buy, Coin Sell, and all Other Negative categories`() {
+        assertEquals(13, CrmWebSettings.CALL_TYPES.size)
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Positive / Price asking"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Appointment"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Watch"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Silver"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Coin Buy"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Coin Sell"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Long distance"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Money ex"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Testing report"))
@@ -49,11 +57,13 @@ class FirestoreRestCodecTest {
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Pawn"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Diamond only"))
         assertTrue(CrmWebSettings.DEFAULT_COMPANIES.contains("Gold Brothers"))
+        assertTrue(CrmWebSettings.DEFAULT_COMPANIES.any { it.contains("RNLNWL") })
+        assertTrue(CrmWebSettings.DEFAULT_COMPANIES.any { it.contains("RNLMLV") })
         assertEquals(listOf("Nawala", "Mount Lavinia"), CrmWebSettings.SHOWROOM_BRANCHES)
     }
 
     @Test
-    fun `follow up rule includes only Positive, Appointment, Will Come, or explicitly flagged calls`() {
+    fun `follow up rule keeps today and previous day uncompleted items visible until resolved`() {
         val today = "2026-12-15"
         val dueToday = CrmRecord(
             id = "rec_1",
@@ -93,39 +103,75 @@ class FirestoreRestCodecTest {
             callDate = today,
             customValues = mapOf("manualFollowUp" to "true")
         )
-        val yesterday = dueToday.copy(id = "rec_2", apptDate = "2026-12-14")
+        val yesterday = dueToday.copy(id = "rec_2", apptDate = "2026-12-14", callDate = "2026-12-14")
         val done = dueToday.copy(id = "rec_3", followUpDone = true)
         val cancelled = dueToday.copy(id = "rec_4", status = "Appointment Cancelled", cancelled = true)
         val future = dueToday.copy(id = "rec_5", apptDate = "2026-12-16")
         val visited = dueToday.copy(id = "rec_6", status = "Visited Only")
+        val notVisited = dueToday.copy(id = "rec_7", status = "Not Visited / Not Answer")
+        val rescheduledToday = dueToday.copy(id = "rec_8", status = "Rescheduled", apptDate = today)
 
         assertTrue(CrmRepository.needsFollowUp(dueToday, today))
         assertTrue(CrmRepository.needsFollowUp(positiveCall, today))
         assertTrue(CrmRepository.needsFollowUp(pawnFlagged, today))
+        assertTrue(CrmRepository.needsFollowUp(yesterday, today))
+        assertTrue(CrmRepository.isPreviousDayFollowUp(yesterday, today))
+        assertFalse(CrmRepository.isPreviousDayFollowUp(dueToday, today))
+        assertTrue(CrmRepository.needsFollowUp(rescheduledToday, today))
 
         assertFalse(CrmRepository.needsFollowUp(priceAskingOnly, today))
         assertFalse(CrmRepository.needsFollowUp(pendingLegacy, today))
         assertFalse(CrmRepository.needsFollowUp(wrongCall, today))
-        assertFalse(CrmRepository.needsFollowUp(yesterday, today))
         assertFalse(CrmRepository.needsFollowUp(done, today))
         assertFalse(CrmRepository.needsFollowUp(cancelled, today))
         assertFalse(CrmRepository.needsFollowUp(future, today))
         assertFalse(CrmRepository.needsFollowUp(visited, today))
-
-        assertTrue(CrmRepository.isExpiredUncompletedAppointment(yesterday, today))
-        assertFalse(CrmRepository.isExpiredUncompletedAppointment(dueToday, today))
+        assertFalse(CrmRepository.needsFollowUp(notVisited, today))
     }
 
     @Test
-    fun `regular customer rule applies ONLY to saved closed business records`() {
-        val openCall = CrmRecord(id = "r1", phone = "0771111111", status = "Visited Only", manualRegular = true)
-        val closedCall = CrmRecord(id = "r2", phone = "0772222222", status = "Business Closed")
-        val legacyClosed = CrmRecord(id = "r3", phone = "0773333333", status = "Closed")
+    fun `customer history distinguishes Regular Customer, Regular Caller, and saved-on-date`() {
+        val openPreviousDay = CrmRecord(
+            id = "r1",
+            phone = "0771111111",
+            callDate = "2026-12-14",
+            status = "Visited Only",
+            manualRegular = true
+        )
+        val closedCall = CrmRecord(
+            id = "r2",
+            phone = "0772222222",
+            callDate = "2026-12-15",
+            status = "Business Closed"
+        )
+        val legacyClosed = CrmRecord(
+            id = "r3",
+            phone = "0773333333",
+            callDate = "2026-12-10",
+            status = "Closed"
+        )
 
-        val regularKeys = CrmRepository.regularPhoneKeys(listOf(openCall, closedCall, legacyClosed))
+        val records = listOf(openPreviousDay, closedCall, legacyClosed)
+        val regularKeys = CrmRepository.regularPhoneKeys(records)
         assertFalse(FormatUtils.normalizePhoneKey("0771111111") in regularKeys)
         assertTrue(FormatUtils.normalizePhoneKey("0772222222") in regularKeys)
         assertTrue(FormatUtils.normalizePhoneKey("0773333333") in regularKeys)
+
+        val callerOnToday = CrmRepository.customerHistoryInfo("0771111111", records, "2026-12-15")
+        assertEquals(CustomerHistoryTag.REGULAR_CALLER, callerOnToday.tag)
+        assertFalse(callerOnToday.savedOnTargetDate)
+
+        val callerOnCallDay = CrmRepository.customerHistoryInfo("0771111111", records, "2026-12-14")
+        assertEquals(CustomerHistoryTag.REGULAR_CALLER, callerOnCallDay.tag)
+        assertTrue(callerOnCallDay.savedOnTargetDate)
+
+        val regCustToday = CrmRepository.customerHistoryInfo("+94 77 222 2222", records, "2026-12-15")
+        assertEquals(CustomerHistoryTag.REGULAR_CUSTOMER, regCustToday.tag)
+        assertTrue(regCustToday.savedOnTargetDate)
+
+        val freshNumber = CrmRepository.customerHistoryInfo("0779999999", records, "2026-12-15")
+        assertEquals(CustomerHistoryTag.NONE, freshNumber.tag)
+        assertFalse(freshNumber.savedOnTargetDate)
     }
 
     @Test
@@ -140,61 +186,146 @@ class FirestoreRestCodecTest {
             "Jewell Exchange (JE)",
             FormatUtils.resolveCompanyForSimHint(CrmWebSettings.DEFAULT_COMPANIES, "JE")
         )
+        assertTrue(FormatUtils.matchesCompanyCode("Cash My Gold (CMG)", code = "CMG"))
+        assertTrue(FormatUtils.matchesCompanyCode("Jewell Exchange (JE)", code = "JE"))
+        assertFalse(FormatUtils.matchesCompanyCode("Jewellery Co", code = "JE"))
+        assertTrue(FormatUtils.matchesCompanyCode("Ran Lanka", branch = "Nawala", code = "RNLNWL"))
+        assertTrue(FormatUtils.matchesCompanyCode("Ran Lanka", showroom = "Mount Lavinia", code = "RNLMLV"))
     }
 
     @Test
-    fun `daily summary calculator separates Positive from all Other Negative categories without inflation`() {
+    fun `daily summary calculator separates Positive, Negative, Special Items, FollowUp outcomes, Closed tiers, and company filters`() {
+        val prevDate = "2026-12-14"
         val date = "2026-12-15"
         val records = listOf(
-            CrmRecord(id = "1", callDate = date, callType = "Price asking", status = "Price asking"),
-            CrmRecord(id = "2", callDate = date, callType = "Appointment", status = "Will Come", apptDate = date, branch = "Nawala"),
-            CrmRecord(id = "3", callDate = date, callType = "Long distance", status = "Long distance"),
-            CrmRecord(id = "4", callDate = date, callType = "Money ex", status = "Money ex"),
-            CrmRecord(id = "5", callDate = date, callType = "Testing report", status = "Testing report"),
-            CrmRecord(id = "6", callDate = date, callType = "Wrong", status = "Wrong"),
-            CrmRecord(id = "7", callDate = date, callType = "Gem", status = "Gem"),
-            CrmRecord(id = "8", callDate = date, callType = "PWN", status = "Pawn"),
-            CrmRecord(id = "9", callDate = date, callType = "Diamond only", status = "Diamond only"),
-            CrmRecord(id = "10", callDate = date, callType = "Appointment", status = "Business Closed", apptDate = date, dealValue = 250000.0),
-            CrmRecord(id = "11", callDate = date, callType = "Walk-In", status = "Visited Only", apptDate = date, isWalkIn = true),
-            CrmRecord(id = "12", callDate = "2026-12-14", callType = "Price Asking Only", status = "Business Closed", dealValue = 99000.0)
+            // Earlier history records on prevDate
+            CrmRecord(
+                id = "rec_1000_aaaa",
+                callDate = prevDate,
+                company = "Cash My Gold (CMG)",
+                phone = "0771000001",
+                callType = "Price asking",
+                status = "Price asking"
+            ),
+            CrmRecord(
+                id = "rec_1001_aaab",
+                callDate = prevDate,
+                company = "Jewell Exchange (JE)",
+                phone = "0772000002",
+                callType = "Appointment",
+                status = "Business Closed",
+                apptDate = prevDate,
+                dealValue = 99000.0
+            ),
+            // Target date calls (14 calls)
+            CrmRecord(id = "rec_2001_a", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000001", callType = "Price asking", status = "Price asking"),
+            CrmRecord(id = "rec_2002_b", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000002", callType = "Appointment", status = "Will Come", apptDate = date, branch = "Nawala"),
+            CrmRecord(id = "rec_2003_c", callDate = date, company = "Jewell Exchange (JE)", phone = "0773000003", callType = "Watch", status = "Watch"),
+            CrmRecord(id = "rec_2004_d", callDate = date, company = "Jewell Exchange (JE)", phone = "0773000004", callType = "Silver", status = "Silver"),
+            CrmRecord(id = "rec_2005_e", callDate = date, company = "Cash For Gold (C4G)", phone = "0773000005", callType = "Coin Buy", status = "Coin Buy"),
+            CrmRecord(id = "rec_2006_f", callDate = date, company = "3CX", phone = "0773000006", callType = "Coin Sell", status = "Coin Sell"),
+            CrmRecord(id = "rec_2007_g", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000007", callType = "Long distance", status = "Long distance"),
+            CrmRecord(id = "rec_2008_h", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000008", callType = "Money ex", status = "Money ex"),
+            CrmRecord(id = "rec_2009_i", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000009", callType = "Testing report", status = "Testing report"),
+            CrmRecord(id = "rec_2010_j", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000010", callType = "Wrong", status = "Wrong"),
+            CrmRecord(id = "rec_2011_k", callDate = date, company = "Ran Lanka - Nawala (RNLNWL)", phone = "0773000011", callType = "Gem", status = "Gem"),
+            CrmRecord(id = "rec_2012_l", callDate = date, company = "Ran Lanka - Mount Lavinia (RNLMLV)", phone = "0773000012", callType = "PWN", status = "Pawn"),
+            CrmRecord(id = "rec_2013_m", callDate = date, company = "Cash My Gold (CMG)", phone = "0773000013", callType = "Diamond only", status = "Diamond only"),
+            // 3 closed deals on target date (Regular Caller, Regular Customer, New Customer)
+            CrmRecord(
+                id = "rec_2014_n",
+                callDate = date,
+                company = "Cash My Gold (CMG)",
+                phone = "0771000001", // called prevDate -> Regular Caller
+                callType = "Appointment",
+                status = "Business Closed",
+                apptDate = date,
+                dealValue = 150000.0,
+                customValues = mapOf("followUpOutcome" to "Closed Business", "outcomeDate" to date)
+            ),
+            CrmRecord(
+                id = "rec_2015_o",
+                callDate = date,
+                company = "Jewell Exchange (JE)",
+                phone = "0772000002", // closed prevDate -> Regular Customer
+                callType = "Walk-In",
+                status = "Business Closed",
+                apptDate = date,
+                isWalkIn = true,
+                dealValue = 100000.0
+            ),
+            CrmRecord(
+                id = "rec_2016_p",
+                callDate = date,
+                company = "Cash My Gold (CMG)",
+                phone = "0779990000", // first time -> New Customer
+                callType = "Appointment",
+                status = "Visited Only",
+                apptDate = date,
+                customValues = mapOf("followUpOutcome" to "Visited Only", "outcomeDate" to date)
+            ),
+            CrmRecord(
+                id = "rec_2017_q",
+                callDate = date,
+                company = "Cash My Gold (CMG)",
+                phone = "0778880000",
+                callType = "Appointment",
+                status = "Not Visited / Not Answer",
+                apptDate = date,
+                cancelled = true,
+                customValues = mapOf("followUpOutcome" to "Not Visited / Not Answer", "outcomeDate" to date)
+            )
         )
-        val summary = SummaryReportCalculator.calculate(records, date)
-        assertEquals(10, summary.totalCalls)
-        assertEquals(3, summary.positiveCalls)
+
+        val summary = SummaryReportCalculator.calculate(records, date, SummaryPeriod.DAILY)
+        assertEquals(16, summary.totalCalls)
+        assertEquals(9, summary.positiveCalls) // Price asking + 2 Appt/Will Come + Watch + Silver + Coin Buy + Coin Sell + Visited/NotVisited Appts
         assertEquals(7, summary.negativeCalls)
-        assertEquals(1, summary.longDistanceCount)
-        assertEquals(1, summary.moneyExCount)
-        assertEquals(1, summary.testingReportCount)
-        assertEquals(1, summary.wrongCount)
-        assertEquals(1, summary.gemCount)
-        assertEquals(1, summary.pawnCount)
+        assertEquals(1, summary.watchCount)
+        assertEquals(1, summary.silverCount)
+        assertEquals(1, summary.coinBuyCount)
+        assertEquals(1, summary.coinSellCount)
         assertEquals(1, summary.diamondOnlyCount)
-        assertEquals(0, summary.otherNegativeCount)
-        assertEquals(1, summary.closedBusinessCount)
-        assertEquals(1, summary.visitedOnlyCount)
+        assertEquals(1, summary.gemCount)
+
+        // Follow-up cohort on target date: rec_2002 (Pending), rec_2014 (Closed), rec_2016 (Visited Only), rec_2017 (Not Visited / Not Answer)
+        assertEquals(4, summary.followUpTotalCount)
+        assertEquals(1, summary.followUpPendingCount)
+        assertEquals(1, summary.followUpClosedCount)
+        assertEquals(1, summary.followUpVisitedOnlyCount)
+        assertEquals(1, summary.followUpNotVisitedNoAnswerCount)
+
+        // Closed customer tiers
+        assertEquals(2, summary.closedBusinessCount)
+        assertEquals(1, summary.closedRegularCustomerCount)
+        assertEquals(1, summary.closedRegularCallerCount)
+        assertEquals(0, summary.closedNewCustomerCount)
         assertEquals(250000.0, summary.dealTotalLkr, 0.01)
 
-        val expectedWhatsApp = """
-            ran lanka kohuwala calls update* - (15/12/2026)
+        // Weekly range aggregates both prevDate and targetDate
+        val weekly = SummaryReportCalculator.calculate(records, date, SummaryPeriod.WEEKLY)
+        assertEquals(18, weekly.totalCalls)
+        assertEquals(3, weekly.closedBusinessCount)
 
-            Positive calls - 3
-            (Price asking) 
+        // Company filter for CMG only
+        val cmgSummary = SummaryReportCalculator.calculate(
+            records = records,
+            selectedDate = date,
+            period = SummaryPeriod.DAILY,
+            selectedCompanyCodes = setOf("CMG")
+        )
+        assertEquals(10, cmgSummary.totalCalls)
+        assertEquals(1, cmgSummary.closedBusinessCount)
+        assertEquals(1, cmgSummary.closedRegularCallerCount)
 
-            Other/Negative calls 👇
-            Long distance - 1
-            Money ex - 1
-            Testing report - 1
-            Wrong - 1
-            Gem - 1
-            Pawn - 1
-            Diamond only - 1
-            ------------------------------------
-             *Total calls*- 10
-             *Closed* - 1
-             *Visited only* - 1
-        """.trimIndent()
-        assertEquals(expectedWhatsApp, SummaryReportCalculator.buildWhatsAppReport(summary))
+        val whatsAppText = SummaryReportCalculator.buildWhatsAppReport(
+            summary = cmgSummary,
+            customHeader = "CMG Daily Desk Report - (15/12/2026)"
+        )
+        assertTrue(whatsAppText.startsWith("CMG Daily Desk Report - (15/12/2026)"))
+        assertTrue(whatsAppText.contains("Companies: CMG"))
+        assertTrue(whatsAppText.contains("*Total calls* - 10"))
+        assertTrue(whatsAppText.contains("Regular Customer: 0 | Regular Caller: 1 | New Customer: 0"))
     }
 
     @Test
@@ -342,5 +473,34 @@ class FirestoreRestCodecTest {
                 text = "Likely Spam"
             )
         )
+    }
+
+    @Test
+    fun `github release updater detects newer versions cleanly`() {
+        assertEquals(
+            "vnavidula-ops/RanlankaCRM",
+            AppUpdateManager.sanitizeRepo("https://github.com/vnavidula-ops/RanlankaCRM.git")
+        )
+        assertTrue(AppUpdateManager.compareVersionStrings("v1.1.12", "1.1.0") > 0)
+        assertTrue(AppUpdateManager.compareVersionStrings("v1.1.12", "1.1.12") == 0)
+        assertTrue(AppUpdateManager.compareVersionStrings("v1.1.11", "1.1.12") < 0)
+        assertEquals(
+            115,
+            AppUpdateManager.extractVersionCodeFromNotes("versionCode:115\n\nLatest changes:\nAdded auto-updater")
+        )
+
+        val release = GitHubReleaseInfo(
+            tagName = "v1.1.15",
+            title = "CallCRM v1.1.15",
+            releaseNotes = "Added auto-updater",
+            remoteVersionCode = 115,
+            apkDownloadUrl = "https://github.com/vnavidula-ops/RanlankaCRM/releases/download/v1.1.15/CallCRM-v1.1.15.apk",
+            apkFileName = "CallCRM-v1.1.15.apk",
+            apkSizeBytes = 12_500_000L,
+            publishedAt = "2026-12-18T00:00:00Z"
+        )
+        assertTrue(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 2, currentVersionName = "1.1.0"))
+        assertFalse(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 115, currentVersionName = "1.1.15"))
+        assertFalse(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 120, currentVersionName = "1.1.20"))
     }
 }

@@ -19,12 +19,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhoneDisabled
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -37,19 +43,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.ui.components.CrmRecordCard
 import com.example.callcrm.ui.components.SearchBarField
+import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
 import com.example.callcrm.util.FormatUtils
 
 private enum class TodayFilter(val label: String) {
-    ALL("All Today"),
-    FOLLOW_UPS("Follow-Ups Today"),
+    ALL("All Today & Due"),
+    FOLLOW_UPS("Follow-Ups"),
+    PREVIOUS_DAYS("Previous Days"),
     CALLS_TODAY("Calls Today")
 }
 
@@ -60,9 +69,10 @@ fun TodayScreen(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onToggleFollowUp: (CrmRecord, Boolean) -> Unit,
-    onMarkVisitedOnly: (CrmRecord) -> Unit,
+    onOpenVisitedOnly: (CrmRecord) -> Unit,
     onOpenCloseDeal: (CrmRecord) -> Unit,
-    onResolveNoAnswer: (CrmRecord) -> Unit,
+    onOpenNotVisitedNoAnswer: (CrmRecord) -> Unit,
+    onOpenReschedule: (CrmRecord) -> Unit,
     onEditRecord: (CrmRecord) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
@@ -70,16 +80,18 @@ fun TodayScreen(
 
     val today = remember { FormatUtils.todayDate() }
     val regularKeys = remember(records) { CrmRepository.regularPhoneKeys(records) }
+    val callerKeys = remember(records) { CrmRepository.callerPhoneKeys(records) }
 
     val todayItems = remember(records, search, filter, today) {
         val base = records.filter { rec ->
             val isTodayCall = rec.callDate.take(10) == today
-            // Strictly only Will Come / Appointment scheduled for TODAY
-            val isTodayFollowUp = CrmRepository.needsFollowUp(rec, today)
+            val isFollowUp = CrmRepository.needsFollowUp(rec, today)
+            val isPastDue = CrmRepository.isPreviousDayFollowUp(rec, today)
 
             when (filter) {
-                TodayFilter.ALL -> isTodayCall || isTodayFollowUp
-                TodayFilter.FOLLOW_UPS -> isTodayFollowUp
+                TodayFilter.ALL -> isTodayCall || isFollowUp
+                TodayFilter.FOLLOW_UPS -> isFollowUp
+                TodayFilter.PREVIOUS_DAYS -> isPastDue
                 TodayFilter.CALLS_TODAY -> isTodayCall
             }
         }
@@ -98,13 +110,16 @@ fun TodayScreen(
         searched.sortedWith(
             compareBy<CrmRecord> { it.followUpDone }
                 .thenByDescending { CrmRepository.needsFollowUp(it, today) }
-                .thenByDescending { it.callDate }
+                .thenByDescending { it.apptDate.ifBlank { it.callDate } }
                 .thenByDescending { it.time }
         )
     }
 
     val followUpPendingCount = remember(records, today) {
         records.count { CrmRepository.needsFollowUp(it, today) }
+    }
+    val previousDayCount = remember(records, today) {
+        records.count { CrmRepository.isPreviousDayFollowUp(it, today) }
     }
 
     PullToRefreshBox(
@@ -133,7 +148,11 @@ fun TodayScreen(
                     color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Text(
-                        text = "$followUpPendingCount due today",
+                        text = if (previousDayCount > 0) {
+                            "$followUpPendingCount due ($previousDayCount past)"
+                        } else {
+                            "$followUpPendingCount due"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         fontWeight = FontWeight.Bold,
@@ -146,16 +165,21 @@ fun TodayScreen(
             SearchBarField(
                 query = search,
                 onQueryChange = { search = it },
-                placeholder = "Search today's calls & follow-ups..."
+                placeholder = "Search today & past follow-ups..."
             )
 
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(TodayFilter.entries) { item ->
+                    val label = if (item == TodayFilter.PREVIOUS_DAYS && previousDayCount > 0) {
+                        "${item.label} ($previousDayCount)"
+                    } else {
+                        item.label
+                    }
                     FilterChip(
                         selected = filter == item,
                         onClick = { filter = item },
-                        label = { Text(item.label) }
+                        label = { Text(label) }
                     )
                 }
             }
@@ -185,7 +209,7 @@ fun TodayScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Positive calls, Appointments, Will Come, and manually marked follow-ups appear here.",
+                            text = "Today's and previous days' uncompleted Positive, Appointment, Will Come, and manually marked follow-ups appear here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -198,16 +222,95 @@ fun TodayScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(todayItems, key = { it.id.ifBlank { "${it.phone}_${it.time}" } }) { record ->
-                        val isRegular = FormatUtils.normalizePhoneKey(record.phone) in regularKeys
+                        val phoneKey = FormatUtils.normalizePhoneKey(record.phone)
+                        val isRegular = phoneKey in regularKeys
+                        val isRegularCaller = !isRegular && phoneKey in callerKeys
                         val isFollowUp = CrmRepository.needsFollowUp(record, today)
                         val isEligible = CrmRepository.isFollowUpEligible(record)
+                        var menuExpanded by remember(record.id) { mutableStateOf(false) }
 
                         CrmRecordCard(
                             record = record,
                             isRegular = isRegular,
+                            isRegularCaller = isRegularCaller,
                             showFollowUpCheckbox = isEligible,
                             onToggleFollowUp = { checked -> onToggleFollowUp(record, checked) },
-                            onClick = { onEditRecord(record) }
+                            onClick = { onEditRecord(record) },
+                            trailingMenuContent = {
+                                Box {
+                                    IconButton(
+                                        onClick = { menuExpanded = true },
+                                        modifier = Modifier.testTag("followup_menu_${record.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Follow-Up Outcome Actions",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = menuExpanded,
+                                        onDismissRequest = { menuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Not Visited / Not Answer") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.PhoneDisabled,
+                                                    contentDescription = null,
+                                                    tint = StatusRed
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onOpenNotVisitedNoAnswer(record)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Visited Only (Add Reason)") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Storefront,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onOpenVisitedOnly(record)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Close Business") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.CheckCircleOutline,
+                                                    contentDescription = null,
+                                                    tint = StatusGreen
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onOpenCloseDeal(record)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Reschedule") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Rounded.Schedule,
+                                                    contentDescription = null,
+                                                    tint = StatusBlue
+                                                )
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onOpenReschedule(record)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         ) {
                             if (isFollowUp) {
                                 Spacer(Modifier.height(4.dp))
@@ -216,7 +319,7 @@ fun TodayScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     OutlinedButton(
-                                        onClick = { onMarkVisitedOnly(record) },
+                                        onClick = { onOpenVisitedOnly(record) },
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                         modifier = Modifier.weight(1f)
@@ -245,7 +348,7 @@ fun TodayScreen(
                                     }
 
                                     OutlinedButton(
-                                        onClick = { onResolveNoAnswer(record) },
+                                        onClick = { onOpenNotVisitedNoAnswer(record) },
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRed),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
@@ -256,7 +359,7 @@ fun TodayScreen(
                                             contentDescription = null,
                                             modifier = Modifier.size(15.dp)
                                         )
-                                        Text(" Cancel", style = MaterialTheme.typography.labelMedium)
+                                        Text(" Not Visited", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             }

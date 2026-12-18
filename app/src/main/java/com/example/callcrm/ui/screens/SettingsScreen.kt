@@ -25,17 +25,22 @@ import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,21 +69,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.BuildConfig
 import com.example.callcrm.call.CallerIdNotificationListener
 import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
 import com.example.callcrm.ui.theme.ThemeMode
+import com.example.callcrm.update.AppUpdateState
+import com.example.callcrm.update.GitHubReleaseInfo
 import com.example.callcrm.util.FormatUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettingsState,
+    updateState: AppUpdateState = AppUpdateState.Idle,
     onBack: () -> Unit,
     onViewAllCallLogs: () -> Unit,
     onToggleShowAllCallLogs: (Boolean) -> Unit,
@@ -90,7 +102,12 @@ fun SettingsScreen(
     onSetMorningTime: (Int, Int) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onToggleCallMonitor: (Boolean) -> Unit,
-    onOpenPermissionsSetup: () -> Unit
+    onOpenPermissionsSetup: () -> Unit,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
+    onSaveGithubRepo: (String) -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadUpdate: (GitHubReleaseInfo) -> Unit = {},
+    onInstallReadyApk: (GitHubReleaseInfo, String) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
 
@@ -98,6 +115,7 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var projectId by remember(settings.projectId) { mutableStateOf(settings.projectId) }
     var apiKey by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
+    var githubRepo by remember(settings.githubRepo) { mutableStateOf(settings.githubRepo) }
     var showTimePicker by remember { mutableStateOf(false) }
 
     var memberName by remember { mutableStateOf("") }
@@ -432,6 +450,127 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.Security, contentDescription = null)
                     Text("  Review App Permissions")
+                }
+            }
+
+            // App Updates via GitHub Releases
+            SettingsCard(title = "🚀 App Updates (GitHub)") {
+                Text(
+                    text = "Installed Version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.SemiBold
+                )
+                SettingsToggleRow(
+                    title = "Auto-check updates on app launch",
+                    subtitle = "Notifies you automatically when a new GitHub Release APK is ready",
+                    checked = settings.autoCheckUpdates,
+                    onCheckedChange = onToggleAutoCheckUpdates
+                )
+                OutlinedTextField(
+                    value = githubRepo,
+                    onValueChange = { githubRepo = it },
+                    label = { Text("GitHub Repo (owner/name)") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (githubRepo.trim() != settings.githubRepo) {
+                    OutlinedButton(
+                        onClick = { onSaveGithubRepo(githubRepo) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save Update Repo")
+                    }
+                }
+
+                when (updateState) {
+                    is AppUpdateState.Checking -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Checking GitHub Releases...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    is AppUpdateState.UpToDate -> {
+                        Text(
+                            text = "✓ You are on the latest version (v${updateState.currentVersion})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusGreen,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    is AppUpdateState.UpdateAvailable -> {
+                        Button(
+                            onClick = { onDownloadUpdate(updateState.release) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_download_update_button")
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Download & Install ${updateState.release.tagName}")
+                        }
+                    }
+                    is AppUpdateState.Downloading -> {
+                        val pct = (updateState.progress * 100).toInt().coerceIn(0, 100)
+                        LinearProgressIndicator(
+                            progress = { updateState.progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Downloading ${updateState.release.tagName}... $pct%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    is AppUpdateState.ReadyToInstall -> {
+                        Button(
+                            onClick = { onInstallReadyApk(updateState.release, updateState.apkFilePath) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.InstallMobile, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Install ${updateState.release.tagName}")
+                        }
+                    }
+                    is AppUpdateState.NeedsInstallPermission -> {
+                        Button(
+                            onClick = { onInstallReadyApk(updateState.release, updateState.apkFilePath) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.InstallMobile, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Allow Install & Update")
+                        }
+                    }
+                    is AppUpdateState.Error -> {
+                        Text(
+                            text = updateState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusRed
+                        )
+                    }
+                    AppUpdateState.Idle -> Unit
+                }
+
+                OutlinedButton(
+                    onClick = onCheckForUpdates,
+                    enabled = updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Downloading,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("check_for_updates_button")
+                ) {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Check for Updates")
                 }
             }
 

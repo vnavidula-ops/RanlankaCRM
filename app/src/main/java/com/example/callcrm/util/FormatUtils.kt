@@ -162,4 +162,95 @@ object FormatUtils {
             else -> branchOrShowroom.trim()
         }
     }
+
+    val REPORT_COMPANY_CODES = listOf("CMG", "JE", "RNLMLV", "RNLNWL", "C4G", "3CX")
+
+    fun matchesCompanyCode(
+        company: String,
+        branch: String = "",
+        showroom: String = "",
+        code: String
+    ): Boolean {
+        val c = company.trim().lowercase()
+        val loc = "${branch.trim()} ${showroom.trim()} $c".lowercase()
+        return when (code.trim().uppercase()) {
+            "CMG" -> c.contains("cmg") || c.contains("cash my gold")
+            "JE" -> Regex("""\bje\b""").containsMatchIn(c) ||
+                c.contains("(je)") ||
+                c.contains("jewell exchange") ||
+                c.contains("jewel exchange")
+            "RNLMLV" -> c.contains("rnlmlv") ||
+                ((c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)")) &&
+                    (loc.contains("mount") || loc.contains("mlv")))
+            "RNLNWL" -> c.contains("rnlnwl") ||
+                ((c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)")) &&
+                    (loc.contains("nawala") || loc.contains("nwl")))
+            "C4G" -> c.contains("c4g") || c.contains("cash for gold")
+            "3CX" -> c.contains("3cx")
+            else -> c.contains(code.trim().lowercase())
+        }
+    }
+
+    fun weekRangeForDate(dateStr: String): Pair<String, String> {
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = sdf.parse(dateStr.take(10)) ?: Date()
+            val cal = Calendar.getInstance().apply {
+                firstDayOfWeek = Calendar.MONDAY
+                time = parsed
+                val dow = get(Calendar.DAY_OF_WEEK)
+                val diff = if (dow == Calendar.SUNDAY) -6 else (Calendar.MONDAY - dow)
+                add(Calendar.DAY_OF_YEAR, diff)
+            }
+            val start = sdf.format(cal.time)
+            cal.add(Calendar.DAY_OF_YEAR, 6)
+            val end = sdf.format(cal.time)
+            start to end
+        } catch (_: Exception) {
+            val d = todayDate()
+            d to d
+        }
+    }
+
+    fun monthRangeForDate(dateStr: String): Pair<String, String> {
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = sdf.parse(dateStr.take(10)) ?: Date()
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                set(Calendar.DAY_OF_MONTH, 1)
+            }
+            val start = sdf.format(cal.time)
+            cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+            val end = sdf.format(cal.time)
+            start to end
+        } catch (_: Exception) {
+            val d = todayDate()
+            d to d
+        }
+    }
+
+    fun shiftMonth(dateStr: String, deltaMonths: Int): String {
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = sdf.parse(dateStr.take(10)) ?: Date()
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                add(Calendar.MONTH, deltaMonths)
+            }
+            sdf.format(cal.time)
+        } catch (_: Exception) {
+            todayDate()
+        }
+    }
+
+    fun formatMonthLabel(dateStr: String): String {
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = sdf.parse(dateStr.take(10)) ?: Date()
+            SimpleDateFormat("MMMM yyyy", Locale.US).format(parsed)
+        } catch (_: Exception) {
+            dateStr.take(7)
+        }
+    }
 }

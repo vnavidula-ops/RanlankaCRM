@@ -50,6 +50,7 @@ import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldConfig
 import com.example.callcrm.model.CustomFieldTarget
 import com.example.callcrm.ui.components.CustomFieldsSection
+import com.example.callcrm.ui.components.CustomerHistoryBanner
 import com.example.callcrm.ui.components.DatePickerField
 import com.example.callcrm.ui.components.DropdownSelector
 import com.example.callcrm.ui.components.SearchableLocationField
@@ -59,6 +60,7 @@ import com.example.callcrm.util.FormatUtils
 
 @Composable
 fun AddScreen(
+    records: List<CrmRecord>,
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
     onSaveCall: (
@@ -125,12 +127,14 @@ fun AddScreen(
         AnimatedContent(targetState = selectedMode, label = "addFormSwitch") { mode ->
             if (mode == 0) {
                 ManualCallForm(
+                    records = records,
                     webSettings = webSettings,
                     customFieldsConfig = customFieldsConfig,
                     onSaveCall = onSaveCall
                 )
             } else {
                 DirectWalkInForm(
+                    records = records,
                     webSettings = webSettings,
                     onSaveWalkIn = onSaveWalkIn
                 )
@@ -142,6 +146,7 @@ fun AddScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ManualCallForm(
+    records: List<CrmRecord>,
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
     onSaveCall: (
@@ -234,6 +239,8 @@ private fun ManualCallForm(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
+
+        CustomerHistoryBanner(phone = phone, records = records)
 
         DropdownSelector(
             label = "Company Name",
@@ -486,6 +493,7 @@ private fun ManualCallForm(
 
 @Composable
 private fun DirectWalkInForm(
+    records: List<CrmRecord>,
     webSettings: CrmWebSettings,
     onSaveWalkIn: (
         customerName: String,
@@ -564,6 +572,8 @@ private fun DirectWalkInForm(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
+
+        CustomerHistoryBanner(phone = phone, records = records)
 
         Button(
             onClick = {
