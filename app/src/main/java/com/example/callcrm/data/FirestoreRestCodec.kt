@@ -6,6 +6,7 @@ import com.example.callcrm.model.CrmSharedState
 import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldConfig
 import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.util.FormatUtils
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -220,7 +221,9 @@ object FirestoreRestCodec {
         accessField: JSONObject?,
         webSettings: CrmWebSettings
     ): CrmAccessControlConfig {
-        val defaultMerged = (CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG + webSettings.companies).distinct()
+        val defaultMerged = FormatUtils.normalizeRanLankaCompanyList(
+            CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG + webSettings.companies
+        )
         val fields = accessField?.optJSONObject("mapValue")?.optJSONObject("fields")
             ?: return CrmAccessControlConfig(
                 companies = defaultMerged,
@@ -233,22 +236,25 @@ object FirestoreRestCodec {
         val configured = if (fields.has("configured")) readBoolean(fields.optJSONObject("configured")) else true
         val parsedCompanies = readStringList(fields.optJSONObject("companies"))
         val companies = if (parsedCompanies.isNotEmpty()) {
-            parsedCompanies.distinct()
+            FormatUtils.normalizeRanLankaCompanyList(parsedCompanies)
         } else {
             defaultMerged
         }
         val bossList = if (fields.has("bossCompanies")) {
-            readStringList(fields.optJSONObject("bossCompanies"))
+            FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("bossCompanies")), fallbackToDefaults = false)
+                .ifEmpty { companies }
         } else {
             companies
         }
         val managerList = if (fields.has("managerCompanies")) {
-            readStringList(fields.optJSONObject("managerCompanies"))
+            FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("managerCompanies")), fallbackToDefaults = false)
+                .ifEmpty { companies }
         } else {
             companies
         }
         val staffList = if (fields.has("staffCompanies")) {
-            readStringList(fields.optJSONObject("staffCompanies"))
+            FormatUtils.normalizeRanLankaCompanyList(readStringList(fields.optJSONObject("staffCompanies")), fallbackToDefaults = false)
+                .ifEmpty { companies }
         } else {
             companies
         }
@@ -310,8 +316,9 @@ object FirestoreRestCodec {
             ?: return CrmWebSettings()
 
         val parsedCompanies = readStringList(fields.optJSONObject("companies"))
-            .ifEmpty { CrmWebSettings.DEFAULT_COMPANIES }
-        val companies = (parsedCompanies + CrmWebSettings.DEFAULT_COMPANIES).distinct()
+        val companies = FormatUtils.normalizeRanLankaCompanyList(
+            parsedCompanies + CrmWebSettings.DEFAULT_COMPANIES
+        )
 
         val callTypes = CrmWebSettings.CALL_TYPES
 

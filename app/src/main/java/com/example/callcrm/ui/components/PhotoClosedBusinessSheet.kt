@@ -123,6 +123,8 @@ fun PhotoClosedBusinessPane(
     accessControl: CrmAccessControlConfig,
     authSession: AuthSessionState,
     onPhotoSelected: (Uri) -> Unit,
+    onPrepareCameraUri: () -> Uri = { Uri.EMPTY },
+    onCameraCaptureResult: (Boolean) -> Unit = {},
     onClearPhoto: () -> Unit,
     onExtractDetails: () -> Unit,
     onSaveClosedBusiness: (
@@ -168,17 +170,31 @@ fun PhotoClosedBusinessPane(
     }
     val purityOptions = remember { listOf("24K", "22K", "21K", "18K", "916", "Silver") }
 
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraPermissionMessage by remember { mutableStateOf<String?>(null) }
     var showFullPreview by remember { mutableStateOf(false) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val uri = pendingCameraUri
-        if (success && uri != null) {
-            cameraPermissionMessage = null
-            onPhotoSelected(uri)
+        val fallbackUri = pendingCameraUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        pendingCameraUriString = null
+        cameraPermissionMessage = null
+        onCameraCaptureResult(success)
+        if (success && fallbackUri != null && photoState.selectedPhotoUri == null && !photoState.isPreparingPhoto) {
+            onPhotoSelected(fallbackUri)
+        }
+    }
+
+    fun startCameraIntent() {
+        runCatching {
+            val provided = onPrepareCameraUri()
+            val uri = if (provided == Uri.EMPTY) createTempCameraImageUri(context) else provided
+            pendingCameraUriString = uri.toString()
+            cameraLauncher.launch(uri)
+        }.onFailure { err ->
+            pendingCameraUriString = null
+            cameraPermissionMessage = "Unable to open camera (${err.localizedMessage ?: "no camera app"}). Try Upload Image from Gallery."
         }
     }
 
@@ -187,9 +203,7 @@ fun PhotoClosedBusinessPane(
     ) { granted ->
         if (granted) {
             cameraPermissionMessage = null
-            val uri = createTempCameraImageUri(context)
-            pendingCameraUri = uri
-            cameraLauncher.launch(uri)
+            startCameraIntent()
         } else {
             cameraPermissionMessage = "Camera permission denied. You can still upload an existing photo below."
         }
@@ -210,9 +224,8 @@ fun PhotoClosedBusinessPane(
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (hasCamera) {
-            val uri = createTempCameraImageUri(context)
-            pendingCameraUri = uri
-            cameraLauncher.launch(uri)
+            cameraPermissionMessage = null
+            startCameraIntent()
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -221,11 +234,17 @@ fun PhotoClosedBusinessPane(
     // Review form state (always reviewed & explicitly confirmed by user before saving)
     var customerName by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
-    var company by remember(allowedCompanies) {
-        mutableStateOf(allowedCompanies.firstOrNull().orEmpty())
+    var company by rememberSaveable { mutableStateOf(allowedCompanies.firstOrNull().orEmpty()) }
+    var branch by rememberSaveable { mutableStateOf(branchOptions.firstOrNull().orEmpty().ifBlank { "Nawala" }) }
+    LaunchedEffect(allowedCompanies) {
+        if (allowedCompanies.isNotEmpty() && (company.isBlank() || company !in allowedCompanies)) {
+            company = allowedCompanies.first()
+        }
     }
-    var branch by remember(branchOptions) {
-        mutableStateOf(branchOptions.firstOrNull().orEmpty().ifBlank { "Nawala" })
+    LaunchedEffect(branchOptions) {
+        if (branch.isBlank()) {
+            branch = branchOptions.firstOrNull().orEmpty().ifBlank { "Nawala" }
+        }
     }
     var itemType by rememberSaveable { mutableStateOf("Gold Jewellery") }
     var jewelleryDetails by rememberSaveable { mutableStateOf("") }
@@ -434,9 +453,13 @@ fun PhotoClosedBusinessPane(
 
                 OutlinedButton(
                     onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        runCatching {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }.onFailure { err ->
+                            cameraPermissionMessage = "Unable to open gallery (${err.localizedMessage ?: "error"})."
+                        }
                     },
                     border = BorderStroke(1.dp, GoldAccent),
                     shape = RoundedCornerShape(12.dp),
@@ -582,7 +605,12 @@ fun PhotoClosedBusinessPane(
                             } else {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.Black)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Extract Details", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                                val extractLabel = when (photoState.extractionState) {
+                                    is ExtractionUiState.Success -> "Re-Extract Details"
+                                    is ExtractionUiState.Error -> "Retry Extract Details"
+                                    else -> "Extract Details"
+                                }
+                                Text(extractLabel, color = Color.Black, fontWeight = FontWeight.ExtraBold)
                             }
                         }
 

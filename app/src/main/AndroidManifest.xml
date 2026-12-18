@@ -30,6 +30,13 @@
         <package android:name="com.whatsapp.w4b" />
         <package android:name="com.tcx.sipphone14" />
         <package android:name="com.tcx.sipphone" />
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="image/*" />
+        </intent>
     </queries>
 
     <application

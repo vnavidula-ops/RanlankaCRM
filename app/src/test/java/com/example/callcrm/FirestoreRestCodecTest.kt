@@ -63,10 +63,14 @@ class FirestoreRestCodecTest {
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Gem"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Pawn"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Diamond only"))
-        assertTrue(CrmWebSettings.DEFAULT_COMPANIES.contains("Gold Brothers"))
-        assertTrue(CrmWebSettings.DEFAULT_COMPANIES.contains("3CX"))
-        assertTrue(CrmWebSettings.DEFAULT_COMPANIES.any { it.contains("RNLNWL") })
-        assertTrue(CrmWebSettings.DEFAULT_COMPANIES.any { it.contains("RNLMLV") })
+        assertEquals(
+            listOf("Ran Lanka - Mount Lavinia (RNLMLV)", "Ran Lanka - Nawala (RNLNWL)"),
+            CrmWebSettings.DEFAULT_COMPANIES
+        )
+        assertEquals(
+            listOf("Ran Lanka - Mount Lavinia (RNLMLV)", "Ran Lanka - Nawala (RNLNWL)"),
+            CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG
+        )
         assertEquals(listOf("Nawala", "Mount Lavinia"), CrmWebSettings.SHOWROOM_BRANCHES)
     }
 
@@ -255,12 +259,25 @@ class FirestoreRestCodecTest {
         assertEquals("Kamal Perera", FormatUtils.capitalizeWordsStart("kamal perera"))
         assertEquals("Customer asked rate", FormatUtils.capitalizeFirst("customer asked rate"))
         assertEquals(
-            "Cash My Gold (CMG)",
-            FormatUtils.resolveCompanyForSimHint(CrmWebSettings.DEFAULT_COMPANIES, "CMG")
+            "Ran Lanka - Mount Lavinia (RNLMLV)",
+            FormatUtils.resolveCompanyForSimHint(CrmWebSettings.DEFAULT_COMPANIES, "RNLMLV")
         )
         assertEquals(
-            "Jewell Exchange (JE)",
-            FormatUtils.resolveCompanyForSimHint(CrmWebSettings.DEFAULT_COMPANIES, "JE")
+            "Ran Lanka - Nawala (RNLNWL)",
+            FormatUtils.resolveCompanyForSimHint(CrmWebSettings.DEFAULT_COMPANIES, "RNLNWL")
+        )
+        assertEquals(
+            listOf("Ran Lanka - Mount Lavinia (RNLMLV)", "Ran Lanka - Nawala (RNLNWL)"),
+            FormatUtils.normalizeRanLankaCompanyList(
+                listOf(
+                    "Cash My Gold (CMG)",
+                    "Ran Lanka – Mount Lavinia (RNL)",
+                    "Ran Lanka - Nawala (RNLNWL)",
+                    "Jewell Exchange (JE)",
+                    "Gold Brothers",
+                    "3CX"
+                )
+            )
         )
         assertTrue(FormatUtils.matchesCompanyCode("Cash My Gold (CMG)", code = "CMG"))
         assertTrue(FormatUtils.matchesCompanyCode("Jewell Exchange (JE)", code = "JE"))
@@ -355,12 +372,14 @@ class FirestoreRestCodecTest {
 
         val summary = SummaryReportCalculator.calculate(records, date, SummaryPeriod.DAILY)
         assertEquals(16, summary.totalCalls)
-        // Positive = Coin Buy (1) + Coin Sell (1) + Appointment (4) + Other Positive / Price asking (1) = 7
+        // Positive = Coin Buy (1) + Coin Sell (1) + Appointment (4) + Price Asking (1) = 7
         assertEquals(7, summary.positiveCalls)
+        assertEquals(1, summary.priceAskingCount)
         assertEquals(1, summary.coinBuyCount)
         assertEquals(1, summary.coinSellCount)
         assertEquals(4, summary.appointmentWillComeCount)
-        assertEquals(1, summary.otherPositiveCount)
+        assertEquals(0, summary.locationAskingCount)
+        assertEquals(0, summary.otherPositiveCount)
         // Negative = Long Distance (1) + Money Exchange (1) + Pawn (1) + Other [Testing report + Wrong] (2) = 5
         assertEquals(5, summary.negativeCalls)
         assertEquals(1, summary.longDistanceCount)
@@ -828,19 +847,19 @@ class FirestoreRestCodecTest {
         assertEquals(2, cmg.closedBusiness)
         assertEquals(1_200_000.0, cmg.dealVolumeLkr, 0.01)
 
-        val rnl = summary.companyBreakdowns.first { it.companyCode == "RNL" }
+        val rnl = summary.companyBreakdowns.first { it.companyCode == "RNLMLV" }
         assertEquals(1, rnl.totalCalls)
         assertEquals(1, rnl.enquiriesCalls)
         assertEquals(0, rnl.negativeCalls)
 
-        // Zero-activity companies are hidden automatically for day1 (only RNL had activity)
+        // Zero-activity companies are hidden automatically for day1 (only RNLMLV had activity)
         val summaryDay1 = SummaryReportCalculator.calculate(
             records = records,
             selectedDate = day1,
             period = SummaryPeriod.TODAY,
             configuredCompanies = configuredCompanies
         )
-        assertEquals(listOf("RNL"), summaryDay1.companyBreakdowns.map { it.companyCode })
+        assertEquals(listOf("RNLMLV"), summaryDay1.companyBreakdowns.map { it.companyCode })
         assertEquals(1, summaryDay1.gemCount)
         assertEquals(1, summaryDay1.enquiriesTotal)
         assertEquals(0, summaryDay1.negativeCalls)

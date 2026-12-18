@@ -367,6 +367,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             onSelectMode = { viewModel.selectAddMode(it) },
                             photoState = photoClosedState,
                             onPhotoSelected = { viewModel.onPhotoSelected(it) },
+                            onPrepareCameraUri = { viewModel.prepareCameraCaptureUri() },
+                            onCameraCaptureResult = { viewModel.handleCameraCaptureResult(it) },
                             onClearPhoto = { viewModel.clearSelectedPhoto() },
                             onExtractDetails = { viewModel.extractDetailsFromSelectedPhoto() },
                             onSavePhotoClosedBusiness = { cust, phone, comp, branch, itemType, details, wt, karat, ppg, total, txDate, notes, staff, onDone ->

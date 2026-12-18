@@ -46,7 +46,7 @@ class ExampleRobolectricTest {
       {
         "customerName": "ruwan jayasuriya",
         "phone": "0771234567",
-        "company": "CMG",
+        "company": "RNLMLV",
         "branch": "mount lavinia",
         "itemType": "Gold Jewellery",
         "jewelleryDetails": "22k chain and 2 bangles",
@@ -68,7 +68,7 @@ class ExampleRobolectricTest {
 
     assertEquals("Ruwan Jayasuriya", extracted.customerName)
     assertEquals("0771234567", extracted.phone)
-    assertEquals("Cash My Gold (CMG)", extracted.company)
+    assertEquals("Ran Lanka - Mount Lavinia (RNLMLV)", extracted.company)
     assertEquals("Mount Lavinia", extracted.branch)
     assertEquals("Gold Jewellery", extracted.itemType)
     assertEquals(16.5, extracted.weightGrams, 0.001)
@@ -78,5 +78,46 @@ class ExampleRobolectricTest {
     assertEquals("2026-12-18", extracted.transactionDate)
     assertEquals("Receipt #RL-441", extracted.notes)
     assertEquals("Nimal Perera", extracted.staffMember)
+  }
+
+  @Test
+  fun `photo deal extractor handles formatted currency strings, nulls, and friendly errors`() {
+    val wrappedJson = """
+      ```json
+      {
+        "customerName": "kasun silva",
+        "phone": "0712223334",
+        "weightGrams": "8.25g",
+        "pricePerGram": null,
+        "totalAmountLkr": "Rs. 210,500.50"
+      }
+      ```
+    """.trimIndent()
+
+    val parsed = PhotoDealExtractor.parseExtractedJson(
+      rawJson = wrappedJson,
+      availableCompanies = CrmWebSettings.DEFAULT_COMPANIES,
+      availableBranches = CrmWebSettings.SHOWROOM_BRANCHES
+    )
+    assertEquals("Kasun Silva", parsed.customerName)
+    assertEquals(8.25, parsed.weightGrams, 0.001)
+    assertEquals(0.0, parsed.pricePerGram, 0.001)
+    assertEquals(210500.50, parsed.totalAmountLkr, 0.01)
+
+    val appCheckMsg = PhotoDealExtractor.toUserFriendlyErrorMessage(
+      IllegalStateException("HTTP 403 Firebase App Check token invalid")
+    )
+    assertTrue(appCheckMsg.contains("App Check 403"))
+  }
+
+  @Test
+  fun `app check helper commits intent debug token synchronously`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val intent = android.content.Intent().apply {
+      putExtra("FIREBASE_APPCHECK_DEBUG_TOKEN", "test-debug-token-1234")
+    }
+    com.example.callcrm.ai.configureAppCheck(context, intent)
+    val meta = context.getSharedPreferences("callcrm_appcheck_meta", Context.MODE_PRIVATE)
+    assertTrue(meta.getBoolean("harness_debug_token_active", false))
   }
 }

@@ -591,12 +591,14 @@ fun SummaryScreen(
                 }
 
                 // =========================================================================
-                // SECTION 1: 🟢 Positive Calls Breakdown (Exact 4 categories, zero auto-hide)
+                // SECTION 1: 🟢 Positive Calls Breakdown (zero auto-hide)
                 // =========================================================================
                 val positiveItems = listOf(
+                    Triple("💰", "Price Asking", summary.priceAskingCount),
+                    Triple("📅", "Appointment / Will Come", summary.appointmentWillComeCount),
                     Triple("🪙", "Coin Buy", summary.coinBuyCount),
                     Triple("🪙", "Coin Sell", summary.coinSellCount),
-                    Triple("📅", "Appointment / Will Come", summary.appointmentWillComeCount),
+                    Triple("📍", "Location Asking", summary.locationAskingCount),
                     Triple("✨", "Other Positive", summary.otherPositiveCount)
                 ).filter { it.third > 0 }
                     .map { Triple(it.first, it.second, "${it.third}") }
@@ -609,7 +611,7 @@ fun SummaryScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SummarySectionHeader(
                             title = "🟢 Positive Calls Breakdown",
-                            subtitle = "Coin Buy • Coin Sell • Appointment / Will Come • Other Positive",
+                            subtitle = "Price Asking • Appointment • Coin Buy • Coin Sell • Positive",
                             badgeText = "Total: ${summary.positiveCalls}",
                             badgeColor = LuxuryEmerald
                         )

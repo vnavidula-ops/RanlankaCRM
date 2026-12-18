@@ -54,13 +54,8 @@ data class CrmWebSettings(
 ) {
     companion object {
         val DEFAULT_COMPANIES = listOf(
-            "Cash For Gold (C4G)",
-            "Cash My Gold (CMG)",
-            "Jewell Exchange (JE)",
-            "Ran Lanka - Nawala (RNLNWL)",
             "Ran Lanka - Mount Lavinia (RNLMLV)",
-            "Gold Brothers",
-            "3CX"
+            "Ran Lanka - Nawala (RNLNWL)"
         )
         val CALL_TYPES = listOf(
             "Positive / Price asking",
@@ -135,7 +130,10 @@ data class CrmWebSettings(
             "price asking",
             "price asking only",
             "positive",
-            "location asking"
+            "location asking",
+            "location_asking",
+            "gold juwellary buy",
+            "gold jewellery buy"
         )
 
         val ENQUIRY_CALL_TYPES = setOf(
@@ -271,12 +269,8 @@ data class CrmAccessControlConfig(
     companion object {
         const val DEFAULT_ADMIN_EMAIL = "admin@ranlankacrm.com"
         val DEFAULT_COMPANIES_CONFIG = listOf(
-            "Cash My Gold (CMG)",
-            "Ran Lanka – Mount Lavinia (RNL)",
-            "Ran Lanka - Nawala (RNLNWL)",
-            "Jewell Exchange (JE)",
-            "Cash For Gold (C4G)",
-            "3CX"
+            "Ran Lanka - Mount Lavinia (RNLMLV)",
+            "Ran Lanka - Nawala (RNLNWL)"
         )
     }
 }

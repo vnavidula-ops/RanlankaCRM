@@ -41,9 +41,11 @@ enum class SummaryPeriod(val label: String) {
 }
 
 enum class CallSummaryCategory {
+    PRICE_ASKING,
     COIN_BUY,
     COIN_SELL,
     APPOINTMENT_WILL_COME,
+    LOCATION_ASKING,
     OTHER_POSITIVE,
     LONG_DISTANCE,
     MONEY_EXCHANGE,
@@ -56,9 +58,11 @@ enum class CallSummaryCategory {
     DIAMOND;
 
     fun isPositive(): Boolean = when (this) {
+        PRICE_ASKING,
         COIN_BUY,
         COIN_SELL,
         APPOINTMENT_WILL_COME,
+        LOCATION_ASKING,
         OTHER_POSITIVE -> true
         else -> false
     }
@@ -120,10 +124,12 @@ data class DailySummaryData(
     val totalCalls: Int,
     val positiveCalls: Int,
     val negativeCalls: Int,
-    // Positive breakdown (exact 4 categories)
+    // Positive breakdown (zero-count auto-hide)
+    val priceAskingCount: Int = 0,
     val coinBuyCount: Int = 0,
     val coinSellCount: Int = 0,
     val appointmentWillComeCount: Int = 0,
+    val locationAskingCount: Int = 0,
     val otherPositiveCount: Int = 0,
     // Negative / Other breakdown (exact 4 categories)
     val longDistanceCount: Int = 0,
@@ -165,7 +171,7 @@ object SummaryReportCalculator {
             return when {
                 token in setOf("coin buy", "coin_buy", "buy coin", "coins buy") ->
                     CallSummaryCategory.COIN_BUY
-                token in setOf("coin sell", "coin_sell", "sell coin", "coins sell", "coin customer") ->
+                token in setOf("coin sell", "coin_sell", "sell coin", "coins sell", "coin customer", "coin cus") ->
                     CallSummaryCategory.COIN_SELL
                 token == "appointment" || token == "will come" || token == "positive / appointment" ->
                     CallSummaryCategory.APPOINTMENT_WILL_COME
@@ -173,10 +179,12 @@ object SummaryReportCalculator {
                     "positive / price asking",
                     "positive/price asking",
                     "price asking",
-                    "price asking only",
-                    "positive",
-                    "location asking"
+                    "price asking only"
                 ) || token.contains("price asking") ->
+                    CallSummaryCategory.PRICE_ASKING
+                token in setOf("location asking", "location_asking") ->
+                    CallSummaryCategory.LOCATION_ASKING
+                token in setOf("positive", "gold juwellary buy", "gold jewellery buy") ->
                     CallSummaryCategory.OTHER_POSITIVE
                 token in setOf(
                     "jewellery availability check",
@@ -373,10 +381,12 @@ object SummaryReportCalculator {
             !it.isWalkIn && inDateRange(effectiveRecordDate(it), startDate, endDate)
         }
 
-        // Exact 4 Positive categories
+        // Positive categories
+        var priceAskingCount = 0
         var coinBuyCount = 0
         var coinSellCount = 0
         var appointmentWillComeCount = 0
+        var locationAskingCount = 0
         var otherPositiveCount = 0
 
         // Exact 4 Negative / Other categories
@@ -394,9 +404,11 @@ object SummaryReportCalculator {
 
         for (call in callsForPeriod) {
             when (classifyCallCategory(call)) {
+                CallSummaryCategory.PRICE_ASKING -> priceAskingCount++
                 CallSummaryCategory.COIN_BUY -> coinBuyCount++
                 CallSummaryCategory.COIN_SELL -> coinSellCount++
                 CallSummaryCategory.APPOINTMENT_WILL_COME -> appointmentWillComeCount++
+                CallSummaryCategory.LOCATION_ASKING -> locationAskingCount++
                 CallSummaryCategory.OTHER_POSITIVE -> otherPositiveCount++
                 CallSummaryCategory.LONG_DISTANCE -> longDistanceCount++
                 CallSummaryCategory.MONEY_EXCHANGE -> moneyExCount++
@@ -410,9 +422,11 @@ object SummaryReportCalculator {
             }
         }
 
-        val positiveCalls = coinBuyCount +
+        val positiveCalls = priceAskingCount +
+            coinBuyCount +
             coinSellCount +
             appointmentWillComeCount +
+            locationAskingCount +
             otherPositiveCount
 
         val negativeCalls = longDistanceCount +
@@ -528,9 +542,11 @@ object SummaryReportCalculator {
             totalCalls = positiveCalls + negativeCalls + enquiriesTotal,
             positiveCalls = positiveCalls,
             negativeCalls = negativeCalls,
+            priceAskingCount = priceAskingCount,
             coinBuyCount = coinBuyCount,
             coinSellCount = coinSellCount,
             appointmentWillComeCount = appointmentWillComeCount,
+            locationAskingCount = locationAskingCount,
             otherPositiveCount = otherPositiveCount,
             longDistanceCount = longDistanceCount,
             moneyExCount = moneyExCount,
@@ -699,9 +715,11 @@ object SummaryReportCalculator {
             )
         }
         val positiveEntries = listOf(
+            "Price Asking" to summary.priceAskingCount,
+            "Appointment / Will Come" to summary.appointmentWillComeCount,
             "Coin Buy" to summary.coinBuyCount,
             "Coin Sell" to summary.coinSellCount,
-            "Appointment / Will Come" to summary.appointmentWillComeCount,
+            "Location Asking" to summary.locationAskingCount,
             "Other Positive" to summary.otherPositiveCount
         ).filter { it.second > 0 }
 
@@ -1077,11 +1095,13 @@ object SummaryPdfExporter {
             }
         }
 
-        // 1. Positive Calls Breakdown (Exact 4 categories; auto-hide zero counts)
+        // 1. Positive Calls Breakdown (auto-hide zero counts)
         val positiveBoxes = listOf(
+            Triple("💰 Price Asking", "${summary.priceAskingCount}", emerald),
+            Triple("📅 Appt / Will Come", "${summary.appointmentWillComeCount}", emerald),
             Triple("🪙 Coin Buy", "${summary.coinBuyCount}", emerald),
             Triple("🪙 Coin Sell", "${summary.coinSellCount}", emerald),
-            Triple("📅 Appt / Will Come", "${summary.appointmentWillComeCount}", emerald),
+            Triple("📍 Location Asking", "${summary.locationAskingCount}", emerald),
             Triple("✨ Other Positive", "${summary.otherPositiveCount}", emerald)
         ).filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true }
 

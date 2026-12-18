@@ -1,10 +1,14 @@
 package com.example.callcrm.ui
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import com.example.BuildConfig
 import com.example.callcrm.CallCrmApplication
 import com.example.callcrm.ai.ExtractedClosedDeal
@@ -1247,7 +1251,39 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun onPhotoSelected(uri: Uri) {
+    fun prepareCameraCaptureUri(): Uri {
+        val dir = java.io.File(app.cacheDir, "camera_captures").apply { mkdirs() }
+        val file = java.io.File(dir, "slip_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+        val prefs = app.getSharedPreferences("callcrm_camera_state", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("pending_uri", uri.toString())
+            .putString("pending_path", file.absolutePath)
+            .commit()
+        return uri
+    }
+
+    fun handleCameraCaptureResult(success: Boolean) {
+        val prefs = app.getSharedPreferences("callcrm_camera_state", Context.MODE_PRIVATE)
+        val uriString = prefs.getString("pending_uri", null)
+        val filePath = prefs.getString("pending_path", null)
+        prefs.edit().remove("pending_uri").remove("pending_path").apply()
+
+        val uri = uriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        val hasCapturedBytes = !filePath.isNullOrBlank() &&
+            java.io.File(filePath).let { it.exists() && it.length() > 1024L }
+
+        if (uri != null && (success || hasCapturedBytes)) {
+            onPhotoSelected(uri, autoExtract = true)
+        } else if (success) {
+            _photoClosedState.value = _photoClosedState.value.copy(
+                isPreparingPhoto = false,
+                photoError = "Camera returned without a readable photo file. Please try Take Photo or Upload Image."
+            )
+        }
+    }
+
+    fun onPhotoSelected(uri: Uri, autoExtract: Boolean = true) {
         extractJob?.cancel()
         viewModelScope.launch {
             _photoClosedState.value = PhotoClosedUiState(
@@ -1265,12 +1301,19 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     isPreparingPhoto = false,
                     extractionState = ExtractionUiState.Idle
                 )
+                if (autoExtract) {
+                    extractDetailsFromSelectedPhoto()
+                }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.e("CallCrmViewModel", "Failed to prepare selected photo", err)
+                val msg = err.message ?: "Unable to open image"
                 _photoClosedState.value = PhotoClosedUiState(
                     selectedPhotoUri = uri,
                     isPreparingPhoto = false,
-                    photoError = err.message ?: "Unable to open image"
+                    photoError = msg
                 )
+                _snackbarEvents.tryEmit(msg)
             }
         }
     }
@@ -1299,23 +1342,24 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 .ifEmpty { state.settings.companies }
             val branches = state.settings.branches.ifEmpty { listOf("Nawala", "Mount Lavinia") }
 
-            val res = runCatching {
-                PhotoDealExtractor.extractFromBitmap(
-                    bitmap = prepared.bitmap,
+            try {
+                val extracted = PhotoDealExtractor.extractFromPreparedPhoto(
+                    prepared = prepared,
                     availableCompanies = roleCompanies,
                     availableBranches = branches
                 )
-            }
-            res.onSuccess { extracted ->
                 _photoClosedState.value = _photoClosedState.value.copy(
                     extractionState = ExtractionUiState.Success(extracted)
                 )
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Exception) {
+                Log.e("CallCrmViewModel", "AI extraction failed for photo", err)
+                val friendly = PhotoDealExtractor.toUserFriendlyErrorMessage(err)
                 _photoClosedState.value = _photoClosedState.value.copy(
-                    extractionState = ExtractionUiState.Error(
-                        err.message ?: "Unable to extract text from photo. You can still review and enter fields manually."
-                    )
+                    extractionState = ExtractionUiState.Error(friendly)
                 )
+                _snackbarEvents.tryEmit(friendly)
             }
         }
     }

@@ -209,12 +209,53 @@ object FormatUtils {
         }
     }
 
-    val REPORT_COMPANY_CODES = listOf("CMG", "JE", "RNLMLV", "RNLNWL", "C4G", "3CX")
+    val REPORT_COMPANY_CODES = listOf("RNLMLV", "RNLNWL")
+
+    private val LEGACY_EXTERNAL_COMPANY_CODES = setOf("CMG", "JE", "C4G", "3CX", "GOLD BROTHERS")
+
+    fun normalizeRanLankaCompanyList(
+        rawCompanies: List<String>,
+        fallbackToDefaults: Boolean = true
+    ): List<String> {
+        val mapped = rawCompanies.mapNotNull { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return@mapNotNull null
+            val code = extractCompanyCode(trimmed)
+            val lower = trimmed.lowercase()
+            when {
+                code in LEGACY_EXTERNAL_COMPANY_CODES -> null
+                code == "RNLMLV" || (lower.contains("ran lanka") && (lower.contains("mount") || lower.contains("mlv"))) ->
+                    "Ran Lanka - Mount Lavinia (RNLMLV)"
+                code == "RNLNWL" || (lower.contains("ran lanka") && (lower.contains("nawala") || lower.contains("nwl"))) ->
+                    "Ran Lanka - Nawala (RNLNWL)"
+                code == "RNL" || lower.contains("ran lanka") || lower.contains("ranlanka") ->
+                    "Ran Lanka - Mount Lavinia (RNLMLV)"
+                else -> trimmed
+            }
+        }.distinct()
+        return if (mapped.isEmpty() && fallbackToDefaults) {
+            listOf(
+                "Ran Lanka - Mount Lavinia (RNLMLV)",
+                "Ran Lanka - Nawala (RNLNWL)"
+            )
+        } else {
+            mapped
+        }
+    }
 
     fun extractCompanyCode(companyDisplay: String): String {
         val parenMatch = Regex("""\(([A-Za-z0-9]+)\)""").find(companyDisplay)
         if (parenMatch != null) {
-            return parenMatch.groupValues[1].uppercase()
+            val code = parenMatch.groupValues[1].uppercase()
+            if (code == "RNL") {
+                val lower = companyDisplay.trim().lowercase()
+                return when {
+                    lower.contains("nawala") || lower.contains("nwl") -> "RNLNWL"
+                    lower.contains("mount") || lower.contains("mlv") -> "RNLMLV"
+                    else -> "RNL"
+                }
+            }
+            return code
         }
         val lower = companyDisplay.trim().lowercase()
         return when {
@@ -281,7 +322,7 @@ object FormatUtils {
                 !loc.contains("nawala") && !c.contains("rnlnwl")
             "RNLMLV" -> c.contains("rnlmlv") ||
                 ((c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)")) &&
-                    (loc.contains("mount") || loc.contains("mlv")))
+                    (loc.contains("mount") || loc.contains("mlv") || (!loc.contains("nawala") && !loc.contains("nwl") && !c.contains("rnlnwl"))))
             "RNLNWL" -> c.contains("rnlnwl") ||
                 ((c.contains("ran lanka") || c.contains("ranlanka") || Regex("""\brnl\b""").containsMatchIn(c) || c.contains("(rnl)")) &&
                     (loc.contains("nawala") || loc.contains("nwl")))

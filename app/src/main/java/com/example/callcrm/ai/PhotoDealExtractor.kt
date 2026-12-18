@@ -26,6 +26,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -84,7 +85,7 @@ object PhotoDealExtractor {
         properties = mapOf(
             "customerName" to Schema.string(description = "Full name of the customer if written on slip/document, or empty string if absent"),
             "phone" to Schema.string(description = "Sri Lankan or international phone number of customer if present, or empty string"),
-            "company" to Schema.string(description = "Company name such as Cash My Gold (CMG), Ran Lanka – Mount Lavinia (RNL), Ran Lanka - Nawala (RNLNWL), etc., or empty string"),
+            "company" to Schema.string(description = "Company name: Ran Lanka - Mount Lavinia (RNLMLV) or Ran Lanka - Nawala (RNLNWL), or empty string"),
             "branch" to Schema.string(description = "Branch or showroom name e.g. Nawala or Mount Lavinia, or empty string"),
             "itemType" to Schema.string(description = "Item category e.g. Gold Jewellery, Broken Jewellery, Gold Coin, Silver, Watch, Diamond, Gem"),
             "jewelleryDetails" to Schema.string(description = "Description of items e.g. 22K necklace, 2 bangles, ring, sovereign coin"),
@@ -206,6 +207,25 @@ object PhotoDealExtractor {
             )
         }
 
+    suspend fun extractFromPreparedPhoto(
+        prepared: PreparedSlipPhoto,
+        availableCompanies: List<String>,
+        availableBranches: List<String>
+    ): ExtractedClosedDeal {
+        val safeBitmap = if (!prepared.bitmap.isRecycled) {
+            prepared.bitmap
+        } else {
+            withContext(Dispatchers.IO) {
+                BitmapFactory.decodeByteArray(prepared.jpegBytes, 0, prepared.jpegBytes.size)
+            } ?: throw IllegalStateException("Photo bitmap expired. Please retake or re-upload the image.")
+        }
+        return extractFromBitmap(
+            bitmap = safeBitmap,
+            availableCompanies = availableCompanies,
+            availableBranches = availableBranches
+        )
+    }
+
     suspend fun extractFromBitmap(
         bitmap: Bitmap,
         availableCompanies: List<String>,
@@ -214,13 +234,13 @@ object PhotoDealExtractor {
         val companyList = availableCompanies.joinToString(", ")
         val branchList = availableBranches.joinToString(", ")
         val promptText = """
-            You are extracting structured gold & jewellery transaction data for Ran Lanka Gem & Jewellery (Pvt) Ltd. and affiliated brands (Cash My Gold / Jewell Exchange / Cash For Gold) in Sri Lanka.
+            You are extracting structured gold & jewellery transaction data for Ran Lanka Gem & Jewellery (Pvt) Ltd. in Sri Lanka.
             Carefully examine this photo of a printed receipt, handwritten customer slip, weighing note, valuation card, or jewellery bill.
             Known companies: $companyList
             Known branches: $branchList
             Rules:
             - Extract only values clearly readable or strongly implied in the photo. Leave unknown string fields empty ("") and unknown numbers as 0.
-            - Match company and branch to the closest known option when visible on headers/stamps (e.g. CMG -> Cash My Gold (CMG), RNL -> Ran Lanka – Mount Lavinia (RNL), Nawala / Mount Lavinia).
+            - Match company and branch to the closest known option when visible on headers/stamps (e.g. Mount Lavinia / RNLMLV -> Ran Lanka - Mount Lavinia (RNLMLV), Nawala / RNLNWL -> Ran Lanka - Nawala (RNLNWL)).
             - Format transactionDate strictly as YYYY-MM-DD if visible (e.g. 18/12/2026 -> 2026-12-18).
             - For numbers (weightGrams, pricePerGram, totalAmountLkr), strip currency text like Rs. or LKR and commas.
             - Put invoice/slip serial numbers, NIC numbers, or handwritten remarks into notes.
@@ -258,7 +278,17 @@ object PhotoDealExtractor {
         availableCompanies: List<String>,
         availableBranches: List<String>
     ): ExtractedClosedDeal {
-        val json = JSONObject(rawJson)
+        val json = try {
+            JSONObject(rawJson)
+        } catch (e: JSONException) {
+            val start = rawJson.indexOf('{')
+            val end = rawJson.lastIndexOf('}')
+            if (start >= 0 && end > start) {
+                JSONObject(rawJson.substring(start, end + 1))
+            } else {
+                throw e
+            }
+        }
         val rawCompany = json.optString("company", "").trim()
         val matchedCompany = if (rawCompany.isBlank()) {
             ""
@@ -289,14 +319,48 @@ object PhotoDealExtractor {
             branch = matchedBranch,
             itemType = json.optString("itemType", "").trim(),
             jewelleryDetails = FormatUtils.capitalizeFirst(json.optString("jewelleryDetails", "").trim()),
-            weightGrams = json.optDouble("weightGrams", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            weightGrams = optSafeDouble(json, "weightGrams"),
             purityKarat = json.optString("purityKarat", "").trim(),
-            pricePerGram = json.optDouble("pricePerGram", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-            totalAmountLkr = json.optDouble("totalAmountLkr", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            pricePerGram = optSafeDouble(json, "pricePerGram"),
+            totalAmountLkr = optSafeDouble(json, "totalAmountLkr"),
             transactionDate = isoDate,
             notes = FormatUtils.capitalizeFirst(json.optString("notes", "").trim()),
             staffMember = FormatUtils.capitalizeWordsStart(json.optString("staffMember", "").trim())
         )
+    }
+
+    private fun optSafeDouble(json: JSONObject, key: String): Double {
+        if (json.isNull(key)) return 0.0
+        val raw = json.opt(key) ?: return 0.0
+        val parsed = when (raw) {
+            is Number -> raw.toDouble()
+            is String -> {
+                val numericToken = Regex("(\\d[\\d,]*(?:\\.\\d+)?)")
+                    .find(raw)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.replace(",", "")
+                numericToken?.toDoubleOrNull() ?: 0.0
+            }
+            else -> 0.0
+        }
+        return parsed.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    }
+
+    fun toUserFriendlyErrorMessage(err: Throwable): String {
+        if (err is TimeoutCancellationException) {
+            return "AI extraction timed out. Check your internet connection and tap Retry Extract Details."
+        }
+        val rawMsg = err.message.orEmpty()
+        val lower = rawMsg.lowercase()
+        return when {
+            "app check" in lower || "403" in lower ->
+                "AI verification failed (App Check 403). Update the APK or check Google Play Services & internet, then retry."
+            "quota" in lower || "429" in lower || "503" in lower || "overloaded" in lower ->
+                "AI service is busy right now. Wait a moment and tap Retry Extract Details."
+            rawMsg.isNotBlank() -> rawMsg
+            else -> "Unable to extract text from photo. You can still review and enter fields manually."
+        }
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {

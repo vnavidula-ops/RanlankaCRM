@@ -76,6 +76,8 @@ fun AddScreen(
     onSelectMode: (Int) -> Unit = {},
     photoState: PhotoClosedUiState = PhotoClosedUiState(),
     onPhotoSelected: (Uri) -> Unit = {},
+    onPrepareCameraUri: () -> Uri = { Uri.EMPTY },
+    onCameraCaptureResult: (Boolean) -> Unit = {},
     onClearPhoto: () -> Unit = {},
     onExtractDetails: () -> Unit = {},
     onSavePhotoClosedBusiness: (
@@ -189,6 +191,8 @@ fun AddScreen(
                     accessControl = accessControl,
                     authSession = authSession,
                     onPhotoSelected = onPhotoSelected,
+                    onPrepareCameraUri = onPrepareCameraUri,
+                    onCameraCaptureResult = onCameraCaptureResult,
                     onClearPhoto = onClearPhoto,
                     onExtractDetails = onExtractDetails,
                     onSaveClosedBusiness = onSavePhotoClosedBusiness

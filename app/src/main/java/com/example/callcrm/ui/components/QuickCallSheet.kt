@@ -1555,7 +1555,9 @@ fun RecordEditDialog(
                 DropdownSelector(
                     label = "Company",
                     selected = company,
-                    options = (webSettings.companies + listOf("Ranlanka")).distinct(),
+                    options = (webSettings.companies + listOf(record.company))
+                        .filter { it.isNotBlank() }
+                        .distinct(),
                     onSelect = { company = it }
                 )
                 DropdownSelector(
