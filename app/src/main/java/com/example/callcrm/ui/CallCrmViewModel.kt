@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.callcrm.CallCrmApplication
 import com.example.callcrm.call.CallCaptureBus
+import com.example.callcrm.call.CallerIdSuggestionBus
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.data.SaveOutcome
@@ -16,6 +17,7 @@ import com.example.callcrm.model.CrmSharedState
 import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.model.MemberNumber
 import com.example.callcrm.model.SyncStatusState
+import com.example.callcrm.model.VoipCallLogEntry
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.service.CallMonitorService
 import com.example.callcrm.ui.theme.ThemeMode
@@ -37,6 +39,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 enum class MainTab(val route: String, val label: String) {
@@ -58,6 +62,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsState())
     private val callerIdCache: StateFlow<Map<String, String>> = repository.preferences.callerIdCacheFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    private val voipCalls: StateFlow<List<VoipCallLogEntry>> = repository.preferences.voipCallsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val pendingCapturedCall: StateFlow<CapturedCall?> = CallCaptureBus.pendingCapturedCall
     val requestedTab: StateFlow<String?> = CallCaptureBus.requestedTab
@@ -92,6 +98,9 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private val _rescheduleTarget = MutableStateFlow<CrmRecord?>(null)
     val rescheduleTarget: StateFlow<CrmRecord?> = _rescheduleTarget.asStateFlow()
 
+    private val _followUpOutcomeTarget = MutableStateFlow<CrmRecord?>(null)
+    val followUpOutcomeTarget: StateFlow<CrmRecord?> = _followUpOutcomeTarget.asStateFlow()
+
     private val _editTarget = MutableStateFlow<CrmRecord?>(null)
     val editTarget: StateFlow<CrmRecord?> = _editTarget.asStateFlow()
 
@@ -101,19 +110,34 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private val _showUpdateDialog = MutableStateFlow(false)
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
+    private val saveCallMutex = Mutex()
+    @Volatile
+    private var lastSavedSignature: String = ""
+    @Volatile
+    private var lastSavedAtMillis: Long = 0L
+    @Volatile
+    private var lastSavedRecord: CrmRecord? = null
+
     private var hasAutoCheckedUpdates = false
     private var pollingJob: Job? = null
 
     init {
         viewModelScope.launch {
-            combine(sharedState, settings, callerIdCache) { state, cfg, suggested ->
-                QuadCallLogInputs(state.records, cfg.showAllCallLogs, cfg.memberNumbers, suggested)
+            combine(
+                sharedState,
+                settings,
+                callerIdCache,
+                voipCalls,
+                CallerIdSuggestionBus.updates
+            ) { state, cfg, suggested, voips, _ ->
+                CallLogInputs(state.records, cfg.showAllCallLogs, cfg.memberNumbers, suggested, voips)
             }.collect { input ->
                 refreshDeviceCallLog(
                     records = input.records,
                     showAllLogs = input.showAll,
                     memberNumbers = input.members,
-                    suggestedCallerNames = input.suggested
+                    suggestedCallerNames = input.suggested,
+                    voipEntries = input.voips
                 )
             }
         }
@@ -147,7 +171,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 records = sharedState.value.records,
                 showAllLogs = cfg.showAllCallLogs,
                 memberNumbers = cfg.memberNumbers,
-                suggestedCallerNames = callerIdCache.value
+                suggestedCallerNames = callerIdCache.value,
+                voipEntries = voipCalls.value
             )
             if (cfg.autoSyncEnabled) {
                 repository.syncNow()
@@ -199,7 +224,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 records = sharedState.value.records,
                 showAllLogs = cfg.showAllCallLogs,
                 memberNumbers = cfg.memberNumbers,
-                suggestedCallerNames = callerIdCache.value
+                suggestedCallerNames = callerIdCache.value,
+                voipEntries = voipCalls.value
             )
             _isRefreshing.value = false
             if (showToast) {
@@ -217,7 +243,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         records: List<CrmRecord> = sharedState.value.records,
         showAllLogs: Boolean = settings.value.showAllCallLogs,
         memberNumbers: List<MemberNumber> = settings.value.memberNumbers,
-        suggestedCallerNames: Map<String, String> = callerIdCache.value
+        suggestedCallerNames: Map<String, String> = callerIdCache.value,
+        voipEntries: List<VoipCallLogEntry> = voipCalls.value
     ) {
         viewModelScope.launch {
             val entries = withContext(Dispatchers.IO) {
@@ -226,7 +253,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     crmRecords = records,
                     showAllLogs = showAllLogs,
                     memberNumbers = memberNumbers,
-                    suggestedCallerNames = suggestedCallerNames
+                    suggestedCallerNames = suggestedCallerNames,
+                    voipCalls = voipEntries
                 )
             }
             _recentCalls.value = entries
@@ -243,10 +271,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 direction = entry.direction, // LAST call direction
                 callDate = entry.callDate,
                 time = entry.time,
-                callDuration = entry.durationText, // LONGEST call duration
+                callDuration = entry.durationText, // TODAY'S TOTAL duration
                 simSlot = entry.simSlot,
                 simCompanyHint = entry.simCompanyHint,
-                source = if (entry.name.isNotBlank()) "phone_contact" else "android"
+                source = if (entry.name.isNotBlank()) "phone_contact" else "android",
+                callSource = entry.callSource,
+                calls = entry.calls
             )
         )
     }
@@ -275,45 +305,136 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         onComplete: (SaveOutcome, CrmRecord) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val isClosed = status.equals("Closed", true) ||
-                status.equals("Business Closed", true) ||
-                status.equals("Closed Business", true)
-            val isCancelled = status.equals("Cancelled", true) ||
-                status.equals("Appointment Cancelled", true)
+            saveCallMutex.withLock {
+                val effectiveCallDate = callDate.ifBlank { FormatUtils.todayDate() }
+                val effectiveTime = time.ifBlank { FormatUtils.currentTimeHm() }
+                val cleanName = FormatUtils.capitalizeWordsStart(customerName.trim())
+                val cleanPhone = phone.trim()
+                val cleanCompany = FormatUtils.capitalizeFirst(company.trim())
+                val cleanLocation = FormatUtils.capitalizeWordsStart(location.trim())
+                val cleanBranch = FormatUtils.normalizeShowroom(branch).ifBlank { branch.trim() }
+                val cleanNote = FormatUtils.capitalizeFirst(note.trim())
+                val cleanCustom = customValues.filterValues { it.isNotBlank() }
 
-            val cleanBranch = FormatUtils.normalizeShowroom(branch).ifBlank { branch.trim() }
-            val record = CrmRecord(
-                id = FormatUtils.generateRecordId(),
-                callDate = callDate.ifBlank { FormatUtils.todayDate() },
-                time = time.ifBlank { FormatUtils.currentTimeHm() },
-                company = FormatUtils.capitalizeFirst(company.trim()),
-                customerName = FormatUtils.capitalizeWordsStart(customerName.trim()),
-                phone = phone.trim(),
-                location = FormatUtils.capitalizeWordsStart(location.trim()),
-                callType = callType,
-                status = status.ifBlank { callType.ifBlank { "Logged" } },
-                branch = cleanBranch,
-                showroom = if (cleanBranch.equals("Nawala", true) || cleanBranch.equals("Mount Lavinia", true)) {
+                val signature = "${FormatUtils.normalizePhoneKey(cleanPhone)}|${cleanName.lowercase()}|$effectiveCallDate"
+                val now = System.currentTimeMillis()
+                val cachedSameTap = lastSavedRecord
+                if (signature == lastSavedSignature &&
+                    cachedSameTap != null &&
+                    (now - lastSavedAtMillis) <= 5_000L
+                ) {
+                    _snackbarEvents.tryEmit("Already saved today (duplicate prevented)")
+                    onComplete(SaveOutcome.SYNCED, cachedSameTap)
+                    return@withLock
+                }
+
+                val isClosed = status.equals("Closed", true) ||
+                    status.equals("Business Closed", true) ||
+                    status.equals("Closed Business", true)
+                val isCancelled = status.equals("Cancelled", true) ||
+                    status.equals("Appointment Cancelled", true)
+                val resolvedShowroom = if (cleanBranch.equals("Nawala", true) || cleanBranch.equals("Mount Lavinia", true)) {
                     cleanBranch
                 } else {
                     ""
-                },
-                apptDate = apptDate.trim(),
-                apptTime = apptTime.trim(),
-                callDuration = callDuration.trim(),
-                note = FormatUtils.capitalizeFirst(note.trim()),
-                detailsShared = detailsShared,
-                followUpDone = isClosed || isCancelled,
-                isWalkIn = false,
-                cancelled = isCancelled,
-                createdById = "android_app",
-                createdByName = "Android App",
-                source = source,
-                customValues = customValues.filterValues { it.isNotBlank() }
-            )
-            val outcome = repository.addRecord(record)
-            emitOutcomeSnackbar(outcome)
-            onComplete(outcome, record)
+                }
+                val resolvedStatus = status.ifBlank { callType.ifBlank { "Logged" } }
+
+                val existingToday = CrmRepository.findSameDayDuplicateRecord(
+                    records = sharedState.value.records,
+                    phone = cleanPhone,
+                    customerName = cleanName,
+                    callDate = effectiveCallDate
+                )
+
+                if (existingToday != null) {
+                    val mergedNote = cleanNote.ifBlank { existingToday.note }
+                    val overlay = mutableMapOf<String, Any?>(
+                        "callDate" to effectiveCallDate,
+                        "time" to effectiveTime,
+                        "company" to cleanCompany.ifBlank { existingToday.company },
+                        "customerName" to cleanName.ifBlank { existingToday.customerName },
+                        "phone" to cleanPhone.ifBlank { existingToday.phone },
+                        "location" to cleanLocation.ifBlank { existingToday.location },
+                        "callType" to callType.ifBlank { existingToday.callType },
+                        "status" to resolvedStatus,
+                        "branch" to cleanBranch.ifBlank { existingToday.branch },
+                        "apptDate" to apptDate.trim().ifBlank { existingToday.apptDate },
+                        "apptTime" to apptTime.trim().ifBlank { existingToday.apptTime },
+                        "callDuration" to callDuration.trim().ifBlank { existingToday.callDuration },
+                        "note" to mergedNote,
+                        "detailsShared" to (detailsShared || existingToday.detailsShared),
+                        "followUpDone" to (isClosed || isCancelled),
+                        "cancelled" to isCancelled
+                    )
+                    if (resolvedShowroom.isNotBlank()) {
+                        overlay["showroom"] = resolvedShowroom
+                    }
+                    val updatedRec = existingToday.copy(
+                        callDate = effectiveCallDate,
+                        time = effectiveTime,
+                        company = cleanCompany.ifBlank { existingToday.company },
+                        customerName = cleanName.ifBlank { existingToday.customerName },
+                        phone = cleanPhone.ifBlank { existingToday.phone },
+                        location = cleanLocation.ifBlank { existingToday.location },
+                        callType = callType.ifBlank { existingToday.callType },
+                        status = resolvedStatus,
+                        branch = cleanBranch.ifBlank { existingToday.branch },
+                        showroom = resolvedShowroom.ifBlank { existingToday.showroom },
+                        apptDate = apptDate.trim().ifBlank { existingToday.apptDate },
+                        apptTime = apptTime.trim().ifBlank { existingToday.apptTime },
+                        callDuration = callDuration.trim().ifBlank { existingToday.callDuration },
+                        note = mergedNote,
+                        detailsShared = detailsShared || existingToday.detailsShared,
+                        followUpDone = isClosed || isCancelled,
+                        cancelled = isCancelled,
+                        customValues = existingToday.customValues + cleanCustom
+                    )
+                    val outcome = repository.updateRecordFields(
+                        recordId = existingToday.id,
+                        overlayFields = overlay,
+                        customValuesOverlay = cleanCustom
+                    )
+                    lastSavedSignature = signature
+                    lastSavedAtMillis = now
+                    lastSavedRecord = updatedRec
+                    emitOutcomeSnackbar(outcome, customSyncMsg = "Updated today's existing record (duplicate prevented)")
+                    onComplete(outcome, updatedRec)
+                    return@withLock
+                }
+
+                val record = CrmRecord(
+                    id = FormatUtils.generateRecordId(),
+                    callDate = effectiveCallDate,
+                    time = effectiveTime,
+                    company = cleanCompany,
+                    customerName = cleanName,
+                    phone = cleanPhone,
+                    location = cleanLocation,
+                    callType = callType,
+                    status = resolvedStatus,
+                    branch = cleanBranch,
+                    showroom = resolvedShowroom,
+                    apptDate = apptDate.trim(),
+                    apptTime = apptTime.trim(),
+                    callDuration = callDuration.trim(),
+                    note = cleanNote,
+                    detailsShared = detailsShared,
+                    followUpDone = isClosed || isCancelled,
+                    isWalkIn = false,
+                    cancelled = isCancelled,
+                    createdById = "android_app",
+                    createdByName = "Android App",
+                    source = source,
+                    customValues = cleanCustom
+                )
+                val outcome = repository.addRecord(record)
+                lastSavedSignature = signature
+                lastSavedAtMillis = now
+                lastSavedRecord = record
+                emitOutcomeSnackbar(outcome)
+                onComplete(outcome, record)
+            }
         }
     }
 
@@ -459,6 +580,129 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             )
             _rescheduleTarget.value = null
             emitOutcomeSnackbar(outcome, customSyncMsg = "Rescheduled to $newDate")
+        }
+    }
+
+    fun openFollowUpOutcomeDialog(record: CrmRecord) {
+        _followUpOutcomeTarget.value = record
+    }
+
+    fun dismissFollowUpOutcomeDialog() {
+        _followUpOutcomeTarget.value = null
+    }
+
+    fun submitFollowUpAsAppointment(
+        record: CrmRecord,
+        mode: String,
+        branch: String,
+        date: String,
+        time: String,
+        note: String
+    ) {
+        viewModelScope.launch {
+            val cleanBranch = FormatUtils.normalizeShowroom(branch).ifBlank { branch.trim() }
+            val cleanNote = FormatUtils.capitalizeFirst(note.trim())
+            val overlay = mutableMapOf<String, Any?>(
+                "callType" to "Appointment",
+                "status" to mode,
+                "branch" to cleanBranch,
+                "apptDate" to date.trim(),
+                "apptTime" to time.trim(),
+                "followUpDone" to false,
+                "cancelled" to false
+            )
+            if (cleanBranch.equals("Nawala", true) || cleanBranch.equals("Mount Lavinia", true)) {
+                overlay["showroom"] = cleanBranch
+            }
+            if (cleanNote.isNotBlank()) {
+                overlay["note"] = cleanNote
+            }
+            val outcome = repository.updateRecordFields(
+                recordId = record.id,
+                overlayFields = overlay,
+                customValuesOverlay = mapOf(
+                    "followUpOutcome" to mode,
+                    "manualFollowUp" to "false"
+                )
+            )
+            _followUpOutcomeTarget.value = null
+            emitOutcomeSnackbar(outcome, customSyncMsg = "Scheduled $mode for ${date.trim()}")
+        }
+    }
+
+    fun submitFollowUpNotInterested(record: CrmRecord, note: String) {
+        viewModelScope.launch {
+            val cleanReason = FormatUtils.capitalizeFirst(note.trim().ifBlank { "Customer Not Interested" })
+            val outcome = repository.updateRecordFields(
+                recordId = record.id,
+                overlayFields = mapOf(
+                    "status" to "Not Interested",
+                    "cancelled" to true,
+                    "cancelReason" to cleanReason,
+                    "followUpDone" to true
+                ),
+                customValuesOverlay = mapOf(
+                    "followUpOutcome" to "Not Interested",
+                    "followUpOutcomeNote" to cleanReason,
+                    "outcomeDate" to FormatUtils.todayDate(),
+                    "manualFollowUp" to "false"
+                )
+            )
+            _followUpOutcomeTarget.value = null
+            emitOutcomeSnackbar(outcome, customSyncMsg = "Completed: Not Interested")
+        }
+    }
+
+    fun submitFollowUpNoAnswer(
+        record: CrmRecord,
+        needFollowBack: Boolean,
+        followBackDate: String,
+        note: String
+    ) {
+        viewModelScope.launch {
+            val cleanNote = FormatUtils.capitalizeFirst(note.trim())
+            if (needFollowBack) {
+                val targetDate = followBackDate.trim().ifBlank { FormatUtils.tomorrowDate() }
+                val overlay = mutableMapOf<String, Any?>(
+                    "status" to "Follow-Up",
+                    "apptDate" to targetDate,
+                    "followUpDone" to false,
+                    "cancelled" to false
+                )
+                if (cleanNote.isNotBlank()) {
+                    overlay["note"] = cleanNote
+                }
+                val outcome = repository.updateRecordFields(
+                    recordId = record.id,
+                    overlayFields = overlay,
+                    customValuesOverlay = mapOf(
+                        "manualFollowUp" to "true",
+                        "followUpOutcome" to "No Answer - Follow-Back",
+                        "outcomeDate" to FormatUtils.todayDate()
+                    )
+                )
+                _followUpOutcomeTarget.value = null
+                emitOutcomeSnackbar(outcome, customSyncMsg = "Follow-back scheduled for $targetDate")
+            } else {
+                val reason = cleanNote.ifBlank { "No Answer - Completed" }
+                val outcome = repository.updateRecordFields(
+                    recordId = record.id,
+                    overlayFields = mapOf(
+                        "status" to "No Answer - Completed",
+                        "cancelled" to true,
+                        "cancelReason" to reason,
+                        "followUpDone" to true
+                    ),
+                    customValuesOverlay = mapOf(
+                        "followUpOutcome" to "Not Visited / Not Answer",
+                        "followUpOutcomeNote" to reason,
+                        "outcomeDate" to FormatUtils.todayDate(),
+                        "manualFollowUp" to "false"
+                    )
+                )
+                _followUpOutcomeTarget.value = null
+                emitOutcomeSnackbar(outcome, customSyncMsg = "Completed: No Answer (finished)")
+            }
         }
     }
 
@@ -825,10 +1069,11 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         _snackbarEvents.tryEmit(msg)
     }
 
-    private data class QuadCallLogInputs(
+    private data class CallLogInputs(
         val records: List<CrmRecord>,
         val showAll: Boolean,
         val members: List<MemberNumber>,
-        val suggested: Map<String, String>
+        val suggested: Map<String, String>,
+        val voips: List<VoipCallLogEntry>
     )
 }

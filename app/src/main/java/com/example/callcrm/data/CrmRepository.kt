@@ -299,6 +299,8 @@ class CrmRepository(private val context: Context) {
             r = when (k) {
                 "status" -> r.copy(status = v as? String ?: r.status)
                 "callType" -> r.copy(callType = v as? String ?: r.callType)
+                "callDate" -> r.copy(callDate = v as? String ?: r.callDate)
+                "time" -> r.copy(time = v as? String ?: r.time)
                 "note" -> r.copy(note = v as? String ?: r.note)
                 "followUpDone" -> r.copy(followUpDone = v as? Boolean ?: r.followUpDone)
                 "detailsShared" -> r.copy(detailsShared = v as? Boolean ?: r.detailsShared)
@@ -375,6 +377,27 @@ class CrmRepository(private val context: Context) {
             )
         }
 
+        fun findSameDayDuplicateRecord(
+            records: List<CrmRecord>,
+            phone: String,
+            customerName: String,
+            callDate: String = FormatUtils.todayDate()
+        ): CrmRecord? {
+            val targetDate = callDate.trim().take(10).ifBlank { FormatUtils.todayDate() }
+            val phoneKey = FormatUtils.normalizePhoneKey(phone)
+            val cleanName = customerName.trim()
+
+            return records.firstOrNull { rec ->
+                if (rec.isWalkIn || rec.isClosedBusiness()) return@firstOrNull false
+                if (rec.callDate.trim().take(10) != targetDate) return@firstOrNull false
+                when {
+                    phoneKey.length >= 7 -> FormatUtils.normalizePhoneKey(rec.phone) == phoneKey
+                    cleanName.isNotBlank() -> rec.customerName.trim().equals(cleanName, ignoreCase = true)
+                    else -> false
+                }
+            }
+        }
+
         private val FOLLOW_UP_VALUES = setOf(
             "positive",
             "appointment",
@@ -383,6 +406,30 @@ class CrmRepository(private val context: Context) {
             "follow-up",
             "follow up"
         )
+
+        private val APPOINTMENT_WILL_COME_VALUES = setOf(
+            "appointment",
+            "will come",
+            "rescheduled"
+        )
+
+        private val COMPLETED_OR_TERMINAL_STATUSES = setOf(
+            "visited only",
+            "without call visit",
+            "not visited / not answer",
+            "not visited",
+            "not answer",
+            "not interested",
+            "no answer - completed",
+            "no answer"
+        )
+
+        fun isAppointmentOrWillCome(record: CrmRecord): Boolean {
+            val normStatus = record.status.trim().lowercase()
+            val normType = record.callType.trim().lowercase()
+            return normStatus in APPOINTMENT_WILL_COME_VALUES ||
+                normType in APPOINTMENT_WILL_COME_VALUES
+        }
 
         /**
          * Only show a call in Follow-Ups when it is Positive / Appointment / Will Come / Rescheduled
@@ -400,12 +447,7 @@ class CrmRepository(private val context: Context) {
         fun needsFollowUp(record: CrmRecord, today: String = FormatUtils.todayDate()): Boolean {
             if (record.isCancelledStatus() || record.followUpDone || record.isClosedBusiness()) return false
             val normStatus = record.status.trim().lowercase()
-            if (normStatus == "visited only" ||
-                normStatus == "without call visit" ||
-                normStatus == "not visited / not answer" ||
-                normStatus == "not visited" ||
-                normStatus == "not answer"
-            ) return false
+            if (normStatus in COMPLETED_OR_TERMINAL_STATUSES) return false
 
             if (!isFollowUpEligible(record)) return false
 

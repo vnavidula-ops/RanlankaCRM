@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.CallLog
 import android.provider.ContactsContract
 import android.telephony.SubscriptionManager
@@ -15,7 +14,9 @@ import com.example.callcrm.model.CapturedCall
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.model.MemberNumber
+import com.example.callcrm.model.VoipCallLogEntry
 import com.example.callcrm.util.FormatUtils
+import kotlin.math.abs
 
 object DeviceCallLogReader {
 
@@ -40,12 +41,23 @@ object DeviceCallLogReader {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun cleanCallNumber(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return trimmed
+            .removePrefix("sip:")
+            .removePrefix("tel:")
+            .substringBefore("@")
+            .trim()
+    }
+
     fun lookupContactName(context: Context, phone: String): String {
-        if (phone.isBlank() || !hasContactsPermission(context)) return ""
+        val cleaned = cleanCallNumber(phone)
+        if (cleaned.isBlank() || !hasContactsPermission(context)) return ""
         return runCatching {
             val uri = Uri.withAppendedPath(
                 ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
-                Uri.encode(phone)
+                Uri.encode(cleaned)
             )
             context.contentResolver.query(
                 uri,
@@ -58,6 +70,58 @@ object DeviceCallLogReader {
                     cursor.getString(0).orEmpty()
                 } else ""
             } ?: ""
+        }.getOrDefault("")
+    }
+
+    fun lookupPhoneByName(context: Context, name: String): String {
+        val cleanName = name.trim()
+        if (cleanName.length < 2 || !hasContactsPermission(context)) return ""
+        return runCatching {
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+                arrayOf("%$cleanName%"),
+                null
+            )?.use { cursor ->
+                var fallback = ""
+                while (cursor.moveToNext()) {
+                    val disp = cursor.getString(0).orEmpty().trim()
+                    val num = cleanCallNumber(cursor.getString(1).orEmpty())
+                    if (num.isNotBlank()) {
+                        if (disp.equals(cleanName, ignoreCase = true)) {
+                            return@use num
+                        }
+                        if (fallback.isBlank()) fallback = num
+                    }
+                }
+                fallback
+            }.orEmpty()
+        }.getOrDefault("")
+    }
+
+    fun readMostRecentPhoneWithinWindow(context: Context, maxAgeMillis: Long = 30_000L): String {
+        if (!hasCallLogPermission(context)) return ""
+        val now = System.currentTimeMillis()
+        return runCatching {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.DATE),
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC"
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val number = cleanCallNumber(cursor.getString(0).orEmpty())
+                    val dateMillis = cursor.getLong(1)
+                    if (number.isNotBlank() && (now - dateMillis) in 0L..maxAgeMillis) {
+                        number
+                    } else ""
+                } else ""
+            }.orEmpty()
         }.getOrDefault("")
     }
 
@@ -109,7 +173,21 @@ object DeviceCallLogReader {
         }
     }
 
-    fun simCompanyHintForSlot(simSlot: Int): String {
+    fun detectCallSource(
+        phoneAccountComponent: String,
+        phoneAccountId: String,
+        rawNumber: String
+    ): String {
+        val combined = "$phoneAccountComponent $phoneAccountId $rawNumber".lowercase()
+        return when {
+            combined.contains("whatsapp") -> "WhatsApp"
+            combined.contains("tcx") || combined.contains("3cx") -> "3CX"
+            else -> ""
+        }
+    }
+
+    fun simCompanyHintForSlot(simSlot: Int, callSource: String = ""): String {
+        if (callSource.equals("3CX", ignoreCase = true)) return "3CX"
         return when (simSlot) {
             0 -> "CMG"
             1 -> "JE"
@@ -123,6 +201,7 @@ object DeviceCallLogReader {
         suggestedCallerNames: Map<String, String> = emptyMap()
     ): CapturedCall? {
         if (!hasCallLogPermission(context)) return null
+        val today = FormatUtils.todayDate()
         val slotMap = buildAccountIdToSimSlotMap(context)
         return runCatching {
             val projection = arrayOf(
@@ -132,7 +211,8 @@ object DeviceCallLogReader {
                 CallLog.Calls.TYPE,
                 CallLog.Calls.DURATION,
                 CallLog.Calls.DATE,
-                CallLog.Calls.PHONE_ACCOUNT_ID
+                CallLog.Calls.PHONE_ACCOUNT_ID,
+                CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
             )
             context.contentResolver.query(
                 CallLog.Calls.CONTENT_URI,
@@ -143,16 +223,78 @@ object DeviceCallLogReader {
             )?.use { cursor ->
                 if (!cursor.moveToFirst()) return@use null
                 val id = cursor.getString(0).orEmpty()
-                val number = cursor.getString(1).orEmpty()
+                val rawNumber = cursor.getString(1).orEmpty()
+                val number = cleanCallNumber(rawNumber)
                 val cachedName = cursor.getString(2).orEmpty()
                 val typeInt = cursor.getInt(3)
-                val durationSec = cursor.getLong(4)
+                val latestDurSec = cursor.getLong(4)
                 val dateMillis = cursor.getLong(5)
                 val phoneAccountId = cursor.getString(6).orEmpty()
+                val phoneAccountComp = cursor.getString(7).orEmpty()
 
-                val simSlot = resolveSimSlot(phoneAccountId, slotMap)
-                val simHint = simCompanyHintForSlot(simSlot)
+                val callSource = detectCallSource(phoneAccountComp, phoneAccountId, rawNumber)
+                val simSlot = if (callSource.isBlank()) resolveSimSlot(phoneAccountId, slotMap) else -1
+                val simHint = simCompanyHintForSlot(simSlot, callSource)
                 val phoneKey = FormatUtils.normalizePhoneKey(number)
+                val callDate = FormatUtils.formatDateFromMillis(dateMillis)
+
+                // Collect today's attempts for this same number to calculate today's total duration sum
+                val todayAttempts = mutableListOf<CallAttempt>()
+                if (callDate == today) {
+                    todayAttempts.add(
+                        CallAttempt(
+                            id = id,
+                            direction = callTypeLabel(typeInt),
+                            durationText = FormatUtils.formatDurationSeconds(latestDurSec),
+                            durationSeconds = latestDurSec,
+                            timestampMillis = dateMillis,
+                            callDate = callDate,
+                            time = FormatUtils.formatTimeFromMillis(dateMillis),
+                            simSlot = simSlot,
+                            simCompanyHint = simHint,
+                            callSource = callSource
+                        )
+                    )
+                    var scanned = 1
+                    while (cursor.moveToNext() && scanned < 200 && phoneKey.isNotEmpty()) {
+                        scanned++
+                        val rDateMillis = cursor.getLong(5)
+                        val rCallDate = FormatUtils.formatDateFromMillis(rDateMillis)
+                        if (rCallDate < today) break
+                        if (rCallDate != today) continue
+                        val rNum = cleanCallNumber(cursor.getString(1).orEmpty())
+                        if (FormatUtils.normalizePhoneKey(rNum) == phoneKey) {
+                            val rId = cursor.getString(0).orEmpty()
+                            val rType = cursor.getInt(3)
+                            val rDur = cursor.getLong(4)
+                            val rAccId = cursor.getString(6).orEmpty()
+                            val rAccComp = cursor.getString(7).orEmpty()
+                            val rSource = detectCallSource(rAccComp, rAccId, cursor.getString(1).orEmpty())
+                            val rSlot = if (rSource.isBlank()) resolveSimSlot(rAccId, slotMap) else -1
+                            todayAttempts.add(
+                                CallAttempt(
+                                    id = rId,
+                                    direction = callTypeLabel(rType),
+                                    durationText = FormatUtils.formatDurationSeconds(rDur),
+                                    durationSeconds = rDur,
+                                    timestampMillis = rDateMillis,
+                                    callDate = rCallDate,
+                                    time = FormatUtils.formatTimeFromMillis(rDateMillis),
+                                    simSlot = rSlot,
+                                    simCompanyHint = simCompanyHintForSlot(rSlot, rSource),
+                                    callSource = rSource
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val todayDurationSum = if (callDate == today && todayAttempts.isNotEmpty()) {
+                    todayAttempts.sumOf { it.durationSeconds }
+                } else {
+                    0L
+                }
+
                 val contactName = cachedName.ifBlank { lookupContactName(context, number) }
                 val truecallerName = if (phoneKey.isNotEmpty()) suggestedCallerNames[phoneKey].orEmpty() else ""
                 val crmName = if (phoneKey.isNotEmpty()) {
@@ -168,6 +310,7 @@ object DeviceCallLogReader {
                     contactName.isNotBlank() -> "Contact"
                     truecallerName.isNotBlank() -> "Truecaller"
                     crmName.isNotBlank() -> "CRM"
+                    callSource.isNotBlank() && resolvedName.isNotBlank() -> callSource
                     else -> ""
                 }
                 val source = if (contactName.isNotBlank()) "phone_contact" else "android"
@@ -177,13 +320,15 @@ object DeviceCallLogReader {
                     customerName = resolvedName,
                     phone = number,
                     direction = callTypeLabel(typeInt),
-                    callDate = FormatUtils.formatDateFromMillis(dateMillis),
+                    callDate = callDate,
                     time = FormatUtils.formatTimeFromMillis(dateMillis),
-                    callDuration = FormatUtils.formatDurationSeconds(durationSec),
+                    callDuration = FormatUtils.formatDurationSeconds(todayDurationSum),
                     simSlot = simSlot,
                     simCompanyHint = simHint,
                     source = source,
-                    nameSource = resolvedNameSource
+                    nameSource = resolvedNameSource,
+                    callSource = callSource,
+                    calls = todayAttempts
                 )
             }
         }.getOrNull()
@@ -199,7 +344,8 @@ object DeviceCallLogReader {
         val callDate: String,
         val time: String,
         val simSlot: Int,
-        val simHint: String
+        val simHint: String,
+        val callSource: String = ""
     )
 
     fun readRecentCalls(
@@ -208,9 +354,11 @@ object DeviceCallLogReader {
         showAllLogs: Boolean = false,
         memberNumbers: List<MemberNumber> = emptyList(),
         suggestedCallerNames: Map<String, String> = emptyMap(),
+        voipCalls: List<VoipCallLogEntry> = emptyList(),
         limit: Int = 250
     ): List<DeviceCallLogEntry> {
-        if (!hasCallLogPermission(context)) return emptyList()
+        val hasLogPerm = hasCallLogPermission(context)
+        if (!hasLogPerm && voipCalls.isEmpty()) return emptyList()
 
         val today = FormatUtils.todayDate()
         val slotMap = buildAccountIdToSimSlotMap(context)
@@ -240,83 +388,141 @@ object DeviceCallLogReader {
 
         return runCatching {
             val rawRows = mutableListOf<RawCallRow>()
-            val projection = arrayOf(
-                CallLog.Calls._ID,
-                CallLog.Calls.NUMBER,
-                CallLog.Calls.CACHED_NAME,
-                CallLog.Calls.TYPE,
-                CallLog.Calls.DURATION,
-                CallLog.Calls.DATE,
-                CallLog.Calls.PHONE_ACCOUNT_ID
-            )
-            context.contentResolver.query(
-                CallLog.Calls.CONTENT_URI,
-                projection,
-                null,
-                null,
-                "${CallLog.Calls.DATE} DESC"
-            )?.use { cursor ->
-                val maxRowsToScan = if (showAllLogs) limit * 2 else 400
-                var scanned = 0
-                while (cursor.moveToNext() && scanned < maxRowsToScan) {
-                    scanned++
-                    val id = cursor.getString(0).orEmpty()
-                    val number = cursor.getString(1).orEmpty()
-                    val cachedName = cursor.getString(2).orEmpty()
-                    val typeInt = cursor.getInt(3)
-                    val durationSec = cursor.getLong(4)
-                    val dateMillis = cursor.getLong(5)
-                    val phoneAccountId = cursor.getString(6).orEmpty()
 
-                    val callDate = FormatUtils.formatDateFromMillis(dateMillis)
-                    if (!showAllLogs && callDate != today) {
-                        // Cursor is sorted DESC by date; once we move earlier than today, stop scanning.
-                        if (callDate < today) break else continue
-                    }
+            if (hasLogPerm) {
+                val projection = arrayOf(
+                    CallLog.Calls._ID,
+                    CallLog.Calls.NUMBER,
+                    CallLog.Calls.CACHED_NAME,
+                    CallLog.Calls.TYPE,
+                    CallLog.Calls.DURATION,
+                    CallLog.Calls.DATE,
+                    CallLog.Calls.PHONE_ACCOUNT_ID,
+                    CallLog.Calls.PHONE_ACCOUNT_COMPONENT_NAME
+                )
+                context.contentResolver.query(
+                    CallLog.Calls.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    "${CallLog.Calls.DATE} DESC"
+                )?.use { cursor ->
+                    val maxRowsToScan = if (showAllLogs) limit * 2 else 400
+                    var scanned = 0
+                    while (cursor.moveToNext() && scanned < maxRowsToScan) {
+                        scanned++
+                        val id = cursor.getString(0).orEmpty()
+                        val rawNumber = cursor.getString(1).orEmpty()
+                        val number = cleanCallNumber(rawNumber)
+                        val cachedName = cursor.getString(2).orEmpty()
+                        val typeInt = cursor.getInt(3)
+                        val durationSec = cursor.getLong(4)
+                        val dateMillis = cursor.getLong(5)
+                        val phoneAccountId = cursor.getString(6).orEmpty()
+                        val phoneAccountComp = cursor.getString(7).orEmpty()
 
-                    val phoneKey = FormatUtils.normalizePhoneKey(number)
-                    if (phoneKey.isNotEmpty() && phoneKey in memberKeys) {
-                        continue // Excluded internal member/staff number
-                    }
+                        val callDate = FormatUtils.formatDateFromMillis(dateMillis)
+                        if (!showAllLogs && callDate != today) {
+                            if (callDate < today) break else continue
+                        }
 
-                    val simSlot = resolveSimSlot(phoneAccountId, slotMap)
-                    val simHint = simCompanyHintForSlot(simSlot)
+                        val phoneKey = FormatUtils.normalizePhoneKey(number)
+                        if (phoneKey.isNotEmpty() && phoneKey in memberKeys) {
+                            continue
+                        }
 
-                    rawRows.add(
-                        RawCallRow(
-                            id = id,
-                            phone = number,
-                            cachedName = cachedName,
-                            direction = callTypeLabel(typeInt),
-                            durationSec = durationSec,
-                            timestampMillis = dateMillis,
-                            callDate = callDate,
-                            time = FormatUtils.formatTimeFromMillis(dateMillis),
-                            simSlot = simSlot,
-                            simHint = simHint
+                        val callSource = detectCallSource(phoneAccountComp, phoneAccountId, rawNumber)
+                        val simSlot = if (callSource.isBlank()) resolveSimSlot(phoneAccountId, slotMap) else -1
+                        val simHint = simCompanyHintForSlot(simSlot, callSource)
+
+                        rawRows.add(
+                            RawCallRow(
+                                id = id,
+                                phone = number,
+                                cachedName = cachedName,
+                                direction = callTypeLabel(typeInt),
+                                durationSec = durationSec,
+                                timestampMillis = dateMillis,
+                                callDate = callDate,
+                                time = FormatUtils.formatTimeFromMillis(dateMillis),
+                                simSlot = simSlot,
+                                simHint = simHint,
+                                callSource = callSource
+                            )
                         )
-                    )
+                    }
                 }
             }
 
-            // Group by normalized phone key (preserving newest-first order for last call)
+            // Merge captured WhatsApp & 3CX VoIP calls from notification listener
+            for (voip in voipCalls) {
+                val effectiveDate = voip.callDate.ifBlank { FormatUtils.formatDateFromMillis(voip.timestampMillis) }
+                if (!showAllLogs && effectiveDate != today) continue
+
+                val cleanVoipPhone = cleanCallNumber(voip.phone)
+                val voipPhoneKey = FormatUtils.normalizePhoneKey(cleanVoipPhone)
+                if (voipPhoneKey.isNotEmpty() && voipPhoneKey in memberKeys) continue
+
+                val alreadyInSystemLog = rawRows.any { sys ->
+                    abs(sys.timestampMillis - voip.timestampMillis) <= 60_000L &&
+                        ((voipPhoneKey.isNotEmpty() && FormatUtils.normalizePhoneKey(sys.phone) == voipPhoneKey) ||
+                            (voip.name.isNotBlank() && sys.cachedName.equals(voip.name, ignoreCase = true) &&
+                                sys.callSource.equals(voip.appSource, ignoreCase = true)))
+                }
+                if (alreadyInSystemLog) continue
+
+                rawRows.add(
+                    RawCallRow(
+                        id = voip.id,
+                        phone = cleanVoipPhone,
+                        cachedName = voip.name,
+                        direction = voip.direction.ifBlank { "Incoming" },
+                        durationSec = voip.durationSeconds,
+                        timestampMillis = voip.timestampMillis,
+                        callDate = effectiveDate,
+                        time = voip.time.ifBlank { FormatUtils.formatTimeFromMillis(voip.timestampMillis) },
+                        simSlot = -1,
+                        simHint = if (voip.appSource.equals("3CX", ignoreCase = true)) "3CX" else "",
+                        callSource = voip.appSource
+                    )
+                )
+            }
+
+            rawRows.sortByDescending { it.timestampMillis }
+
+            // Group by normalized phone key (or voip app+name fallback if number unavailable)
             val grouped = linkedMapOf<String, MutableList<RawCallRow>>()
             for (row in rawRows) {
-                val key = FormatUtils.normalizePhoneKey(row.phone).ifBlank { "id_${row.id}" }
+                val normPhone = FormatUtils.normalizePhoneKey(row.phone)
+                val key = when {
+                    normPhone.isNotEmpty() -> normPhone
+                    row.cachedName.isNotBlank() && row.callSource.isNotBlank() ->
+                        "voip_${row.callSource.lowercase()}_${row.cachedName.trim().lowercase()}"
+                    else -> "id_${row.id}"
+                }
                 grouped.getOrPut(key) { mutableListOf() }.add(row)
             }
 
             val out = mutableListOf<DeviceCallLogEntry>()
             var contactLookupBudget = 30
-            for ((phoneKey, attempts) in grouped) {
+            for ((groupKey, attempts) in grouped) {
                 if (out.size >= limit) break
                 val lastCall = attempts.first() // newest call first -> LAST call direction & timestamp
-                val longestDurationSec = attempts.maxOf { it.durationSec }
-                val simAttempt = attempts.firstOrNull { it.simSlot >= 0 } ?: lastCall
+                val phoneKey = FormatUtils.normalizePhoneKey(lastCall.phone)
+
+                // TODAY ONLY duration sum for this phone number / customer
+                val todayDurationSumSec = attempts
+                    .filter { it.callDate == today }
+                    .sumOf { it.durationSec }
+
+                val simAttempt = attempts.firstOrNull { it.simSlot >= 0 || it.simHint.isNotBlank() } ?: lastCall
+                val effectiveSource = lastCall.callSource.ifBlank {
+                    attempts.firstOrNull { it.callSource.isNotBlank() }?.callSource.orEmpty()
+                }
 
                 val cached = attempts.firstOrNull { it.cachedName.isNotBlank() }?.cachedName.orEmpty()
                 val contactName = cached.ifBlank {
-                    if (contactLookupBudget > 0) {
+                    if (lastCall.phone.isNotBlank() && contactLookupBudget > 0) {
                         contactLookupBudget--
                         lookupContactName(context, lastCall.phone)
                     } else ""
@@ -328,15 +534,23 @@ object DeviceCallLogReader {
                     contactName.ifBlank { truecallerName.ifBlank { crmName } }
                 )
                 val nameSource = when {
+                    effectiveSource.isNotBlank() && cached.isNotBlank() -> effectiveSource
                     contactName.isNotBlank() -> "Contact"
                     truecallerName.isNotBlank() -> "Truecaller"
                     crmName.isNotBlank() -> "CRM"
                     else -> ""
                 }
 
-                val isClosed = phoneKey in closedKeys
-                val savedOnCallDate = lastCall.callDate.isNotBlank() && "$phoneKey|${lastCall.callDate}" in crmByPhoneAndDate
-                val hasPriorCrmHistory = phoneKey in crmAllPhoneKeys
+                val isClosed = phoneKey.isNotEmpty() && phoneKey in closedKeys
+                val savedOnCallDate = if (phoneKey.isNotEmpty()) {
+                    lastCall.callDate.isNotBlank() && "$phoneKey|${lastCall.callDate}" in crmByPhoneAndDate
+                } else {
+                    resolvedName.isNotBlank() && crmRecords.any {
+                        it.callDate == lastCall.callDate &&
+                            it.customerName.equals(resolvedName, ignoreCase = true)
+                    }
+                }
+                val hasPriorCrmHistory = phoneKey.isNotEmpty() && phoneKey in crmAllPhoneKeys
                 val isRegularCaller = !isClosed && hasPriorCrmHistory
 
                 out.add(
@@ -344,9 +558,9 @@ object DeviceCallLogReader {
                         id = lastCall.id,
                         name = resolvedName,
                         phone = lastCall.phone,
-                        direction = lastCall.direction, // LAST call's direction
-                        durationText = FormatUtils.formatDurationSeconds(longestDurationSec), // LONGEST call duration
-                        durationSeconds = longestDurationSec,
+                        direction = lastCall.direction,
+                        durationText = FormatUtils.formatDurationSeconds(todayDurationSumSec),
+                        durationSeconds = todayDurationSumSec,
                         timestampMillis = lastCall.timestampMillis,
                         callDate = lastCall.callDate,
                         time = lastCall.time,
@@ -361,12 +575,14 @@ object DeviceCallLogReader {
                                 callDate = row.callDate,
                                 time = row.time,
                                 simSlot = row.simSlot,
-                                simCompanyHint = row.simHint
+                                simCompanyHint = row.simHint,
+                                callSource = row.callSource
                             )
                         },
                         simSlot = simAttempt.simSlot,
                         simCompanyHint = simAttempt.simHint,
                         nameSource = nameSource,
+                        callSource = effectiveSource,
                         isInCrm = savedOnCallDate,
                         isSavedOnCallDate = savedOnCallDate,
                         isClosedCustomer = isClosed,

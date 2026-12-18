@@ -42,6 +42,7 @@ object NotificationHelper {
     const val EXTRA_CALL_SIM_SLOT = "extra_call_sim_slot"
     const val EXTRA_CALL_SIM_HINT = "extra_call_sim_hint"
     const val EXTRA_CALL_NAME_SOURCE = "extra_call_name_source"
+    const val EXTRA_CALL_SOURCE_TYPE = "extra_call_source_type"
     const val EXTRA_OPEN_TAB = "extra_open_tab"
 
     fun createNotificationChannels(context: Context) {
@@ -126,6 +127,7 @@ object NotificationHelper {
             putExtra(EXTRA_CALL_SIM_SLOT, call.simSlot)
             putExtra(EXTRA_CALL_SIM_HINT, call.simCompanyHint)
             putExtra(EXTRA_CALL_NAME_SOURCE, call.nameSource)
+            putExtra(EXTRA_CALL_SOURCE_TYPE, call.callSource)
         }
 
         val pi = PendingIntent.getActivity(

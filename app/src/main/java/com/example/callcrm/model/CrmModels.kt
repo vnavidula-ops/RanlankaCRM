@@ -69,6 +69,8 @@ data class CrmWebSettings(
             "Silver",
             "Coin Buy",
             "Coin Sell",
+            "Broken Jewellery",
+            "Jewellery Availability Check",
             "Long distance",
             "Money ex",
             "Testing report",
@@ -87,10 +89,14 @@ data class CrmWebSettings(
             "Silver",
             "Coin Buy",
             "Coin Sell",
+            "Broken Jewellery",
+            "Jewellery Availability Check",
             "Visited Only",
             "Business Closed",
             "Without Call Visit",
             "Not Visited / Not Answer",
+            "No Answer - Completed",
+            "Not Interested",
             "Appointment Cancelled",
             "Rescheduled",
             "Follow-Up",
@@ -122,6 +128,11 @@ data class CrmWebSettings(
             "appointment",
             "will come",
             "jewellery availability check",
+            "jewelry availability check",
+            "juweleary availability chek",
+            "broken jewellery",
+            "broken jewelry",
+            "broken juwellary",
             "watch",
             "silver",
             "coin buy",
@@ -146,7 +157,9 @@ data class CrmWebSettings(
             "not interested",
             "pending",
             "cancelled",
-            "appointment cancelled"
+            "appointment cancelled",
+            "no answer - completed",
+            "not visited / not answer"
         )
     }
 }
@@ -255,9 +268,11 @@ data class CapturedCall(
     val time: String = "",
     val callDuration: String = "",
     val simSlot: Int = -1, // 0 -> SIM 1 (CMG), 1 -> SIM 2 (JE), -1 -> Unknown
-    val simCompanyHint: String = "", // "CMG" or "JE"
+    val simCompanyHint: String = "", // "CMG", "JE", or "3CX"
     val source: String = "android",
-    val nameSource: String = "" // "", "Contact", "Truecaller", "CRM"
+    val nameSource: String = "", // "", "Contact", "Truecaller", "CRM", "WhatsApp", "3CX"
+    val callSource: String = "", // "", "WhatsApp", "3CX"
+    val calls: List<CallAttempt> = emptyList()
 )
 
 data class CallAttempt(
@@ -269,7 +284,20 @@ data class CallAttempt(
     val callDate: String,
     val time: String,
     val simSlot: Int = -1,
-    val simCompanyHint: String = ""
+    val simCompanyHint: String = "",
+    val callSource: String = "" // "", "WhatsApp", "3CX"
+)
+
+data class VoipCallLogEntry(
+    val id: String,
+    val appSource: String, // "WhatsApp" or "3CX"
+    val name: String = "",
+    val phone: String = "",
+    val direction: String = "Incoming",
+    val durationSeconds: Long = 0L,
+    val timestampMillis: Long,
+    val callDate: String,
+    val time: String
 )
 
 data class DeviceCallLogEntry(
@@ -278,7 +306,7 @@ data class DeviceCallLogEntry(
     val phone: String,
     /** Direction of the LAST call with this number (Incoming / Outgoing / Missed / etc.). */
     val direction: String,
-    /** Longest call duration among calls with this customer/number. */
+    /** Today's total duration sum for this customer/number. */
     val durationText: String,
     val durationSeconds: Long,
     val timestampMillis: Long,
@@ -288,7 +316,8 @@ data class DeviceCallLogEntry(
     val calls: List<CallAttempt> = emptyList(),
     val simSlot: Int = -1,
     val simCompanyHint: String = "",
-    val nameSource: String = "", // "", "Contact", "Truecaller", "CRM"
+    val nameSource: String = "", // "", "Contact", "Truecaller", "CRM", "WhatsApp", "3CX"
+    val callSource: String = "", // "", "WhatsApp", "3CX"
     val isInCrm: Boolean = false,
     val isSavedOnCallDate: Boolean = false,
     val isClosedCustomer: Boolean = false,

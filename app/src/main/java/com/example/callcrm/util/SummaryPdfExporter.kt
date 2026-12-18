@@ -31,6 +31,8 @@ enum class CallSummaryCategory {
     SILVER,
     COIN_BUY,
     COIN_SELL,
+    BROKEN_JEWELLERY,
+    JEWELLERY_AVAILABILITY_CHECK,
     OTHER_POSITIVE,
     LONG_DISTANCE,
     MONEY_EX,
@@ -48,6 +50,8 @@ enum class CallSummaryCategory {
         SILVER,
         COIN_BUY,
         COIN_SELL,
+        BROKEN_JEWELLERY,
+        JEWELLERY_AVAILABILITY_CHECK,
         OTHER_POSITIVE -> true
         else -> false
     }
@@ -69,6 +73,8 @@ data class DailySummaryData(
     val silverCount: Int = 0,
     val coinBuyCount: Int = 0,
     val coinSellCount: Int = 0,
+    val brokenJewelleryCount: Int = 0,
+    val jewelleryAvailabilityCount: Int = 0,
     val otherPositiveCount: Int = 0,
     // Negative breakdown
     val longDistanceCount: Int,
@@ -131,12 +137,21 @@ object SummaryReportCalculator {
                     CallSummaryCategory.COIN_BUY
                 token in setOf("coin sell", "coin_sell", "sell coin", "coins sell", "coin customer") ->
                     CallSummaryCategory.COIN_SELL
+                token in setOf("broken jewellery", "broken jewelry", "broken juwellary", "broken_jewellery") ->
+                    CallSummaryCategory.BROKEN_JEWELLERY
+                token in setOf(
+                    "jewellery availability check",
+                    "jewelry availability check",
+                    "juweleary availability chek",
+                    "jewellery_availability_check",
+                    "availability check"
+                ) -> CallSummaryCategory.JEWELLERY_AVAILABILITY_CHECK
                 token == "appointment" || token == "will come" || token == "positive / appointment" ->
                     CallSummaryCategory.APPOINTMENT_WILL_COME
                 token in setOf("positive / price asking", "positive/price asking", "price asking", "price asking only") ||
                     token.contains("price asking") ->
                     CallSummaryCategory.PRICE_ASKING
-                token in setOf("positive", "location asking", "jewellery availability check") ||
+                token in setOf("positive", "location asking") ||
                     token in CrmWebSettings.POSITIVE_CALL_TYPES ->
                     CallSummaryCategory.OTHER_POSITIVE
                 token in setOf(
@@ -147,6 +162,7 @@ object SummaryReportCalculator {
                     "not visited / not answer",
                     "not visited",
                     "not answer",
+                    "no answer - completed",
                     "no answer",
                     "other"
                 ) -> CallSummaryCategory.OTHER_NEGATIVE
@@ -230,6 +246,8 @@ object SummaryReportCalculator {
         var silverCount = 0
         var coinBuyCount = 0
         var coinSellCount = 0
+        var brokenJewelleryCount = 0
+        var jewelleryAvailabilityCount = 0
         var otherPositiveCount = 0
 
         var longDistanceCount = 0
@@ -249,6 +267,8 @@ object SummaryReportCalculator {
                 CallSummaryCategory.SILVER -> silverCount++
                 CallSummaryCategory.COIN_BUY -> coinBuyCount++
                 CallSummaryCategory.COIN_SELL -> coinSellCount++
+                CallSummaryCategory.BROKEN_JEWELLERY -> brokenJewelleryCount++
+                CallSummaryCategory.JEWELLERY_AVAILABILITY_CHECK -> jewelleryAvailabilityCount++
                 CallSummaryCategory.OTHER_POSITIVE -> otherPositiveCount++
                 CallSummaryCategory.LONG_DISTANCE -> longDistanceCount++
                 CallSummaryCategory.MONEY_EX -> moneyExCount++
@@ -267,6 +287,8 @@ object SummaryReportCalculator {
             silverCount +
             coinBuyCount +
             coinSellCount +
+            brokenJewelleryCount +
+            jewelleryAvailabilityCount +
             otherPositiveCount
 
         val negativeCalls = longDistanceCount +
@@ -319,7 +341,10 @@ object SummaryReportCalculator {
                     statusLower == "not visited / not answer" ||
                     statusLower == "not visited" ||
                     statusLower == "not answer" ||
-                    outcomeTag == "not visited / not answer" ->
+                    statusLower == "not interested" ||
+                    statusLower == "no answer - completed" ||
+                    outcomeTag == "not visited / not answer" ||
+                    outcomeTag == "not interested" ->
                     followUpNotVisitedNoAnswerCount++
                 else -> followUpPendingCount++
             }
@@ -405,6 +430,8 @@ object SummaryReportCalculator {
             silverCount = silverCount,
             coinBuyCount = coinBuyCount,
             coinSellCount = coinSellCount,
+            brokenJewelleryCount = brokenJewelleryCount,
+            jewelleryAvailabilityCount = jewelleryAvailabilityCount,
             otherPositiveCount = otherPositiveCount,
             longDistanceCount = longDistanceCount,
             moneyExCount = moneyExCount,
@@ -479,6 +506,8 @@ object SummaryReportCalculator {
             appendLine("  Silver - ${summary.silverCount}")
             appendLine("  Coin buy - ${summary.coinBuyCount}")
             appendLine("  Coin sell - ${summary.coinSellCount}")
+            appendLine("  Broken jewellery - ${summary.brokenJewelleryCount}")
+            appendLine("  Jewellery availability check - ${summary.jewelleryAvailabilityCount}")
             if (summary.otherPositiveCount > 0) {
                 appendLine("  Other positive - ${summary.otherPositiveCount}")
             }
@@ -496,7 +525,7 @@ object SummaryReportCalculator {
             }
             appendLine()
             appendLine("Special Item Calls:")
-            appendLine("  Watch: ${summary.watchCount} | Silver: ${summary.silverCount} | Coin Buy: ${summary.coinBuyCount} | Coin Sell: ${summary.coinSellCount} | Diamond: ${summary.diamondOnlyCount} | Gem: ${summary.gemCount}")
+            appendLine("  Watch: ${summary.watchCount} | Silver: ${summary.silverCount} | Coin Buy: ${summary.coinBuyCount} | Coin Sell: ${summary.coinSellCount} | Broken: ${summary.brokenJewelleryCount} | Avail. Check: ${summary.jewelleryAvailabilityCount} | Diamond: ${summary.diamondOnlyCount} | Gem: ${summary.gemCount}")
             appendLine()
             appendLine("Follow-Up Summary (${summary.followUpTotalCount}):")
             appendLine("  Closed business - ${summary.followUpClosedCount}")
@@ -734,8 +763,8 @@ object SummaryPdfExporter {
         )
         y += 14f
         canvas.drawText(
-            "Coin Buy: ${summary.coinBuyCount}  |  Coin Sell: ${summary.coinSellCount}" +
-                if (summary.otherPositiveCount > 0) "  |  Other Positive: ${summary.otherPositiveCount}" else "",
+            "Coin Buy: ${summary.coinBuyCount}  |  Coin Sell: ${summary.coinSellCount}  |  Broken Jewellery: ${summary.brokenJewelleryCount}  |  Avail. Check: ${summary.jewelleryAvailabilityCount}" +
+                if (summary.otherPositiveCount > 0) "  |  Other: ${summary.otherPositiveCount}" else "",
             margin, y, bodyPaint
         )
         y += 18f

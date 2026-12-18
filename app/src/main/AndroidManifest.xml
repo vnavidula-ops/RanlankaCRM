@@ -21,6 +21,10 @@
     <queries>
         <package android:name="com.truecaller" />
         <package android:name="com.truecaller.debug" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.tcx.sipphone14" />
+        <package android:name="com.tcx.sipphone" />
     </queries>
 
     <application

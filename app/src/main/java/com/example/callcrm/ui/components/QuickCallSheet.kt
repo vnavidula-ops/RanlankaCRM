@@ -1,6 +1,12 @@
 package com.example.callcrm.ui.components
 
+import android.media.MediaPlayer
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -9,59 +15,86 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneCallback
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.callcrm.data.CallRecordingScanner
+import com.example.callcrm.data.CrmRepository
+import com.example.callcrm.model.CallRecordingFile
 import com.example.callcrm.model.CapturedCall
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldConfig
 import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
 import com.example.callcrm.util.FormatUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QuickCallEntryBottomSheet(
     capturedCall: CapturedCall,
     records: List<CrmRecord> = emptyList(),
+    allRecentCalls: List<DeviceCallLogEntry> = emptyList(),
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
     onDismiss: () -> Unit,
@@ -81,6 +114,7 @@ fun QuickCallEntryBottomSheet(
         customValues: Map<String, String>
     ) -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val callTypeOptions = remember(webSettings.callTypes) {
         CrmWebSettings.CALL_TYPES
@@ -116,6 +150,132 @@ fun QuickCallEntryBottomSheet(
     var note by remember { mutableStateOf("") }
     var detailsShared by remember { mutableStateOf(false) }
     val customValues = remember(capturedCall) { mutableStateMapOf<String, String>() }
+    var isSaving by remember(capturedCall) { mutableStateOf(false) }
+
+    // Inline Voice Recording Player state (listen while filling out the form)
+    var hasAudioPermission by remember {
+        mutableStateOf(CallRecordingScanner.hasAudioPermission(context))
+    }
+    var recordings by remember(capturedCall) { mutableStateOf<List<CallRecordingFile>>(emptyList()) }
+    var scanningRecordings by remember(capturedCall) { mutableStateOf(false) }
+    var playerExpanded by remember { mutableStateOf(true) }
+    var selectedRecIndex by remember(capturedCall) { mutableIntStateOf(0) }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioPermission = granted
+    }
+
+    LaunchedEffect(capturedCall, hasAudioPermission, allRecentCalls, records) {
+        if (hasAudioPermission) {
+            scanningRecordings = true
+            recordings = withContext(Dispatchers.IO) {
+                val targetName = capturedCall.customerName.trim()
+                val dupNameInCalls = targetName.isNotBlank() && allRecentCalls.any { other ->
+                    !FormatUtils.phonesMatch(other.phone, capturedCall.phone) &&
+                        other.name.trim().equals(targetName, ignoreCase = true)
+                }
+                val dupNameInCrm = targetName.isNotBlank() && records.any { other ->
+                    !FormatUtils.phonesMatch(other.phone, capturedCall.phone) &&
+                        other.customerName.trim().equals(targetName, ignoreCase = true)
+                }
+                CallRecordingScanner.findRecordingsForCustomer(
+                    context = context,
+                    phone = capturedCall.phone,
+                    customerName = capturedCall.customerName,
+                    calls = capturedCall.calls,
+                    allRecentCalls = allRecentCalls,
+                    duplicateNameExists = dupNameInCalls || dupNameInCrm
+                )
+            }
+            selectedRecIndex = 0
+            scanningRecordings = false
+        }
+    }
+
+    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playingUri by remember { mutableStateOf<String?>(null) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableIntStateOf(0) }
+    var totalDurationMs by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                mediaPlayer?.stop()
+                mediaPlayer?.release()
+            }
+            mediaPlayer = null
+        }
+    }
+
+    LaunchedEffect(isPlaying, mediaPlayer) {
+        while (isActive && isPlaying && mediaPlayer != null) {
+            val mp = mediaPlayer
+            if (mp != null) {
+                runCatching {
+                    positionMs = mp.currentPosition
+                    totalDurationMs = mp.duration.coerceAtLeast(1)
+                }
+            }
+            delay(250L)
+        }
+    }
+
+    fun toggleRecordingPlayback(rec: CallRecordingFile) {
+        if (playingUri == rec.uriString && mediaPlayer != null) {
+            val mp = mediaPlayer!!
+            if (mp.isPlaying) {
+                mp.pause()
+                isPlaying = false
+            } else {
+                mp.start()
+                isPlaying = true
+            }
+            return
+        }
+
+        runCatching {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
+        playingUri = null
+        isPlaying = false
+
+        val mp = MediaPlayer()
+        runCatching {
+            if (!rec.filePath.isNullOrBlank()) {
+                mp.setDataSource(rec.filePath)
+            } else {
+                mp.setDataSource(context, Uri.parse(rec.uriString))
+            }
+            mp.prepare()
+            mp.setOnCompletionListener {
+                isPlaying = false
+                positionMs = 0
+            }
+            mp.start()
+            mediaPlayer = mp
+            playingUri = rec.uriString
+            totalDurationMs = mp.duration.coerceAtLeast(1)
+            positionMs = 0
+            isPlaying = true
+        }.onFailure {
+            runCatching { mp.release() }
+        }
+    }
+
+    val effectiveCallDate = capturedCall.callDate.ifBlank { FormatUtils.todayDate() }.take(10)
+    val existingTodayRecord = remember(phone, customerName, records, effectiveCallDate) {
+        CrmRepository.findSameDayDuplicateRecord(
+            records = records,
+            phone = phone,
+            customerName = customerName,
+            callDate = effectiveCallDate
+        )
+    }
 
     val isPositivePriceType = callType.equals("Positive / Price asking", ignoreCase = true)
     val isAppointmentType = callType.equals("Appointment", ignoreCase = true) ||
@@ -170,14 +330,169 @@ fun QuickCallEntryBottomSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${capturedCall.direction} • ${capturedCall.callDate} ${capturedCall.time} • ${capturedCall.callDuration.ifBlank { "0s" }}",
+                        text = buildString {
+                            append("Last: ${capturedCall.direction}")
+                            if (capturedCall.callSource.isNotBlank()) append(" (${capturedCall.callSource})")
+                            append(" • ${capturedCall.callDate} ${capturedCall.time} • Today Total: ${capturedCall.callDuration.ifBlank { "0s" }}")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            if (capturedCall.simSlot >= 0 && capturedCall.simCompanyHint.isNotBlank()) {
+            // Inline Voice Recording Player — listen while filling in the form below
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Call Recording (${recordings.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (recordings.isNotEmpty()) {
+                            IconButton(
+                                onClick = { playerExpanded = !playerExpanded },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (playerExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (playerExpanded) "Collapse player" else "Expand player"
+                                )
+                            }
+                        }
+                    }
+
+                    if (!hasAudioPermission) {
+                        OutlinedButton(
+                            onClick = { audioPermLauncher.launch(CallRecordingScanner.requiredAudioPermission()) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Allow Audio Access to Listen While Filling")
+                        }
+                    } else if (scanningRecordings) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else if (recordings.isEmpty()) {
+                        Text(
+                            text = "No matching call recording found on device for this call.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (playerExpanded) {
+                        val activeRec = recordings.getOrElse(selectedRecIndex) { recordings.first() }
+                        val isCurrent = playingUri == activeRec.uriString
+                        if (recordings.size > 1) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                recordings.take(4).forEachIndexed { idx, rec ->
+                                    FilterChip(
+                                        selected = idx == selectedRecIndex,
+                                        onClick = {
+                                            selectedRecIndex = idx
+                                            toggleRecordingPlayback(rec)
+                                        },
+                                        label = { Text("Rec ${idx + 1} (${FormatUtils.formatTimeFromMillis(rec.dateAddedMillis)})") }
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                onClick = { toggleRecordingPlayback(activeRec) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("quick_form_audio_play_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isCurrent && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isCurrent && isPlaying) "Pause recording" else "Play recording",
+                                        tint = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AudioFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = activeRec.displayName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isCurrent) {
+                                    Text(
+                                        text = "${FormatUtils.formatDurationSeconds(positionMs / 1000L)} / ${FormatUtils.formatDurationSeconds(totalDurationMs / 1000L)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Tap Play to listen while filling the form",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        if (isCurrent && totalDurationMs > 0) {
+                            Slider(
+                                value = positionMs.toFloat().coerceIn(0f, totalDurationMs.toFloat()),
+                                onValueChange = { newPos ->
+                                    positionMs = newPos.toInt()
+                                    runCatching { mediaPlayer?.seekTo(positionMs) }
+                                },
+                                valueRange = 0f..totalDurationMs.toFloat(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (capturedCall.callSource == "3CX" || (capturedCall.simSlot >= 0 && capturedCall.simCompanyHint.isNotBlank())) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = StatusBlue.copy(alpha = 0.12f)
@@ -193,12 +508,51 @@ fun QuickCallEntryBottomSheet(
                             tint = StatusBlue
                         )
                         Text(
-                            text = "Detected SIM ${capturedCall.simSlot + 1} -> Auto-selected ${capturedCall.simCompanyHint} (you can change below)",
+                            text = if (capturedCall.callSource == "3CX") {
+                                "Detected 3CX Call -> Auto-selected 3CX"
+                            } else {
+                                "Detected SIM ${capturedCall.simSlot + 1} -> Auto-selected ${capturedCall.simCompanyHint} (you can change below)"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = StatusBlue,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+            } else if (capturedCall.callSource == "WhatsApp") {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusGreen.copy(alpha = 0.12f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Detected WhatsApp Call",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusGreen,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            if (existingTodayRecord != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Already saved today (${existingTodayRecord.customerName.ifBlank { existingTodayRecord.phone }}) — Saving updates today's record so no duplicate is created.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusAmber,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
                 }
             }
 
@@ -349,7 +703,7 @@ fun QuickCallEntryBottomSheet(
                 OutlinedTextField(
                     value = duration,
                     onValueChange = { duration = it },
-                    label = { Text("Duration") },
+                    label = { Text("Today Total Duration") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -395,7 +749,7 @@ fun QuickCallEntryBottomSheet(
                 OutlinedTextField(
                     value = duration,
                     onValueChange = { duration = it },
-                    label = { Text("Duration") },
+                    label = { Text("Today Total Duration") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -463,7 +817,10 @@ fun QuickCallEntryBottomSheet(
                     Text("Skip")
                 }
                 Button(
+                    enabled = !isSaving,
                     onClick = {
+                        if (isSaving) return@Button
+                        isSaving = true
                         val finalCustomValues = customValues.toMutableMap()
                         if (markForFollowUp && !isAppointmentType) {
                             finalCustomValues["manualFollowUp"] = "true"
@@ -493,7 +850,7 @@ fun QuickCallEntryBottomSheet(
                 ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
-                    Text("Save to CRM")
+                    Text(if (existingTodayRecord != null) "Update Today's CRM" else "Save to CRM")
                 }
             }
         }
@@ -917,6 +1274,200 @@ fun RescheduleFollowUpDialog(
                 enabled = newDate.isNotBlank()
             ) {
                 Text("Save Reschedule")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+enum class FollowUpDoneChoice(val label: String) {
+    APPOINTMENT_OR_WILL_COME("Appointment / Will Come"),
+    NOT_INTERESTED("Customer Not Interested"),
+    NO_ANSWER("No Answer")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FollowUpOutcomeDialog(
+    record: CrmRecord,
+    branches: List<String>,
+    onDismiss: () -> Unit,
+    onAppointmentWillCome: (mode: String, branch: String, date: String, time: String, note: String) -> Unit,
+    onNotInterested: (note: String) -> Unit,
+    onNoAnswer: (needFollowBack: Boolean, followBackDate: String, note: String) -> Unit
+) {
+    val showroomOptions = remember(branches) {
+        (CrmWebSettings.SHOWROOM_BRANCHES + branches.map { FormatUtils.normalizeShowroom(it) })
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+    var choice by remember(record) { mutableStateOf(FollowUpDoneChoice.APPOINTMENT_OR_WILL_COME) }
+    var apptMode by remember(record) { mutableStateOf("Appointment") }
+    var branch by remember(showroomOptions) {
+        mutableStateOf(record.branch.ifBlank { showroomOptions.firstOrNull().orEmpty().ifBlank { "Nawala" } })
+    }
+    var apptDate by remember(record) { mutableStateOf(FormatUtils.todayDate()) }
+    var apptTime by remember(record) { mutableStateOf(FormatUtils.currentTimeHm()) }
+    var needFollowBack by remember(record) { mutableStateOf(true) }
+    var followBackDate by remember(record) { mutableStateOf(FormatUtils.tomorrowDate()) }
+    var note by remember(record) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("Follow-Up Done • ${record.customerName.ifBlank { record.phone }}")
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Select Follow-Up Result:",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FollowUpDoneChoice.entries.forEach { opt ->
+                        FilterChip(
+                            selected = choice == opt,
+                            onClick = { choice = opt },
+                            label = { Text(opt.label) },
+                            modifier = Modifier.testTag("followup_choice_${opt.name.lowercase()}")
+                        )
+                    }
+                }
+
+                when (choice) {
+                    FollowUpDoneChoice.APPOINTMENT_OR_WILL_COME -> {
+                        Text(
+                            text = "Appointment or Will Come?",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = apptMode == "Appointment",
+                                onClick = { apptMode = "Appointment" },
+                                label = { Text("Appointment") }
+                            )
+                            FilterChip(
+                                selected = apptMode == "Will Come",
+                                onClick = { apptMode = "Will Come" },
+                                label = { Text("Will Come") }
+                            )
+                        }
+                        Text(
+                            text = "Showroom / Branch",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            showroomOptions.forEach { sr ->
+                                FilterChip(
+                                    selected = branch.equals(sr, ignoreCase = true),
+                                    onClick = { branch = sr },
+                                    label = { Text(sr) }
+                                )
+                            }
+                        }
+                        DatePickerField(
+                            label = "$apptMode Date",
+                            value = apptDate,
+                            onValueChange = { apptDate = it }
+                        )
+                        TimePickerField(
+                            label = "$apptMode Time",
+                            value = apptTime,
+                            onValueChange = { apptTime = it }
+                        )
+                    }
+                    FollowUpDoneChoice.NOT_INTERESTED -> {
+                        Text(
+                            text = "Follow-up will be marked completed as Not Interested and removed from Follow-Ups.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FollowUpDoneChoice.NO_ANSWER -> {
+                        Text(
+                            text = "Do you need another Follow-Back?",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = needFollowBack,
+                                onClick = { needFollowBack = true },
+                                label = { Text("Yes, Schedule Follow-Back") },
+                                modifier = Modifier.testTag("followup_no_answer_reschedule")
+                            )
+                            FilterChip(
+                                selected = !needFollowBack,
+                                onClick = { needFollowBack = false },
+                                label = { Text("No Follow-Back (Finish)") },
+                                modifier = Modifier.testTag("followup_no_answer_finish")
+                            )
+                        }
+                        if (needFollowBack) {
+                            DatePickerField(
+                                label = "Follow-Back Date",
+                                value = followBackDate,
+                                onValueChange = { followBackDate = it }
+                            )
+                        } else {
+                            Text(
+                                text = "Follow-up will be closed permanently and will not show again.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = FormatUtils.capitalizeFirst(it) },
+                    label = { Text("Note (optional)") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    minLines = 2,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = when (choice) {
+                    FollowUpDoneChoice.APPOINTMENT_OR_WILL_COME -> apptDate.isNotBlank()
+                    FollowUpDoneChoice.NO_ANSWER -> !needFollowBack || followBackDate.isNotBlank()
+                    FollowUpDoneChoice.NOT_INTERESTED -> true
+                },
+                onClick = {
+                    when (choice) {
+                        FollowUpDoneChoice.APPOINTMENT_OR_WILL_COME ->
+                            onAppointmentWillCome(apptMode, branch, apptDate.trim(), apptTime.trim(), note.trim())
+                        FollowUpDoneChoice.NOT_INTERESTED ->
+                            onNotInterested(note.trim())
+                        FollowUpDoneChoice.NO_ANSWER ->
+                            onNoAnswer(needFollowBack, followBackDate.trim(), note.trim())
+                    }
+                },
+                modifier = Modifier.testTag("confirm_followup_outcome_button")
+            ) {
+                Text("Save Outcome")
             }
         },
         dismissButton = {

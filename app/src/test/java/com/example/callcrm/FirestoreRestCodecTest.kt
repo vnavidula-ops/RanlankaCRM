@@ -41,14 +41,16 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `call types include Positive Price asking, Watch, Silver, Coin Buy, Coin Sell, and all Other Negative categories`() {
-        assertEquals(13, CrmWebSettings.CALL_TYPES.size)
+    fun `call types include Positive Price asking, Watch, Silver, Coin Buy, Coin Sell, Broken Jewellery, Availability Check, and Negative categories`() {
+        assertEquals(15, CrmWebSettings.CALL_TYPES.size)
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Positive / Price asking"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Appointment"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Watch"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Silver"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Coin Buy"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Coin Sell"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Broken Jewellery"))
+        assertTrue(CrmWebSettings.CALL_TYPES.contains("Jewellery Availability Check"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Long distance"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Money ex"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Testing report"))
@@ -57,6 +59,7 @@ class FirestoreRestCodecTest {
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Pawn"))
         assertTrue(CrmWebSettings.CALL_TYPES.contains("Diamond only"))
         assertTrue(CrmWebSettings.DEFAULT_COMPANIES.contains("Gold Brothers"))
+        assertTrue(CrmWebSettings.DEFAULT_COMPANIES.contains("3CX"))
         assertTrue(CrmWebSettings.DEFAULT_COMPANIES.any { it.contains("RNLNWL") })
         assertTrue(CrmWebSettings.DEFAULT_COMPANIES.any { it.contains("RNLMLV") })
         assertEquals(listOf("Nawala", "Mount Lavinia"), CrmWebSettings.SHOWROOM_BRANCHES)
@@ -111,6 +114,15 @@ class FirestoreRestCodecTest {
         val notVisited = dueToday.copy(id = "rec_7", status = "Not Visited / Not Answer")
         val rescheduledToday = dueToday.copy(id = "rec_8", status = "Rescheduled", apptDate = today)
 
+        val notInterested = pawnFlagged.copy(id = "rec_not_int", status = "Not Interested", followUpDone = true, cancelled = true)
+        val noAnswerCompleted = pawnFlagged.copy(id = "rec_no_ans_done", status = "No Answer - Completed", followUpDone = true, cancelled = true)
+        val futureFollowBack = pawnFlagged.copy(id = "rec_future_fb", status = "Follow-Up", apptDate = "2026-12-17", followUpDone = false)
+
+        assertTrue(CrmRepository.isAppointmentOrWillCome(dueToday))
+        assertTrue(CrmRepository.isAppointmentOrWillCome(rescheduledToday))
+        assertFalse(CrmRepository.isAppointmentOrWillCome(positiveCall))
+        assertFalse(CrmRepository.isAppointmentOrWillCome(pawnFlagged))
+
         assertTrue(CrmRepository.needsFollowUp(dueToday, today))
         assertTrue(CrmRepository.needsFollowUp(positiveCall, today))
         assertTrue(CrmRepository.needsFollowUp(pawnFlagged, today))
@@ -127,6 +139,9 @@ class FirestoreRestCodecTest {
         assertFalse(CrmRepository.needsFollowUp(future, today))
         assertFalse(CrmRepository.needsFollowUp(visited, today))
         assertFalse(CrmRepository.needsFollowUp(notVisited, today))
+        assertFalse(CrmRepository.needsFollowUp(notInterested, today))
+        assertFalse(CrmRepository.needsFollowUp(noAnswerCompleted, today))
+        assertFalse(CrmRepository.needsFollowUp(futureFollowBack, today))
     }
 
     @Test
@@ -502,5 +517,91 @@ class FirestoreRestCodecTest {
         assertTrue(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 2, currentVersionName = "1.1.0"))
         assertFalse(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 115, currentVersionName = "1.1.15"))
         assertFalse(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 120, currentVersionName = "1.1.20"))
+    }
+
+    @Test
+    fun `broken jewellery and availability check summary counts and same-day deduplication work correctly`() {
+        val date = "2026-12-15"
+        val records = listOf(
+            CrmRecord(
+                id = "rec_bj",
+                callDate = date,
+                customerName = "Saman",
+                phone = "0775551111",
+                callType = "Broken Jewellery",
+                status = "Broken Jewellery"
+            ),
+            CrmRecord(
+                id = "rec_avail",
+                callDate = date,
+                customerName = "Nadeesha",
+                phone = "0775552222",
+                callType = "Jewellery Availability Check",
+                status = "Jewellery Availability Check"
+            )
+        )
+        val summary = SummaryReportCalculator.calculate(records, date, SummaryPeriod.DAILY)
+        assertEquals(2, summary.totalCalls)
+        assertEquals(2, summary.positiveCalls)
+        assertEquals(1, summary.brokenJewelleryCount)
+        assertEquals(1, summary.jewelleryAvailabilityCount)
+
+        val dupMatch = CrmRepository.findSameDayDuplicateRecord(
+            records = records,
+            phone = "+94 77 555 1111",
+            customerName = "Saman",
+            callDate = date
+        )
+        assertEquals("rec_bj", dupMatch?.id)
+        assertNull(CrmRepository.findSameDayDuplicateRecord(records, "0775551111", "Saman", "2026-12-16"))
+    }
+
+    @Test
+    fun `voip notification parser extracts WhatsApp and 3CX calls accurately`() {
+        val waCall = CallerIdParser.parseVoipCallNotification(
+            packageName = "com.whatsapp",
+            category = "call",
+            isOngoing = true,
+            title = "Kasun Fernando",
+            text = "Ongoing voice call"
+        )
+        assertEquals("WhatsApp", waCall?.appSource)
+        assertEquals("Kasun Fernando", waCall?.callerName)
+
+        val tcxCall = CallerIdParser.parseVoipCallNotification(
+            packageName = "com.tcx.sipphone",
+            category = "call",
+            isOngoing = true,
+            title = "3CX Call",
+            text = "Incoming call from +94 77 888 9999"
+        )
+        assertEquals("3CX", tcxCall?.appSource)
+        assertEquals("+94 77 888 9999", tcxCall?.phone)
+    }
+
+    @Test
+    fun `recording matcher isolates recordings when two customers share the same name`() {
+        val t1 = 1_765_600_000_000L
+        val t2 = t1 + 3_600_000L // 1 hour later, same name "Kamal" different phone
+        val recForKamal1 = CallRecordingFile("u_k1", null, "Call recording Kamal_261213_100030.m4a", t1 + 30_000L, 30_000L)
+        val recForKamal2 = CallRecordingFile("u_k2", null, "Call recording Kamal_261213_110030.m4a", t2 + 30_000L, 30_000L)
+
+        val kamal1Attempt = CallAttempt("a1", "Incoming", "30s", 30L, t1, "2026-12-13", "10:00")
+        val kamal2Attempt = CallAttempt("a2", "Incoming", "30s", 30L, t2, "2026-12-13", "11:00")
+
+        val allEntries = listOf(
+            DeviceCallLogEntry("a1", "Kamal", "0771112222", "Incoming", "30s", 30L, t1, "2026-12-13", "10:00", calls = listOf(kamal1Attempt)),
+            DeviceCallLogEntry("a2", "Kamal", "0713334444", "Incoming", "30s", 30L, t2, "2026-12-13", "11:00", calls = listOf(kamal2Attempt))
+        )
+
+        val filteredForKamal1 = CallRecordingScanner.filterRecordingsForCustomer(
+            candidates = listOf(recForKamal1, recForKamal2),
+            phone = "0771112222",
+            customerName = "Kamal",
+            calls = listOf(kamal1Attempt),
+            allRecentCalls = allEntries,
+            duplicateNameExists = true
+        )
+        assertEquals(listOf("u_k1"), filteredForKamal1.map { it.uriString })
     }
 }

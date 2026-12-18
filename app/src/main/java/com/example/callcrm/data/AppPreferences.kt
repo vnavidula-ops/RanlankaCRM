@@ -12,7 +12,9 @@ import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.MemberNumber
 import com.example.callcrm.model.PendingMutation
+import com.example.callcrm.model.VoipCallLogEntry
 import com.example.callcrm.ui.theme.ThemeMode
+import com.example.callcrm.util.FormatUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -46,6 +48,7 @@ class AppPreferences(private val context: Context) {
         val CALLER_ID_CACHE_JSON = stringPreferencesKey("caller_id_cache_json")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
+        val VOIP_CALLS_JSON = stringPreferencesKey("voip_calls_json")
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.callCrmDataStore.data.map { prefs ->
@@ -79,6 +82,10 @@ class AppPreferences(private val context: Context) {
 
     val callerIdCacheFlow: Flow<Map<String, String>> = context.callCrmDataStore.data.map { prefs ->
         decodeCallerIdCache(prefs[Keys.CALLER_ID_CACHE_JSON] ?: "")
+    }
+
+    val voipCallsFlow: Flow<List<VoipCallLogEntry>> = context.callCrmDataStore.data.map { prefs ->
+        decodeVoipCalls(prefs[Keys.VOIP_CALLS_JSON] ?: "")
     }
 
     suspend fun getSettings(): AppSettingsState = settingsFlow.first()
@@ -244,6 +251,49 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun getVoipCalls(): List<VoipCallLogEntry> {
+        val raw = context.callCrmDataStore.data.first()[Keys.VOIP_CALLS_JSON] ?: ""
+        return decodeVoipCalls(raw)
+    }
+
+    suspend fun upsertVoipCall(entry: VoipCallLogEntry) {
+        context.callCrmDataStore.edit { prefs ->
+            val current = decodeVoipCalls(prefs[Keys.VOIP_CALLS_JSON] ?: "").toMutableList()
+            val existingIdx = current.indexOfFirst { it.id == entry.id }
+            if (existingIdx >= 0) {
+                val old = current[existingIdx]
+                current[existingIdx] = entry.copy(
+                    name = entry.name.ifBlank { old.name },
+                    phone = entry.phone.ifBlank { old.phone },
+                    durationSeconds = maxOf(old.durationSeconds, entry.durationSeconds)
+                )
+            } else {
+                // Also avoid near-duplicate entries within 45s for the same app & phone/name
+                val nearDupIdx = current.indexOfFirst { existing ->
+                    existing.appSource == entry.appSource &&
+                        kotlin.math.abs(existing.timestampMillis - entry.timestampMillis) <= 45_000L &&
+                        ((entry.phone.isNotBlank() && FormatUtils.phonesMatch(existing.phone, entry.phone)) ||
+                            (entry.name.isNotBlank() && existing.name.equals(entry.name, ignoreCase = true)))
+                }
+                if (nearDupIdx >= 0) {
+                    val old = current[nearDupIdx]
+                    current[nearDupIdx] = old.copy(
+                        name = entry.name.ifBlank { old.name },
+                        phone = entry.phone.ifBlank { old.phone },
+                        direction = if (entry.durationSeconds > 0) entry.direction else old.direction,
+                        durationSeconds = maxOf(old.durationSeconds, entry.durationSeconds)
+                    )
+                } else {
+                    current.add(0, entry)
+                }
+            }
+            val trimmed = current
+                .sortedByDescending { it.timestampMillis }
+                .take(200)
+            prefs[Keys.VOIP_CALLS_JSON] = encodeVoipCalls(trimmed)
+        }
+    }
+
     private fun encodeQueue(list: List<PendingMutation>): String {
         val arr = JSONArray()
         for (item in list) {
@@ -381,6 +431,51 @@ class AppPreferences(private val context: Context) {
             if (k.isNotBlank() && v.isNotBlank()) {
                 out[k] = v
             }
+        }
+        return out
+    }
+
+    private fun encodeVoipCalls(list: List<VoipCallLogEntry>): String {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("appSource", item.appSource)
+                    .put("name", item.name)
+                    .put("phone", item.phone)
+                    .put("direction", item.direction)
+                    .put("durationSeconds", item.durationSeconds)
+                    .put("timestampMillis", item.timestampMillis)
+                    .put("callDate", item.callDate)
+                    .put("time", item.time)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeVoipCalls(raw: String): List<VoipCallLogEntry> {
+        if (raw.isBlank()) return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<VoipCallLogEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "")
+            val appSource = obj.optString("appSource", "")
+            if (id.isBlank() || appSource.isBlank()) continue
+            out.add(
+                VoipCallLogEntry(
+                    id = id,
+                    appSource = appSource,
+                    name = obj.optString("name", ""),
+                    phone = obj.optString("phone", ""),
+                    direction = obj.optString("direction", "Incoming"),
+                    durationSeconds = obj.optLong("durationSeconds", 0L),
+                    timestampMillis = obj.optLong("timestampMillis", 0L),
+                    callDate = obj.optString("callDate", ""),
+                    time = obj.optString("time", "")
+                )
+            )
         }
         return out
     }

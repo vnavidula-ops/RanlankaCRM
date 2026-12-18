@@ -157,7 +157,8 @@ fun RecentCallsScreen(
                 it.name.contains(q, ignoreCase = true) ||
                     it.phone.contains(q, ignoreCase = true) ||
                     it.direction.contains(q, ignoreCase = true) ||
-                    it.simCompanyHint.contains(q, ignoreCase = true)
+                    it.simCompanyHint.contains(q, ignoreCase = true) ||
+                    it.callSource.contains(q, ignoreCase = true)
             }
         }
     }
@@ -269,7 +270,7 @@ fun RecentCallsScreen(
                         }
                         IconButton(
                             onClick = { dismissTruecallerBanner = true },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -469,7 +470,7 @@ private fun RecentCallCard(
                     text = buildString {
                         append("Last: ${entry.direction}")
                         if (entry.callCount > 1) append(" (${entry.callCount} calls)")
-                        append(" • Max ${entry.durationText} • ${entry.callDate} ${entry.time}")
+                        append(" • Today: ${entry.durationText} • ${entry.callDate} ${entry.time}")
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -479,6 +480,11 @@ private fun RecentCallCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (entry.callSource == "WhatsApp") {
+                        InfoChip(text = "WhatsApp", tint = StatusGreen)
+                    } else if (entry.callSource == "3CX") {
+                        InfoChip(text = "3CX", tint = StatusBlue)
+                    }
                     if (entry.nameSource == "Truecaller") {
                         InfoChip(text = "Truecaller", tint = StatusBlue)
                     } else if (entry.nameSource == "CRM") {
@@ -552,12 +558,17 @@ private fun CallCustomerDetailSheet(
         if (hasAudioPermission) {
             scanningRecordings = true
             recordings = withContext(Dispatchers.IO) {
+                val dupName = entry.name.trim().isNotBlank() && allRecentCalls.any { other ->
+                    !FormatUtils.phonesMatch(other.phone, entry.phone) &&
+                        other.name.trim().equals(entry.name.trim(), ignoreCase = true)
+                }
                 CallRecordingScanner.findRecordingsForCustomer(
                     context = context,
                     phone = entry.phone,
                     customerName = entry.name,
                     calls = entry.calls,
-                    allRecentCalls = allRecentCalls
+                    allRecentCalls = allRecentCalls,
+                    duplicateNameExists = dupName
                 )
             }
             scanningRecordings = false
@@ -690,12 +701,17 @@ private fun CallCustomerDetailSheet(
                 } else if (entry.nameSource == "CRM") {
                     InfoChip(text = "CRM Match", tint = GoldAccent)
                 }
+                if (entry.callSource == "WhatsApp") {
+                    InfoChip(text = "WhatsApp Call", tint = StatusGreen)
+                } else if (entry.callSource == "3CX") {
+                    InfoChip(text = "3CX Call", tint = StatusBlue)
+                }
                 InfoChip(
                     text = "Last Call: ${entry.direction}",
                     tint = if (entry.direction == "Incoming") StatusGreen else StatusBlue
                 )
                 InfoChip(
-                    text = "Longest Duration: ${entry.durationText}",
+                    text = "Today Total: ${entry.durationText}",
                     tint = MaterialTheme.colorScheme.primary
                 )
                 if (entry.simSlot >= 0 && entry.simCompanyHint.isNotBlank()) {
@@ -797,7 +813,7 @@ private fun CallCustomerDetailSheet(
                                             onClick = { togglePlayback(rec) },
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(44.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(

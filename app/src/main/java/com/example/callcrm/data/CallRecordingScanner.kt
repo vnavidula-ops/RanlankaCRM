@@ -99,7 +99,8 @@ object CallRecordingScanner {
         phone: String,
         customerName: String,
         calls: List<CallAttempt>,
-        allRecentCalls: List<DeviceCallLogEntry> = emptyList()
+        allRecentCalls: List<DeviceCallLogEntry> = emptyList(),
+        duplicateNameExists: Boolean = false
     ): List<CallRecordingFile> {
         if (!hasAudioPermission(context)) return emptyList()
         val allAudio = collectCandidateRecordings(context)
@@ -108,7 +109,8 @@ object CallRecordingScanner {
             phone = phone,
             customerName = customerName,
             calls = calls,
-            allRecentCalls = allRecentCalls
+            allRecentCalls = allRecentCalls,
+            duplicateNameExists = duplicateNameExists
         )
     }
 
@@ -162,7 +164,8 @@ object CallRecordingScanner {
         phone: String,
         customerName: String,
         calls: List<CallAttempt>,
-        allRecentCalls: List<DeviceCallLogEntry> = emptyList()
+        allRecentCalls: List<DeviceCallLogEntry> = emptyList(),
+        duplicateNameExists: Boolean = false
     ): List<CallRecordingFile> {
         if (candidates.isEmpty()) return emptyList()
 
@@ -171,9 +174,15 @@ object CallRecordingScanner {
         val usableName = cleanName.count { it.isLetter() } >= 3 &&
             cleanName !in genericNameStopWords
 
-        // Flatten all answered calls across all customers to disambiguate generic timestamp-only filenames
+        // Flatten all answered calls across all other customers to disambiguate namesakes & generic filenames
         val otherAnsweredAttempts: List<Pair<String, CallAttempt>> = allRecentCalls
-            .filter { !FormatUtils.phonesMatch(it.phone, phone) }
+            .filter { other ->
+                if (targetKey.isNotEmpty()) {
+                    !FormatUtils.phonesMatch(other.phone, phone)
+                } else {
+                    !other.name.trim().equals(cleanName, ignoreCase = true)
+                }
+            }
             .flatMap { entry ->
                 val key = FormatUtils.normalizePhoneKey(entry.phone)
                 entry.calls
@@ -182,6 +191,13 @@ object CallRecordingScanner {
             }
 
         val targetAnsweredCalls = calls.filter { it.durationSeconds > 0L && it.timestampMillis > 0L }
+
+        val hasSameNameOtherCustomer = duplicateNameExists || (usableName && allRecentCalls.any { other ->
+            val otherNameLower = other.name.trim().lowercase()
+            otherNameLower.length >= 3 &&
+                (if (targetKey.isNotEmpty()) !FormatUtils.phonesMatch(other.phone, phone) else false) &&
+                (otherNameLower == cleanName || matchesCustomerNameInFilename(otherNameLower, cleanName))
+        })
 
         val matched = candidates.filter { file ->
             val filePhoneKeys = extractPhoneKeysFromFilename(file.displayName)
@@ -202,10 +218,22 @@ object CallRecordingScanner {
                 return@filter false
             }
 
-            // Second priority: exact customer contact name in filename (e.g. "Call recording Kamal Perera_261213.m4a")
+            val bestTargetDistance = bestTimestampDistance(file, targetAnsweredCalls)
+            val closerOtherCallExists = otherAnsweredAttempts.any { (_, otherAttempt) ->
+                val otherDist = attemptTimestampDistance(file, otherAttempt)
+                otherDist != null && (bestTargetDistance == null || otherDist < bestTargetDistance)
+            }
+
+            // Second priority: customer contact name in filename (using strict word-boundary match)
             val nameNoExtLower = file.displayName.substringBeforeLast('.').lowercase()
             val matchesTargetName = usableName && matchesCustomerNameInFilename(nameNoExtLower, cleanName)
             if (matchesTargetName) {
+                // Never claim a recording whose timestamp matches another customer's call!
+                if (closerOtherCallExists) return@filter false
+                // If another customer shares this name, require timestamp match against THIS customer's call attempts.
+                if (hasSameNameOtherCustomer) {
+                    return@filter bestTargetDistance != null
+                }
                 return@filter true
             }
 
@@ -221,15 +249,7 @@ object CallRecordingScanner {
             }
 
             // Third priority: strict timestamp + duration match ONLY for answered calls (> 0s)
-            val bestTargetDistance = bestTimestampDistance(file, targetAnsweredCalls)
-                ?: return@filter false
-
-            // Ensure no other customer has an answered call closer to this recording's timestamp
-            val closerOtherCallExists = otherAnsweredAttempts.any { (_, otherAttempt) ->
-                val otherDist = attemptTimestampDistance(file, otherAttempt)
-                otherDist != null && otherDist < bestTargetDistance
-            }
-
+            if (bestTargetDistance == null) return@filter false
             !closerOtherCallExists
         }
 
@@ -238,12 +258,16 @@ object CallRecordingScanner {
             .sortedByDescending { it.dateAddedMillis }
     }
 
-    private fun matchesCustomerNameInFilename(nameNoExtLower: String, customerNameLower: String): Boolean {
+    internal fun matchesCustomerNameInFilename(nameNoExtLower: String, customerNameLower: String): Boolean {
+        val cleanTarget = customerNameLower.trim()
+        if (cleanTarget.isEmpty()) return false
         val cleanedFile = nameNoExtLower
             .replace("call recording", " ")
+            .replace("recording", " ")
             .replace('_', ' ')
             .replace('-', ' ')
-        return cleanedFile.contains(customerNameLower)
+        val boundaryRegex = Regex("""(?:^|[^a-z0-9])${Regex.escape(cleanTarget)}(?:$|[^a-z0-9])""", RegexOption.IGNORE_CASE)
+        return boundaryRegex.containsMatchIn(cleanedFile)
     }
 
     private fun bestTimestampDistance(

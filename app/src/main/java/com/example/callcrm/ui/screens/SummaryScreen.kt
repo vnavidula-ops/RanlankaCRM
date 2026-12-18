@@ -561,6 +561,8 @@ fun SummaryScreen(
                     StatLineRow("Silver", "${summary.silverCount}")
                     StatLineRow("Coin Buy", "${summary.coinBuyCount}")
                     StatLineRow("Coin Sell", "${summary.coinSellCount}")
+                    StatLineRow("Broken Jewellery", "${summary.brokenJewelleryCount}")
+                    StatLineRow("Jewellery Availability Check", "${summary.jewelleryAvailabilityCount}")
                     if (summary.otherPositiveCount > 0) {
                         StatLineRow("Other Positive", "${summary.otherPositiveCount}")
                     }
@@ -616,6 +618,8 @@ fun SummaryScreen(
                     StatLineRow("Silver Calls", "${summary.silverCount}")
                     StatLineRow("Coin Buy Calls", "${summary.coinBuyCount}")
                     StatLineRow("Coin Sell Calls", "${summary.coinSellCount}")
+                    StatLineRow("Broken Jewellery Calls", "${summary.brokenJewelleryCount}")
+                    StatLineRow("Jewellery Availability Check", "${summary.jewelleryAvailabilityCount}")
                     StatLineRow("Diamond Calls", "${summary.diamondOnlyCount}")
                     StatLineRow("Gem Calls", "${summary.gemCount}")
                 }

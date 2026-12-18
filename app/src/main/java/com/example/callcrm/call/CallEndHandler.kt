@@ -47,6 +47,12 @@ object CallEndHandler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val stateMutex = Mutex()
 
+    @Volatile
+    private var lastEmittedPhoneKey: String = ""
+
+    @Volatile
+    private var lastEmittedAtMillis: Long = 0L
+
     suspend fun handlePhoneStateTransition(
         context: Context,
         newState: Int,
@@ -56,6 +62,7 @@ object CallEndHandler {
             if (fallbackNumber.isNotBlank()) {
                 CallerIdTracker.recordActivePhone(fallbackNumber)
             }
+            CallerIdNotificationListener.refreshFromActiveNotifications()
         }
 
         stateMutex.withLock {
@@ -71,6 +78,7 @@ object CallEndHandler {
 
             // Give Android CallLog provider & Truecaller notification a moment to commit
             delay(1300L)
+            CallerIdNotificationListener.refreshFromActiveNotifications()
 
             val suggestedCache = prefs.getCallerIdCache()
             val crmRecords = app.repository.sharedState.value.records
@@ -80,7 +88,7 @@ object CallEndHandler {
                 crmRecords = crmRecords,
                 suggestedCallerNames = suggestedCache
             )
-            val latestCall = if (rawLatest != null) {
+            var latestCall = if (rawLatest != null) {
                 rawLatest
             } else {
                 val contactName = FormatUtils.capitalizeWordsStart(
@@ -113,12 +121,34 @@ object CallEndHandler {
                 )
             }
 
+            val resolvedPhoneKey = FormatUtils.normalizePhoneKey(latestCall.phone)
+            if (latestCall.customerName.isBlank()) {
+                val pendingTcName = CallerIdTracker.consumePendingTruecallerName()
+                if (pendingTcName.isNotBlank()) {
+                    if (resolvedPhoneKey.length >= 7) {
+                        prefs.saveSuggestedCallerName(resolvedPhoneKey, pendingTcName)
+                        CallerIdSuggestionBus.notifyUpdated()
+                    }
+                    latestCall = latestCall.copy(
+                        customerName = FormatUtils.capitalizeWordsStart(pendingTcName),
+                        nameSource = "Truecaller"
+                    )
+                }
+            }
+
+            val nowMillis = System.currentTimeMillis()
+            if (resolvedPhoneKey == lastEmittedPhoneKey && (nowMillis - lastEmittedAtMillis) < 10_000L) {
+                return@withLock
+            }
+
             val dedupKey = "${latestCall.callLogId}|${latestCall.phone}|${latestCall.callDate}|${latestCall.time}"
             val lastKey = prefs.getLastHandledCallKey()
             if (dedupKey == lastKey && dedupKey.isNotBlank()) {
                 return@withLock
             }
             prefs.setLastHandledCallKey(dedupKey)
+            lastEmittedPhoneKey = resolvedPhoneKey
+            lastEmittedAtMillis = nowMillis
 
             NotificationHelper.showCallEndedNotification(context, latestCall)
             CallCaptureBus.emitCapturedCall(latestCall)

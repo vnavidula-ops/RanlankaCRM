@@ -58,6 +58,7 @@ import com.example.callcrm.ui.components.AppUpdateDialog
 import com.example.callcrm.ui.components.CallCrmTopBar
 import com.example.callcrm.ui.components.CancelAppointmentDialog
 import com.example.callcrm.ui.components.CloseDealDialog
+import com.example.callcrm.ui.components.FollowUpOutcomeDialog
 import com.example.callcrm.ui.components.NotVisitedNoAnswerDialog
 import com.example.callcrm.ui.components.QuickCallEntryBottomSheet
 import com.example.callcrm.ui.components.RecordEditDialog
@@ -114,7 +115,8 @@ class MainActivity : ComponentActivity() {
                 simSlot = intent.getIntExtra(NotificationHelper.EXTRA_CALL_SIM_SLOT, -1),
                 simCompanyHint = intent.getStringExtra(NotificationHelper.EXTRA_CALL_SIM_HINT).orEmpty(),
                 source = intent.getStringExtra(NotificationHelper.EXTRA_CALL_SOURCE).orEmpty()
-                    .ifBlank { "android" }
+                    .ifBlank { "android" },
+                callSource = intent.getStringExtra(NotificationHelper.EXTRA_CALL_SOURCE_TYPE).orEmpty()
             )
             CallCaptureBus.emitCapturedCall(call)
             intent.removeExtra(NotificationHelper.EXTRA_OPEN_CALL_CAPTURE)
@@ -144,6 +146,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val notVisitedTarget by viewModel.notVisitedTarget.collectAsStateWithLifecycle()
     val visitedOnlyTarget by viewModel.visitedOnlyTarget.collectAsStateWithLifecycle()
     val rescheduleTarget by viewModel.rescheduleTarget.collectAsStateWithLifecycle()
+    val followUpOutcomeTarget by viewModel.followUpOutcomeTarget.collectAsStateWithLifecycle()
     val editTarget by viewModel.editTarget.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
@@ -302,6 +305,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             onOpenCloseDeal = { viewModel.openCloseDeal(it) },
                             onOpenNotVisitedNoAnswer = { viewModel.openNotVisitedDialog(it) },
                             onOpenReschedule = { viewModel.openRescheduleDialog(it) },
+                            onOpenFollowUpDone = { viewModel.openFollowUpOutcomeDialog(it) },
                             onEditRecord = { viewModel.openEditRecord(it) }
                         )
                         MainTab.QUEUE -> QueueScreen(
@@ -379,6 +383,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         QuickCallEntryBottomSheet(
             capturedCall = activeCall,
             records = sharedState.records,
+            allRecentCalls = recentCalls,
             webSettings = sharedState.settings,
             customFieldsConfig = sharedState.customFieldsConfig,
             onDismiss = { viewModel.dismissQuickCapture() },
@@ -468,6 +473,24 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             onDismiss = { viewModel.dismissRescheduleDialog() },
             onConfirm = { newDate, newTime, note ->
                 viewModel.submitRescheduleFollowUp(rescheduleRecord, newDate, newTime, note)
+            }
+        )
+    }
+
+    val outcomeRecord = followUpOutcomeTarget
+    if (outcomeRecord != null) {
+        FollowUpOutcomeDialog(
+            record = outcomeRecord,
+            branches = sharedState.settings.branches,
+            onDismiss = { viewModel.dismissFollowUpOutcomeDialog() },
+            onAppointmentWillCome = { mode, branch, date, time, note ->
+                viewModel.submitFollowUpAsAppointment(outcomeRecord, mode, branch, date, time, note)
+            },
+            onNotInterested = { note ->
+                viewModel.submitFollowUpNotInterested(outcomeRecord, note)
+            },
+            onNoAnswer = { needFollowBack, followBackDate, note ->
+                viewModel.submitFollowUpNoAnswer(outcomeRecord, needFollowBack, followBackDate, note)
             }
         )
     }

@@ -69,6 +69,7 @@ fun TodayScreen(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onToggleFollowUp: (CrmRecord, Boolean) -> Unit,
+    onOpenFollowUpDone: (CrmRecord) -> Unit,
     onOpenVisitedOnly: (CrmRecord) -> Unit,
     onOpenCloseDeal: (CrmRecord) -> Unit,
     onOpenNotVisitedNoAnswer: (CrmRecord) -> Unit,
@@ -227,6 +228,7 @@ fun TodayScreen(
                         val isRegularCaller = !isRegular && phoneKey in callerKeys
                         val isFollowUp = CrmRepository.needsFollowUp(record, today)
                         val isEligible = CrmRepository.isFollowUpEligible(record)
+                        val isApptOrWillCome = CrmRepository.isAppointmentOrWillCome(record)
                         var menuExpanded by remember(record.id) { mutableStateOf(false) }
 
                         CrmRecordCard(
@@ -234,132 +236,176 @@ fun TodayScreen(
                             isRegular = isRegular,
                             isRegularCaller = isRegularCaller,
                             showFollowUpCheckbox = isEligible,
-                            onToggleFollowUp = { checked -> onToggleFollowUp(record, checked) },
+                            onToggleFollowUp = { checked ->
+                                if (checked && isFollowUp && !isApptOrWillCome) {
+                                    onOpenFollowUpDone(record)
+                                } else {
+                                    onToggleFollowUp(record, checked)
+                                }
+                            },
                             onClick = { onEditRecord(record) },
                             trailingMenuContent = {
-                                Box {
-                                    IconButton(
-                                        onClick = { menuExpanded = true },
-                                        modifier = Modifier.testTag("followup_menu_${record.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "Follow-Up Outcome Actions",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = menuExpanded,
-                                        onDismissRequest = { menuExpanded = false }
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Not Visited / Not Answer") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.PhoneDisabled,
-                                                    contentDescription = null,
-                                                    tint = StatusRed
+                                if (isFollowUp || isEligible) {
+                                    Box {
+                                        IconButton(
+                                            onClick = { menuExpanded = true },
+                                            modifier = Modifier.testTag("followup_menu_${record.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = "Follow-Up Outcome Actions",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false }
+                                        ) {
+                                            if (isApptOrWillCome) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Not Visited / Not Answer") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.PhoneDisabled,
+                                                            contentDescription = null,
+                                                            tint = StatusRed
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onOpenNotVisitedNoAnswer(record)
+                                                    }
                                                 )
-                                            },
-                                            onClick = {
-                                                menuExpanded = false
-                                                onOpenNotVisitedNoAnswer(record)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Visited Only (Add Reason)") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.Storefront,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
+                                                DropdownMenuItem(
+                                                    text = { Text("Visited Only (Add Reason)") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.Storefront,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onOpenVisitedOnly(record)
+                                                    }
                                                 )
-                                            },
-                                            onClick = {
-                                                menuExpanded = false
-                                                onOpenVisitedOnly(record)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Close Business") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.CheckCircleOutline,
-                                                    contentDescription = null,
-                                                    tint = StatusGreen
+                                                DropdownMenuItem(
+                                                    text = { Text("Close Business") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.CheckCircleOutline,
+                                                            contentDescription = null,
+                                                            tint = StatusGreen
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onOpenCloseDeal(record)
+                                                    }
                                                 )
-                                            },
-                                            onClick = {
-                                                menuExpanded = false
-                                                onOpenCloseDeal(record)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Reschedule") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Rounded.Schedule,
-                                                    contentDescription = null,
-                                                    tint = StatusBlue
+                                                DropdownMenuItem(
+                                                    text = { Text("Reschedule") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.Schedule,
+                                                            contentDescription = null,
+                                                            tint = StatusBlue
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onOpenReschedule(record)
+                                                    }
                                                 )
-                                            },
-                                            onClick = {
-                                                menuExpanded = false
-                                                onOpenReschedule(record)
+                                            } else {
+                                                DropdownMenuItem(
+                                                    text = { Text("Follow-Up Done") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.CheckCircleOutline,
+                                                            contentDescription = null,
+                                                            tint = StatusGreen
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onOpenFollowUpDone(record)
+                                                    }
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
                             }
                         ) {
                             if (isFollowUp) {
                                 Spacer(Modifier.height(4.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { onOpenVisitedOnly(record) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                        modifier = Modifier.weight(1f)
+                                if (isApptOrWillCome) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Rounded.Storefront,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(" Visited", style = MaterialTheme.typography.labelMedium)
-                                    }
+                                        OutlinedButton(
+                                            onClick = { onOpenVisitedOnly(record) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Storefront,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(" Visited", style = MaterialTheme.typography.labelMedium)
+                                        }
 
+                                        Button(
+                                            onClick = { onOpenCloseDeal(record) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1.1f)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.CheckCircleOutline,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(" Closed", style = MaterialTheme.typography.labelMedium)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = { onOpenNotVisitedNoAnswer(record) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRed),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(" Not Visited", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                } else {
                                     Button(
-                                        onClick = { onOpenCloseDeal(record) },
+                                        onClick = { onOpenFollowUpDone(record) },
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                        modifier = Modifier.weight(1.1f)
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("followup_done_button_${record.id}")
                                     ) {
                                         Icon(
                                             Icons.Rounded.CheckCircleOutline,
                                             contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        Text(" Closed", style = MaterialTheme.typography.labelMedium)
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = { onOpenNotVisitedNoAnswer(record) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRed),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(" Not Visited", style = MaterialTheme.typography.labelMedium)
+                                        Text("  Follow-Up Done", style = MaterialTheme.typography.labelLarge)
                                     }
                                 }
                             }
