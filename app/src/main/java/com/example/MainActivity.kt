@@ -8,10 +8,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
@@ -42,8 +50,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -322,7 +335,31 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                Crossfade(targetState = selectedTab, label = "tabCrossfade") { tab ->
+                if (selectedTab != MainTab.SUMMARY) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ranlanka_watermark),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth(0.82f)
+                            .align(Alignment.Center)
+                            .alpha(0.045f)
+                    )
+                }
+
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        (fadeIn(animationSpec = tween(220)) +
+                            slideInHorizontally(animationSpec = tween(240)) { width -> direction * (width / 10) })
+                            .togetherWith(
+                                fadeOut(animationSpec = tween(160)) +
+                                    slideOutHorizontally(animationSpec = tween(180)) { width -> -direction * (width / 14) }
+                            )
+                    },
+                    label = "tabTransition"
+                ) { tab ->
                     when (tab) {
                         MainTab.TODAY -> TodayScreen(
                             records = roleFilteredRecords,

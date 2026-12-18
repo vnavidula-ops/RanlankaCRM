@@ -1,10 +1,16 @@
 package com.example.callcrm.ui.components
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -13,20 +19,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -54,7 +61,6 @@ import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
-import com.example.callcrm.ui.theme.MaroonDark
 import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.util.CompanySummaryBreakdown
 import com.example.callcrm.util.FormatUtils
@@ -81,6 +87,7 @@ fun rememberAnimatedGoldGlowAlpha(): Float {
     return alpha
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RanLankaSummaryHeroHeader(
     periodDisplay: String,
@@ -91,12 +98,49 @@ fun RanLankaSummaryHeroHeader(
     onOpenRoleSwitcher: () -> Unit
 ) {
     val glowAlpha = rememberAnimatedGoldGlowAlpha()
+    val shimmerTransition = rememberInfiniteTransition(label = "heroShimmer")
+    val shimmerOffset by shimmerTransition.animateFloat(
+        initialValue = -250f,
+        targetValue = 1150f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "heroShimmerOffset"
+    )
+
+    val animatedDealTotal by animateFloatAsState(
+        targetValue = dealTotalLkr.toFloat(),
+        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        label = "heroDealTotal"
+    )
+    val animatedDealsCount by animateIntAsState(
+        targetValue = closedDealsCount,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "heroDealsCount"
+    )
+    val animatedWeight by animateFloatAsState(
+        targetValue = totalWeightGrams.toFloat(),
+        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+        label = "heroWeight"
+    )
+
     val borderBrush = Brush.linearGradient(
         colors = listOf(
             GoldBright.copy(alpha = glowAlpha),
-            GoldAccent.copy(alpha = 0.45f),
+            GoldAccent.copy(alpha = 0.42f),
             GoldBright.copy(alpha = glowAlpha)
         )
+    )
+
+    val shimmerOverlay = Brush.linearGradient(
+        colors = listOf(
+            Color.Transparent,
+            GoldBright.copy(alpha = 0.08f),
+            Color.Transparent
+        ),
+        start = Offset(shimmerOffset, 0f),
+        end = Offset(shimmerOffset + 340f, 340f)
     )
 
     Box(
@@ -105,10 +149,12 @@ fun RanLankaSummaryHeroHeader(
             .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF3B0324), MaroonPrimary, Color(0xFF1A0B14))
+                    colors = listOf(Color(0xFF3F0427), MaroonPrimary, Color(0xFF1A0B14))
                 )
             )
+            .background(shimmerOverlay)
             .border(width = 1.4.dp, brush = borderBrush, shape = RoundedCornerShape(22.dp))
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
             .padding(18.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -123,15 +169,15 @@ fun RanLankaSummaryHeroHeader(
                     modifier = Modifier.weight(1f)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.img_ran_lanka_logo_1797593008386),
+                        painter = painterResource(id = R.drawable.ranlanka_logo),
                         contentDescription = "Ran Lanka Gem & Jewellery Logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(56.dp)
                             .clip(CircleShape)
-                            .border(1.5.dp, GoldBright, CircleShape)
+                            .border(1.6.dp, GoldBright, CircleShape)
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Ran Lanka Gem & Jewellery",
                             style = MaterialTheme.typography.titleMedium,
@@ -146,9 +192,9 @@ fun RanLankaSummaryHeroHeader(
                             color = GoldBright
                         )
                         Text(
-                            text = "Colombo Time • $periodDisplay",
+                            text = periodDisplay,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f)
+                            color = Color.White.copy(alpha = 0.74f)
                         )
                     }
                 }
@@ -183,28 +229,53 @@ fun RanLankaSummaryHeroHeader(
                 }
             }
 
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                HeroBranchBadge(text = "📍 Mount Lavinia (RNLMLV)")
+                HeroBranchBadge(text = "📍 Nawala (RNLNWL)")
+            }
+
             HorizontalDivider(color = GoldAccent.copy(alpha = 0.25f))
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "PERIOD DEAL VOLUME ($periodDisplay)",
+                    text = "DEAL VOLUME • $periodDisplay",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.75f),
-                    letterSpacing = 0.8.sp
+                    color = Color.White.copy(alpha = 0.78f),
+                    letterSpacing = 0.6.sp
                 )
                 Text(
-                    text = FormatUtils.formatLkr(dealTotalLkr),
+                    text = FormatUtils.formatLkr(animatedDealTotal.toDouble()),
                     style = MaterialTheme.typography.displaySmall.copy(fontFamily = JetBrainsMono),
                     fontWeight = FontWeight.Bold,
                     color = GoldBright
                 )
                 Text(
-                    text = "$closedDealsCount closed deals • ${FormatUtils.formatWeight(totalWeightGrams)} gold traded",
+                    text = "$animatedDealsCount closed deals • ${FormatUtils.formatWeight(animatedWeight.toDouble())} gold traded",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.82f)
+                    color = Color.White.copy(alpha = 0.84f)
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HeroBranchBadge(text: String) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.30f),
+        border = BorderStroke(0.8.dp, GoldAccent.copy(alpha = 0.45f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
     }
 }
 
@@ -266,18 +337,27 @@ fun LuxuryStatGridCard(
     subtitle: String? = null
 ) {
     val glowAlpha = rememberAnimatedGoldGlowAlpha()
+    val parsedCount = countText.toIntOrNull()
+    val animatedInt by animateIntAsState(
+        targetValue = parsedCount ?: 0,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "statCardCount"
+    )
+    val displayCount = if (parsedCount != null) "$animatedInt" else countText
+
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
         border = BorderStroke(1.dp, accentColor.copy(alpha = (0.35f + glowAlpha * 0.25f).coerceAtMost(0.85f))),
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(Brush.linearGradient(colors = containerGradient))
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 13.dp, vertical = 13.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
@@ -287,7 +367,7 @@ fun LuxuryStatGridCard(
             ) {
                 Text(text = emoji, fontSize = 18.sp)
                 Text(
-                    text = countText,
+                    text = displayCount,
                     style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -298,7 +378,7 @@ fun LuxuryStatGridCard(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.90f),
+                color = Color.White.copy(alpha = 0.92f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -321,13 +401,17 @@ fun LuxuryCompanyBreakdownCard(
     dateLabel: String
 ) {
     val glowAlpha = rememberAnimatedGoldGlowAlpha()
-    val isCmg = company.companyCode.equals("CMG", ignoreCase = true)
-    val isRnl = company.companyCode.startsWith("RNL", ignoreCase = true)
-    val iconEmoji = when {
-        isCmg -> "💰"
-        isRnl -> "👑"
-        else -> "🏢"
+    val code = FormatUtils.extractCompanyCode(company.companyName)
+    val friendlyBranchTitle = when (code) {
+        "RNLMLV" -> "Mount Lavinia Branch (RNLMLV)"
+        "RNLNWL" -> "Nawala Branch (RNLNWL)"
+        else -> company.companyName
     }
+    val animatedVolume by animateFloatAsState(
+        targetValue = company.dealVolumeLkr.toFloat(),
+        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+        label = "companyDealVol"
+    )
 
     Box(
         modifier = Modifier
@@ -335,7 +419,7 @@ fun LuxuryCompanyBreakdownCard(
             .clip(RoundedCornerShape(18.dp))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF230E1B), LuxuryObsidianCardBg)
+                    colors = listOf(Color(0xFF260D1D), LuxuryObsidianCardBg)
                 )
             )
             .border(
@@ -343,6 +427,7 @@ fun LuxuryCompanyBreakdownCard(
                 color = GoldAccent.copy(alpha = 0.45f + glowAlpha * 0.3f),
                 shape = RoundedCornerShape(18.dp)
             )
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
             .padding(16.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -353,15 +438,15 @@ fun LuxuryCompanyBreakdownCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "$iconEmoji ${company.companyName}",
+                        text = "👑 $friendlyBranchTitle",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = GoldBright
                     )
                     Text(
-                        text = dateLabel,
+                        text = "Ran Lanka Gem & Jewellery • $dateLabel",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.68f)
+                        color = Color.White.copy(alpha = 0.70f)
                     )
                 }
                 if (company.dealVolumeLkr > 0.0) {
@@ -371,7 +456,7 @@ fun LuxuryCompanyBreakdownCard(
                         border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.5f))
                     ) {
                         Text(
-                            text = FormatUtils.formatLkr(company.dealVolumeLkr),
+                            text = FormatUtils.formatLkr(animatedVolume.toDouble()),
                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF6EE7B7),
@@ -389,7 +474,7 @@ fun LuxuryCompanyBreakdownCard(
                 if (company.appointments > 0) add(Triple("Appointments", "${company.appointments}", Color(0xFF93C5FD)))
                 if (company.visits > 0) add(Triple("Visits", "${company.visits}", Color(0xFFFDBA74)))
                 if (company.closedBusiness > 0) add(Triple("Closed", "${company.closedBusiness}", Color(0xFF6EE7B7)))
-                if (company.dealVolumeLkr > 0.0) add(Triple("Deal Volume", FormatUtils.formatLkr(company.dealVolumeLkr), GoldBright))
+                if (company.dealVolumeLkr > 0.0) add(Triple("Deal Volume", FormatUtils.formatLkr(animatedVolume.toDouble()), GoldBright))
             }
 
             if (nonZeroMetrics.isNotEmpty()) {
@@ -462,6 +547,14 @@ fun OverallSnapshotKpiCard(
     modifier: Modifier = Modifier
 ) {
     val glowAlpha = rememberAnimatedGoldGlowAlpha()
+    val parsedValue = value.toIntOrNull()
+    val animatedInt by animateIntAsState(
+        targetValue = parsedValue ?: 0,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "snapshotKpiInt"
+    )
+    val displayValue = if (parsedValue != null) "$animatedInt" else value
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -475,6 +568,7 @@ fun OverallSnapshotKpiCard(
                 color = GoldAccent.copy(alpha = 0.45f + glowAlpha * 0.4f),
                 shape = RoundedCornerShape(18.dp)
             )
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
             .padding(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -492,7 +586,7 @@ fun OverallSnapshotKpiCard(
                 )
             }
             Text(
-                text = value,
+                text = displayValue,
                 style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
                 fontWeight = FontWeight.Bold,
                 color = accent,

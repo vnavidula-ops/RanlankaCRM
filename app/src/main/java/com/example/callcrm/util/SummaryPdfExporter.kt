@@ -835,7 +835,10 @@ object SummaryPdfExporter {
             }
             val fileName = "RanLanka_${summary.period.name.lowercase()}_Summary_$tag.pdf"
             val logoBitmap = runCatching {
-                BitmapFactory.decodeResource(context.resources, R.drawable.img_ran_lanka_logo_1797593008386)
+                BitmapFactory.decodeResource(context.resources, R.drawable.ranlanka_logo)
+            }.getOrNull()
+            val watermarkBitmap = runCatching {
+                BitmapFactory.decodeResource(context.resources, R.drawable.ranlanka_watermark)
             }.getOrNull()
 
             val effectiveSnapshot = overallSnapshot ?: SummaryReportCalculator.calculateOverallSnapshot(
@@ -849,7 +852,8 @@ object SummaryPdfExporter {
                 overallSnapshot = effectiveSnapshot,
                 roleLabel = roleLabel,
                 customHeader = customHeader,
-                logoBitmap = logoBitmap
+                logoBitmap = logoBitmap,
+                watermarkBitmap = watermarkBitmap
             )
             try {
                 val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -907,6 +911,7 @@ object SummaryPdfExporter {
             } finally {
                 runCatching { document.close() }
                 runCatching { logoBitmap?.recycle() }
+                runCatching { watermarkBitmap?.recycle() }
             }
         }
     }
@@ -929,7 +934,8 @@ object SummaryPdfExporter {
         overallSnapshot: OverallSnapshotData,
         roleLabel: String,
         customHeader: String,
-        logoBitmap: Bitmap?
+        logoBitmap: Bitmap?,
+        watermarkBitmap: Bitmap?
     ): PdfDocument {
         val doc = PdfDocument()
         val pageWidth = 595
@@ -1005,14 +1011,16 @@ object SummaryPdfExporter {
         fun paintDarkBackdrop(c: Canvas) {
             fillPaint.color = pageBg
             c.drawRect(0f, 0f, pageWidth.toFloat(), pageHeight.toFloat(), fillPaint)
-            if (logoBitmap != null) {
-                val wmSize = 240f
-                val left = (pageWidth - wmSize) / 2f
-                val top = (pageHeight - wmSize) / 2f + 20f
+            val wm = watermarkBitmap ?: logoBitmap
+            if (wm != null && wm.width > 0 && wm.height > 0) {
+                val wmWidth = if (watermarkBitmap != null) 380f else 240f
+                val wmHeight = wmWidth * (wm.height.toFloat() / wm.width.toFloat())
+                val left = (pageWidth - wmWidth) / 2f
+                val top = (pageHeight - wmHeight) / 2f + 16f
                 c.drawBitmap(
-                    logoBitmap,
-                    Rect(0, 0, logoBitmap.width, logoBitmap.height),
-                    RectF(left, top, left + wmSize, top + wmSize),
+                    wm,
+                    Rect(0, 0, wm.width, wm.height),
+                    RectF(left, top, left + wmWidth, top + wmHeight),
                     watermarkPaint
                 )
             }
@@ -1031,7 +1039,11 @@ object SummaryPdfExporter {
         } else {
             "Report Period: ${summary.startDate} to ${summary.endDate}"
         }
-        val compLabel = if (summary.selectedCompanies.isEmpty()) "All Assigned Companies" else summary.selectedCompanies.joinToString(", ")
+        val compLabel = if (summary.selectedCompanies.isEmpty()) {
+            "Mount Lavinia (RNLMLV) & Nawala (RNLNWL)"
+        } else {
+            summary.selectedCompanies.joinToString(", ")
+        }
 
         fillPaint.color = maroon
         canvas.drawRect(0f, 0f, pageWidth.toFloat(), 88f, fillPaint)

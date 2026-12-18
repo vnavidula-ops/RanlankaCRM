@@ -206,15 +206,15 @@ fun SummaryScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Subtle Ran Lanka Watermark Logo centered behind dashboard
+        // Subtle Ran Lanka Wordmark Watermark centered behind Summary dashboard
         Image(
-            painter = painterResource(id = R.drawable.img_ran_lanka_logo_1797593008386),
+            painter = painterResource(id = R.drawable.ranlanka_watermark),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .size(280.dp)
+                .fillMaxWidth(0.84f)
                 .align(Alignment.Center)
-                .alpha(0.055f)
+                .alpha(0.06f)
         )
 
         PullToRefreshBox(
@@ -258,7 +258,7 @@ fun SummaryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "📅 Filter Period (Asia/Colombo)",
+                                text = "📅 Period & Branch Filter",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = GoldBright
@@ -266,7 +266,7 @@ fun SummaryScreen(
                             Text(
                                 text = "${summary.totalCalls} calls • ${summary.closedUniqueCustomersCount} closed",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = Color.White.copy(alpha = 0.72f)
+                                color = Color.White.copy(alpha = 0.78f)
                             )
                         }
 
@@ -401,26 +401,31 @@ fun SummaryScreen(
                             }
                         }
 
-                        // Company filter chips (scoped strictly to assigned companies for current role)
+                        // Branch filter chips (scoped strictly to assigned companies for current role)
                         if (visibleCompanyNames.isNotEmpty()) {
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 FilterChip(
                                     selected = selectedCompanies.isEmpty(),
                                     onClick = { selectedCompanies = emptySet() },
-                                    label = { Text("All (${visibleCompanyNames.size})") },
+                                    label = { Text("All Branches (${visibleCompanyNames.size})") },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = GoldAccent,
                                         selectedLabelColor = Color.Black,
                                         containerColor = Color.White.copy(alpha = 0.06f),
-                                        labelColor = Color.White.copy(alpha = 0.8f)
+                                        labelColor = Color.White.copy(alpha = 0.85f)
                                     ),
                                     modifier = Modifier.testTag("summary_company_all")
                                 )
                                 visibleCompanyNames.forEach { companyName ->
                                     val code = FormatUtils.extractCompanyCode(companyName)
+                                    val chipLabel = when (code) {
+                                        "RNLMLV" -> "Mount Lavinia (RNLMLV)"
+                                        "RNLNWL" -> "Nawala (RNLNWL)"
+                                        else -> code
+                                    }
                                     val isSelected = companyName in selectedCompanies
                                     FilterChip(
                                         selected = isSelected,
@@ -431,12 +436,12 @@ fun SummaryScreen(
                                                 selectedCompanies + companyName
                                             }
                                         },
-                                        label = { Text(code) },
+                                        label = { Text(chipLabel) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = GoldAccent,
                                             selectedLabelColor = Color.Black,
                                             containerColor = Color.White.copy(alpha = 0.06f),
-                                            labelColor = Color.White.copy(alpha = 0.8f)
+                                            labelColor = Color.White.copy(alpha = 0.85f)
                                         ),
                                         modifier = Modifier.testTag("summary_company_$code")
                                     )
@@ -446,7 +451,7 @@ fun SummaryScreen(
                     }
                 }
 
-                // Report Export & Custom Header Card
+                // Friendly Report Export & Custom Title Card
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -454,13 +459,13 @@ fun SummaryScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedTextField(
                             value = customHeader,
                             onValueChange = { customHeader = FormatUtils.capitalizeFirst(it) },
-                            label = { Text("Report Title Header (PDF / WhatsApp)") },
+                            label = { Text("Custom Report Title (Optional)") },
                             placeholder = { Text(effectiveHeader) },
                             trailingIcon = {
                                 IconButton(
@@ -605,13 +610,13 @@ fun SummaryScreen(
 
                 AnimatedVisibility(
                     visible = positiveItems.isNotEmpty(),
-                    enter = fadeIn(tween(240)) + expandVertically(tween(240)),
+                    enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SummarySectionHeader(
-                            title = "🟢 Positive Calls Breakdown",
-                            subtitle = "Price Asking • Appointment • Coin Buy • Coin Sell • Positive",
+                            title = "🟢 Positive Calls",
+                            subtitle = "Price, appointments, coins, location & positive calls",
                             badgeText = "Total: ${summary.positiveCalls}",
                             badgeColor = LuxuryEmerald
                         )
@@ -645,13 +650,13 @@ fun SummaryScreen(
 
                 AnimatedVisibility(
                     visible = negativeItems.isNotEmpty() || enquiryItems.isNotEmpty(),
-                    enter = fadeIn(tween(240)) + expandVertically(tween(240)),
+                    enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         SummarySectionHeader(
-                            title = "🔴 Negative / Other Calls Breakdown",
-                            subtitle = "Enquiry categories excluded from negative call total",
+                            title = "🔴 Other Calls & Enquiries",
+                            subtitle = "Item enquiries counted separately",
                             badgeText = "Negative: ${summary.negativeCalls}",
                             badgeColor = LuxuryRoseRed
                         )
@@ -677,9 +682,9 @@ fun SummaryScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     SummarySectionHeader(
-                                        title = "💎 JEWELLERY & ITEM ENQUIRIES",
-                                        subtitle = "Separate enquiry counts • Never added to negative calls",
-                                        badgeText = "Enquiries: ${summary.enquiriesTotal}",
+                                        title = "💎 Jewellery & Item Enquiries",
+                                        subtitle = "Separate enquiry totals",
+                                        badgeText = "Total: ${summary.enquiriesTotal}",
                                         badgeColor = GoldBright
                                     )
                                     StatGrid2Cols(
@@ -773,17 +778,17 @@ fun SummaryScreen(
                 }
 
                 // =========================================================================
-                // SECTION 4: 🏢 Breakdown by Company (Zero-record companies hidden automatically)
+                // SECTION 4: 🏢 Branch Breakdown (Zero-record branches hidden automatically)
                 // =========================================================================
                 AnimatedVisibility(
                     visible = summary.companyBreakdowns.isNotEmpty(),
-                    enter = fadeIn(tween(240)) + expandVertically(tween(240)),
+                    enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SummarySectionHeader(
-                            title = "🏢 Breakdown by Company",
-                            subtitle = "Selected Date: $periodDisplay • Role: ${activeRole.displayName}",
+                            title = "🏢 Branch Breakdown",
+                            subtitle = "Mount Lavinia (RNLMLV) & Nawala (RNLNWL)",
                             badgeText = "${summary.companyBreakdowns.size} active",
                             badgeColor = GoldBright
                         )

@@ -4,8 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +72,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,14 +81,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CustomFieldConfig
@@ -88,6 +101,7 @@ import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.model.SyncStatusType
 import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.StatusAmber
@@ -116,6 +130,18 @@ fun CallCrmTopBar(
     onOpenSettings: () -> Unit,
     onSyncBadgeClick: () -> Unit
 ) {
+    val isSyncing = syncStatus.type == SyncStatusType.SYNCING
+    val syncTransition = rememberInfiniteTransition(label = "topBarSyncSpin")
+    val syncAngle by syncTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "syncSpinAngle"
+    )
+
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface,
@@ -124,27 +150,24 @@ fun CallCrmTopBar(
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.drawable.ranlanka_logo),
+                    contentDescription = "Ran Lanka Gem & Jewellery Logo",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaroonPrimary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Diamond,
-                        contentDescription = null,
-                        tint = GoldAccent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .border(1.3.dp, GoldBright, CircleShape)
+                )
                 Column {
                     Text(
-                        text = "CallCRM",
+                        text = "Ran Lanka CRM",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     SyncStatusPill(
                         syncStatus = syncStatus,
@@ -158,12 +181,14 @@ fun CallCrmTopBar(
                 onClick = onSyncNow,
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(0.8.dp, GoldAccent.copy(alpha = 0.45f)),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .padding(end = 4.dp)
                     .testTag("sync_now_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -171,11 +196,14 @@ fun CallCrmTopBar(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Sync now",
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier
+                            .size(16.dp)
+                            .rotate(if (isSyncing) syncAngle else 0f)
                     )
                     Text(
-                        text = "Sync",
+                        text = if (isSyncing) "Syncing" else "Sync",
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
