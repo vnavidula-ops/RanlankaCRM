@@ -37,16 +37,24 @@ jobs:
 
       - name: Prepare debug keystore
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            fi
+          if [ -f debug.keystore.base64 ]; then
+            rm -f debug.keystore
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            echo "WARNING: debug.keystore.base64 not found; generating temporary debug keystore."
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -keystore debug.keystore -storepass android
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" --max-workers=2 --stacktrace
+        run: |
+          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
+          VERSION_CODE="$((100 + GITHUB_RUN_NUMBER))"
+          ./gradlew :app:assembleDebug \
+            -PCI_VERSION_CODE="${VERSION_CODE}" \
+            -PCI_VERSION_NAME="${VERSION_NAME}" \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            --max-workers=2 --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

@@ -79,6 +79,7 @@ import com.example.callcrm.call.CallerIdNotificationListener
 import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
 import com.example.callcrm.ui.theme.ThemeMode
@@ -107,7 +108,8 @@ fun SettingsScreen(
     onSaveGithubRepo: (String) -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onDownloadUpdate: (GitHubReleaseInfo) -> Unit = {},
-    onInstallReadyApk: (GitHubReleaseInfo, String) -> Unit = { _, _ -> }
+    onInstallReadyApk: (GitHubReleaseInfo, String) -> Unit = { _, _ -> },
+    onOpenSignatureMismatchGuide: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -548,6 +550,26 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.InstallMobile, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Allow Install & Update")
+                        }
+                    }
+                    is AppUpdateState.SignatureMismatch -> {
+                        Text(
+                            text = if (!updateState.savedDownloadsName.isNullOrBlank()) {
+                                "Different signing key detected. Saved ${updateState.savedDownloadsName} to Downloads — uninstall old app once, then install from Downloads."
+                            } else {
+                                "Different signing key detected. Uninstall old app once, then install ${updateState.release.tagName}."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusAmber
+                        )
+                        Button(
+                            onClick = onOpenSignatureMismatchGuide,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.InstallMobile, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("View Reinstall Steps")
                         }
                     }
                     is AppUpdateState.Error -> {

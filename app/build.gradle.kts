@@ -16,9 +16,11 @@ android {
     applicationId = "com.example.callcrm"
     minSdk = 24
     targetSdk = 36
-    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-    versionCode = ciRunNumber?.let { 100 + it } ?: 2
-    versionName = ciRunNumber?.let { "1.1.$it" } ?: "1.1.0"
+    val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+    val propVersionCode = providers.gradleProperty("CI_VERSION_CODE").orNull?.toIntOrNull()
+    val propVersionName = providers.gradleProperty("CI_VERSION_NAME").orNull?.takeIf { it.isNotBlank() }
+    versionCode = propVersionCode ?: ciRunNumber?.let { 100 + it } ?: 2
+    versionName = propVersionName ?: ciRunNumber?.let { "1.1.$it" } ?: "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

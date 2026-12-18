@@ -11,12 +11,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.SecurityUpdateGood
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.update.AppUpdateManager
@@ -44,13 +47,16 @@ fun AppUpdateDialog(
     onDismiss: () -> Unit,
     onDownloadAndInstall: (GitHubReleaseInfo) -> Unit,
     onInstallReadyApk: (GitHubReleaseInfo, String) -> Unit,
-    onOpenInstallPermission: () -> Unit
+    onOpenInstallPermission: () -> Unit,
+    onUninstallForCleanUpdate: () -> Unit = {},
+    onShareOrSaveApk: (String) -> Unit = {}
 ) {
     val release = when (updateState) {
         is AppUpdateState.UpdateAvailable -> updateState.release
         is AppUpdateState.Downloading -> updateState.release
         is AppUpdateState.ReadyToInstall -> updateState.release
         is AppUpdateState.NeedsInstallPermission -> updateState.release
+        is AppUpdateState.SignatureMismatch -> updateState.release
         else -> null
     } ?: return
 
@@ -166,6 +172,41 @@ fun AppUpdateDialog(
                             )
                         }
                     }
+                    is AppUpdateState.SignatureMismatch -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = StatusAmber.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "One-Time Clean Reinstall Required",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StatusAmber
+                                )
+                                Text(
+                                    text = buildString {
+                                        append("Android blocked overwriting v${BuildConfig.VERSION_NAME} because it was signed with a different key from this GitHub build (this causes \"App not installed\").\n\n")
+                                        if (!updateState.savedDownloadsName.isNullOrBlank()) {
+                                            append("✓ Saved to Downloads: ${updateState.savedDownloadsName}\n")
+                                            append("1. Tap \"Uninstall Old App\" below.\n")
+                                            append("2. Open your phone's Files / Downloads app and tap ${updateState.savedDownloadsName}.\n")
+                                        } else {
+                                            append("1. Tap \"Save / Share APK\" so you don't lose the downloaded file.\n")
+                                            append("2. Uninstall CallCRM once, then install the saved APK.\n")
+                                        }
+                                        append("Your CRM records are safely synced in Web CRM, and all future GitHub updates will update directly!")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
                     else -> Unit
                 }
             }
@@ -204,20 +245,40 @@ fun AppUpdateDialog(
                         Text("  Install Now")
                     }
                 }
+                is AppUpdateState.SignatureMismatch -> {
+                    Button(
+                        onClick = onUninstallForCleanUpdate,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("update_uninstall_old_button")
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                        Text("  Uninstall Old App")
+                    }
+                }
                 else -> Unit
             }
         },
         dismissButton = {
             if (updateState !is AppUpdateState.Downloading) {
-                if (updateState is AppUpdateState.NeedsInstallPermission) {
-                    OutlinedButton(
-                        onClick = { onInstallReadyApk(release, updateState.apkFilePath) }
-                    ) {
-                        Text("Retry Install")
+                when (updateState) {
+                    is AppUpdateState.NeedsInstallPermission -> {
+                        OutlinedButton(
+                            onClick = { onInstallReadyApk(release, updateState.apkFilePath) }
+                        ) {
+                            Text("Retry Install")
+                        }
                     }
-                } else {
-                    TextButton(onClick = onDismiss) {
-                        Text("Later")
+                    is AppUpdateState.SignatureMismatch -> {
+                        OutlinedButton(
+                            onClick = { onShareOrSaveApk(updateState.apkFilePath) }
+                        ) {
+                            Text("Save / Share APK")
+                        }
+                    }
+                    else -> {
+                        TextButton(onClick = onDismiss) {
+                            Text("Later")
+                        }
                     }
                 }
             }

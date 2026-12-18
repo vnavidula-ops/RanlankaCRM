@@ -21,6 +21,7 @@ import com.example.callcrm.model.VoipCallLogEntry
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.service.CallMonitorService
 import com.example.callcrm.ui.theme.ThemeMode
+import com.example.callcrm.update.ApkCompatibility
 import com.example.callcrm.update.AppUpdateManager
 import com.example.callcrm.update.AppUpdateState
 import com.example.callcrm.update.GitHubReleaseInfo
@@ -1017,7 +1018,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         if (st is AppUpdateState.UpdateAvailable ||
             st is AppUpdateState.Downloading ||
             st is AppUpdateState.ReadyToInstall ||
-            st is AppUpdateState.NeedsInstallPermission
+            st is AppUpdateState.NeedsInstallPermission ||
+            st is AppUpdateState.SignatureMismatch
         ) {
             _showUpdateDialog.value = true
         }
@@ -1069,14 +1071,46 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             )
             downloadResult.onSuccess { apkFile ->
                 val path = apkFile.absolutePath
-                if (AppUpdateManager.canInstallPackages(app)) {
-                    _updateState.value = AppUpdateState.ReadyToInstall(release, path)
-                    val launched = AppUpdateManager.launchApkInstaller(app, path)
-                    if (!launched) {
-                        _snackbarEvents.tryEmit("Tap Install Update to open the Android installer.")
+                when (val compat = AppUpdateManager.verifyDownloadedApk(app, path)) {
+                    is ApkCompatibility.SignatureMismatch -> {
+                        val savedName = AppUpdateManager.saveApkToPublicDownloads(
+                            context = app,
+                            apkFilePath = path,
+                            displayName = release.apkFileName
+                        )
+                        _updateState.value = AppUpdateState.SignatureMismatch(
+                            release = release,
+                            apkFilePath = path,
+                            savedDownloadsName = savedName
+                        )
+                        _showUpdateDialog.value = true
                     }
-                } else {
-                    _updateState.value = AppUpdateState.NeedsInstallPermission(release, path)
+                    is ApkCompatibility.VersionDowngrade -> {
+                        val msg = "Downloaded APK build (${compat.incomingCode}) is older than installed (${compat.installedCode}). Push a new build on GitHub first."
+                        _updateState.value = AppUpdateState.Error(msg)
+                        _snackbarEvents.tryEmit(msg)
+                    }
+                    is ApkCompatibility.PackageMismatch -> {
+                        val msg = "APK package ID (${compat.incomingPackage}) does not match CallCRM."
+                        _updateState.value = AppUpdateState.Error(msg)
+                        _snackbarEvents.tryEmit(msg)
+                    }
+                    ApkCompatibility.Corrupted -> {
+                        val msg = "Downloaded APK file is incomplete. Please try downloading again."
+                        _updateState.value = AppUpdateState.Error(msg)
+                        _snackbarEvents.tryEmit(msg)
+                    }
+                    ApkCompatibility.Compatible -> {
+                        if (AppUpdateManager.canInstallPackages(app)) {
+                            _updateState.value = AppUpdateState.ReadyToInstall(release, path)
+                            val launched = AppUpdateManager.launchApkInstaller(app, path)
+                            if (!launched) {
+                                _snackbarEvents.tryEmit("Tap Install Update to open the Android installer.")
+                            }
+                        } else {
+                            _updateState.value = AppUpdateState.NeedsInstallPermission(release, path)
+                        }
+                    }
                 }
             }.onFailure { err ->
                 val msg = err.message ?: "Failed to download APK"
@@ -1095,6 +1129,18 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         val launched = AppUpdateManager.launchApkInstaller(app, apkFilePath)
         if (!launched) {
             _snackbarEvents.tryEmit("Could not open APK file. Try downloading again.")
+        }
+    }
+
+    fun shareOrSaveUpdateApk(apkFilePath: String) {
+        if (!AppUpdateManager.shareOrSaveApk(app, apkFilePath)) {
+            _snackbarEvents.tryEmit("Could not export APK file.")
+        }
+    }
+
+    fun uninstallForCleanUpdate() {
+        if (!AppUpdateManager.launchUninstallCurrentApp(app)) {
+            _snackbarEvents.tryEmit("Open Android Settings -> Apps -> CallCRM -> Uninstall.")
         }
     }
 

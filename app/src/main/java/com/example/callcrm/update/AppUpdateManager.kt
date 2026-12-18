@@ -1,11 +1,17 @@
 package com.example.callcrm.update
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,7 +20,9 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class GitHubReleaseInfo(
@@ -36,7 +44,20 @@ sealed class AppUpdateState {
     data class Downloading(val release: GitHubReleaseInfo, val progress: Float) : AppUpdateState()
     data class ReadyToInstall(val release: GitHubReleaseInfo, val apkFilePath: String) : AppUpdateState()
     data class NeedsInstallPermission(val release: GitHubReleaseInfo, val apkFilePath: String) : AppUpdateState()
+    data class SignatureMismatch(
+        val release: GitHubReleaseInfo,
+        val apkFilePath: String,
+        val savedDownloadsName: String?
+    ) : AppUpdateState()
     data class Error(val message: String) : AppUpdateState()
+}
+
+sealed class ApkCompatibility {
+    data object Compatible : ApkCompatibility()
+    data class SignatureMismatch(val installedSha256: String, val incomingSha256: String) : ApkCompatibility()
+    data class VersionDowngrade(val incomingCode: Long, val installedCode: Long) : ApkCompatibility()
+    data class PackageMismatch(val incomingPackage: String) : ApkCompatibility()
+    data object Corrupted : ApkCompatibility()
 }
 
 object AppUpdateManager {
@@ -278,6 +299,185 @@ object AppUpdateManager {
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    fun signaturesMatch(installed: Set<String>, incoming: Set<String>): Boolean {
+        if (installed.isEmpty() || incoming.isEmpty()) return true
+        return installed.any { it in incoming }
+    }
+
+    fun isVersionDowngrade(incomingCode: Long, installedCode: Long): Boolean {
+        return incomingCode > 0L && installedCode > 0L && incomingCode < installedCode
+    }
+
+    suspend fun verifyDownloadedApk(context: Context, apkFilePath: String): ApkCompatibility =
+        withContext(Dispatchers.IO) {
+            val file = File(apkFilePath)
+            if (!file.exists() || file.length() <= 0L) return@withContext ApkCompatibility.Corrupted
+
+            val pm = context.packageManager
+            val archiveInfo = readPackageArchiveInfo(pm, apkFilePath)
+                ?: return@withContext ApkCompatibility.Corrupted
+
+            val incomingPkg = archiveInfo.packageName.orEmpty()
+            if (incomingPkg.isNotBlank() && incomingPkg != context.packageName) {
+                return@withContext ApkCompatibility.PackageMismatch(incomingPkg)
+            }
+
+            val installedInfo = readInstalledPackageInfo(pm, context.packageName)
+            val installedCode = installedInfo?.let { PackageInfoCompat.getLongVersionCode(it) }
+                ?: BuildConfig.VERSION_CODE.toLong()
+            val incomingCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+            if (isVersionDowngrade(incomingCode, installedCode)) {
+                return@withContext ApkCompatibility.VersionDowngrade(incomingCode, installedCode)
+            }
+
+            val installedDigests = extractSigningSha256s(installedInfo)
+            val incomingDigests = extractSigningSha256s(archiveInfo)
+            if (!signaturesMatch(installedDigests, incomingDigests)) {
+                return@withContext ApkCompatibility.SignatureMismatch(
+                    installedSha256 = installedDigests.firstOrNull().orEmpty(),
+                    incomingSha256 = incomingDigests.firstOrNull().orEmpty()
+                )
+            }
+
+            ApkCompatibility.Compatible
+        }
+
+    suspend fun saveApkToPublicDownloads(
+        context: Context,
+        apkFilePath: String,
+        displayName: String
+    ): String? = withContext(Dispatchers.IO) {
+        val source = File(apkFilePath)
+        if (!source.exists() || source.length() <= 0L) return@withContext null
+        val safeName = displayName.ifBlank { source.name.ifBlank { "CallCRM-update.apk" } }
+            .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return@withContext runCatching {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching null
+                resolver.openOutputStream(itemUri)?.use { out ->
+                    FileInputStream(source).use { input ->
+                        input.copyTo(out)
+                    }
+                    out.flush()
+                } ?: run {
+                    resolver.delete(itemUri, null, null)
+                    return@runCatching null
+                }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(itemUri, values, null, null)
+                safeName
+            }.getOrNull()
+        }
+        null
+    }
+
+    fun shareOrSaveApk(context: Context, apkFilePath: String): Boolean {
+        val file = File(apkFilePath)
+        if (!file.exists()) return false
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.android.package-archive"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Save or share ${file.name}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun launchUninstallCurrentApp(context: Context): Boolean {
+        val intent = Intent(
+            Intent.ACTION_DELETE,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readInstalledPackageInfo(pm: PackageManager, pkg: String): PackageInfo? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    pkg,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readPackageArchiveInfo(pm: PackageManager, apkPath: String): PackageInfo? {
+        return runCatching {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageArchiveInfo(apkPath, flags)
+            }
+            if (info != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo == null) {
+                // Retry with legacy flag if signingInfo was omitted on an OEM device
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNATURES.toLong()))
+                } else {
+                    pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+                }
+            } else {
+                info
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSigningSha256s(info: PackageInfo?): Set<String> {
+        if (info == null) return emptySet()
+        val rawCerts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val si = info.signingInfo
+            val modern = si?.apkContentsSigners ?: si?.signingCertificateHistory
+            if (!modern.isNullOrEmpty()) modern else info.signatures
+        } else {
+            info.signatures
+        } ?: return emptySet()
+
+        val md = MessageDigest.getInstance("SHA-256")
+        return rawCerts.mapNotNull { sig ->
+            runCatching {
+                md.digest(sig.toByteArray()).joinToString(":") { "%02X".format(it) }
+            }.getOrNull()
+        }.toSet()
     }
 
     fun formatBytes(bytes: Long): String {

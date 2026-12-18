@@ -235,6 +235,9 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             },
             onInstallReadyApk = { release, apkPath ->
                 viewModel.installDownloadedUpdate(release, apkPath)
+            },
+            onOpenSignatureMismatchGuide = {
+                viewModel.openUpdateDialogIfReady()
             }
         )
     } else {
@@ -564,6 +567,12 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             onInstallReadyApk = { release, path -> viewModel.installDownloadedUpdate(release, path) },
             onOpenInstallPermission = {
                 AppUpdateManager.openInstallUnknownAppsSettings(viewModel.getApplication())
+            },
+            onUninstallForCleanUpdate = {
+                viewModel.uninstallForCleanUpdate()
+            },
+            onShareOrSaveApk = { apkPath ->
+                viewModel.shareOrSaveUpdateApk(apkPath)
             }
         )
     }

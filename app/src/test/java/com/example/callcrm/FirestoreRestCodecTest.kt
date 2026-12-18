@@ -573,6 +573,13 @@ class FirestoreRestCodecTest {
         assertTrue(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 2, currentVersionName = "1.1.0"))
         assertFalse(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 115, currentVersionName = "1.1.15"))
         assertFalse(AppUpdateManager.isUpdateAvailable(release, currentVersionCode = 120, currentVersionName = "1.1.20"))
+
+        assertTrue(AppUpdateManager.signaturesMatch(setOf("AA:BB"), setOf("AA:BB")))
+        assertFalse(AppUpdateManager.signaturesMatch(setOf("AA:BB"), setOf("CC:DD")))
+        assertTrue(AppUpdateManager.signaturesMatch(emptySet(), setOf("CC:DD")))
+        assertTrue(AppUpdateManager.isVersionDowngrade(incomingCode = 107, installedCode = 108))
+        assertFalse(AppUpdateManager.isVersionDowngrade(incomingCode = 108, installedCode = 107))
+        assertFalse(AppUpdateManager.isVersionDowngrade(incomingCode = 108, installedCode = 108))
     }
 
     @Test
