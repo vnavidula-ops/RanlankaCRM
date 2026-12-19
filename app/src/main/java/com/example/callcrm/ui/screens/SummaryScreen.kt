@@ -15,10 +15,12 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -133,7 +135,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SummaryScreen(
     records: List<CrmRecord>,
@@ -314,12 +316,11 @@ fun SummaryScreen(
                 // 2. Refined Period, Date & Company Controls (clean airy strip — no nested clutter)
                 StaggeredReveal(delayMillis = 60) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // Horizontal Period Tabs
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        // Clean wrapping Period Tabs (never slices labels at screen edge)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf(
                                 SummaryPeriod.TODAY to "Today",
@@ -345,18 +346,18 @@ fun SummaryScreen(
                                         1.dp,
                                         if (isSelected) MaroonPrimary else SummaryHairlineGold
                                     ),
-                                    shadowElevation = if (isSelected) 2.dp else 0.dp,
+                                    shadowElevation = if (isSelected) 1.5.dp else 0.dp,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("summary_period_${period.name.lowercase()}")
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                     ) {
                                         Text(
                                             text = label,
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelMedium,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             color = if (isSelected) Color.White else SummaryTextPrimary,
                                             maxLines = 1
@@ -462,13 +463,12 @@ fun SummaryScreen(
                             }
                         }
 
-                        // Horizontal Company Filter Pills (clean, single row)
+                        // Clean wrapping Company Filter Pills (all companies visible at a glance)
                         if (visibleCompanyNames.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 val allSelected = selectedCompanies.isEmpty()
                                 Surface(
@@ -485,7 +485,7 @@ fun SummaryScreen(
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                                     ) {
                                         Text(
                                             text = "All (${visibleCompanyNames.size})",
@@ -518,7 +518,7 @@ fun SummaryScreen(
                                     ) {
                                         Box(
                                             contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                                         ) {
                                             Text(
                                                 text = code,
@@ -635,22 +635,23 @@ fun SummaryScreen(
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = LuxuryEmerald),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
-                                    .weight(1.1f)
+                                    .weight(1.05f)
                                     .height(48.dp)
                                     .testTag("copy_whatsapp_report_button")
                             ) {
                                 Icon(
                                     imageVector = if (copiedFlash) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                                     contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = if (copiedFlash) "Copied!" else "WhatsApp",
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = 1
                                 )
                             }
 
@@ -684,6 +685,7 @@ fun SummaryScreen(
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaroonPrimary),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -699,12 +701,13 @@ fun SummaryScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Download,
                                         contentDescription = null,
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isExporting) "Saving" else "Save PDF",
+                                    text = if (isExporting) "Saving..." else "Save PDF",
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
@@ -738,7 +741,9 @@ fun SummaryScreen(
                                 border = BorderStroke(1.dp, GoldAccent),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = SummaryCardSurface),
+                                contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier
+                                    .width(48.dp)
                                     .height(48.dp)
                                     .testTag("share_summary_pdf_button")
                             ) {

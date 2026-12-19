@@ -229,39 +229,41 @@ fun RanLankaSummaryHeroHeader(
     )
 
     Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = Color.Transparent,
-        shadowElevation = 4.dp,
+        shape = RoundedCornerShape(22.dp),
+        color = SummaryCardSurface,
+        shadowElevation = 2.dp,
+        border = BorderStroke(width = 1.2.dp, brush = borderBrush),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFFFFFFFF),
-                        Color(0xFFFFFCF3),
-                        Color(0xFFFAF0F4)
-                    )
-                )
-            )
-            .background(shimmerOverlay)
-            .border(width = 1.2.dp, brush = borderBrush, shape = RoundedCornerShape(26.dp))
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFFFFFFF),
+                            Color(0xFFFFFCF3),
+                            Color(0xFFFAF0F4)
+                        )
+                    )
+                )
+                .background(shimmerOverlay)
+        ) {
             // Subtle luxury gold facet sparkles drifting gently in corner
             Canvas(modifier = Modifier.matchParentSize()) {
                 val specks = listOf(
-                    Triple(0.86f, 0.18f, 3.2f),
-                    Triple(0.92f, 0.34f, 2.2f),
-                    Triple(0.76f, 0.12f, 1.9f),
-                    Triple(0.08f, 0.84f, 2.4f),
-                    Triple(0.18f, 0.90f, 1.7f)
+                    Triple(0.86f, 0.18f, 3.0f),
+                    Triple(0.92f, 0.34f, 2.0f),
+                    Triple(0.76f, 0.12f, 1.8f),
+                    Triple(0.08f, 0.84f, 2.2f),
+                    Triple(0.18f, 0.90f, 1.6f)
                 )
                 specks.forEachIndexed { i, (fx, fy, r) ->
-                    val pulse = 0.22f + 0.45f * ((sin(twinklePhase + i * 1.3f) + 1f) * 0.5f)
-                    val cx = size.width * fx + cos(twinklePhase + i) * 3f
-                    val cy = size.height * fy + sin(twinklePhase + i) * 3f
+                    val pulse = 0.20f + 0.40f * ((sin(twinklePhase + i * 1.3f) + 1f) * 0.5f)
+                    val cx = size.width * fx + cos(twinklePhase + i) * 2.5f
+                    val cy = size.height * fy + sin(twinklePhase + i) * 2.5f
                     drawCircle(
                         color = GoldAccent.copy(alpha = pulse),
                         radius = r.dp.toPx(),
@@ -271,21 +273,23 @@ fun RanLankaSummaryHeroHeader(
                 // Delicate luxury arc filigree behind right edge
                 drawCircle(
                     color = GoldAccent.copy(alpha = 0.10f),
-                    radius = size.width * 0.38f,
+                    radius = size.width * 0.36f,
                     center = Offset(size.width * 0.98f, size.height * 0.08f),
                     style = Stroke(width = 1.dp.toPx())
                 )
                 drawCircle(
                     color = MaroonPrimary.copy(alpha = 0.06f),
-                    radius = size.width * 0.26f,
+                    radius = size.width * 0.24f,
                     center = Offset(size.width * 0.98f, size.height * 0.08f),
                     style = Stroke(width = 1.dp.toPx())
                 )
             }
 
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Masthead row: Emblem + Brand Title + Role Switcher
                 Row(

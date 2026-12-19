@@ -590,17 +590,20 @@ fun EditorialLedgerCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = Color.Transparent,
-        shadowElevation = 1.5.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = if (warmGoldTint) Color(0xFFFFFDF8) else SummaryCardSurface,
+        shadowElevation = 1.dp,
         border = BorderStroke(1.dp, if (warmGoldTint) GoldAccent.copy(alpha = 0.42f) else SummaryHairlineGold),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(bgBrush)
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(bgBrush)
+                .padding(16.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
