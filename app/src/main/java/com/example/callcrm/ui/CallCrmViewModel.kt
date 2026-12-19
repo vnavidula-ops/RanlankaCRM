@@ -1449,6 +1449,32 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun enableDemoData(onResult: (Result<Int>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.enableDemoData()
+            if (res.isSuccess) {
+                val count = res.getOrDefault(0)
+                _snackbarEvents.tryEmit("Video Demo Mode ON • $count sample records added (Android & Web)")
+            } else {
+                _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "Failed to enable demo data")
+            }
+            onResult(res)
+        }
+    }
+
+    fun removeDemoData(onResult: (Result<Int>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.removeDemoData()
+            if (res.isSuccess) {
+                val count = res.getOrDefault(0)
+                _snackbarEvents.tryEmit("Demo Mode OFF • Removed $count demo records (real data untouched)")
+            } else {
+                _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "Failed to remove demo data")
+            }
+            onResult(res)
+        }
+    }
+
     fun prepareCameraCaptureUri(): Uri {
         val dir = java.io.File(app.cacheDir, "camera_captures").apply { mkdirs() }
         val file = java.io.File(dir, "slip_${System.currentTimeMillis()}.jpg")

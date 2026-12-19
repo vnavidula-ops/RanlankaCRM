@@ -141,6 +141,10 @@ fun SettingsScreen(
     onSaveAccessControlConfig: (CrmAccessControlConfig, (Result<Unit>) -> Unit) -> Unit = { _, cb ->
         cb(Result.success(Unit))
     },
+    demoRecordsCount: Int = 0,
+    realRecordsCount: Int = 0,
+    onEnableDemoData: ((Result<Int>) -> Unit) -> Unit = { cb -> cb(Result.success(0)) },
+    onRemoveDemoData: ((Result<Int>) -> Unit) -> Unit = { cb -> cb(Result.success(0)) },
     onBack: () -> Unit,
     onViewAllCallLogs: () -> Unit,
     onToggleShowAllCallLogs: (Boolean) -> Unit,
@@ -322,6 +326,13 @@ fun SettingsScreen(
                 AdminCompanyAndRoleConfigCard(
                     accessControl = accessControl,
                     onSaveConfig = onSaveAccessControlConfig
+                )
+
+                AdminDemoDataCard(
+                    demoRecordsCount = demoRecordsCount,
+                    realRecordsCount = realRecordsCount,
+                    onEnableDemoData = onEnableDemoData,
+                    onRemoveDemoData = onRemoveDemoData
                 )
             }
 
@@ -1003,4 +1014,139 @@ private fun SimSlotRow(
         }
     }
 }
+
+@Composable
+private fun AdminDemoDataCard(
+    demoRecordsCount: Int,
+    realRecordsCount: Int,
+    onEnableDemoData: ((Result<Int>) -> Unit) -> Unit,
+    onRemoveDemoData: ((Result<Int>) -> Unit) -> Unit
+) {
+    val isActive = demoRecordsCount > 0
+    var isWorking by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showRemoveConfirm by remember { mutableStateOf(false) }
+
+    SettingsCard(title = "🎬 Video Demo Data (Admin)") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = if (isActive) {
+                        "Demo Mode: ON ($demoRecordsCount records)"
+                    } else {
+                        "Demo Mode: OFF"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isActive) StatusGreen else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Real records safe & untouched: $realRecordsCount",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isWorking) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    strokeWidth = 2.5.dp
+                )
+            } else {
+                Switch(
+                    checked = isActive,
+                    onCheckedChange = { wantOn ->
+                        errorMsg = null
+                        if (wantOn) {
+                            isWorking = true
+                            onEnableDemoData { res ->
+                                isWorking = false
+                                res.onFailure { errorMsg = it.message ?: "Failed to add demo data" }
+                            }
+                        } else {
+                            showRemoveConfirm = true
+                        }
+                    },
+                    modifier = Modifier.testTag("admin_demo_mode_switch")
+                )
+            }
+        }
+
+        Text(
+            text = "Adds 18 realistic branch records (Nawala & Mount Lavinia across all 7 companies) to both Android & Web CRM for your intro video. Every demo record is tagged separately so removing them never affects real data.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        if (!errorMsg.isNullOrBlank()) {
+            Text(
+                text = errorMsg.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = StatusRed,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        if (isActive) {
+            OutlinedButton(
+                onClick = { showRemoveConfirm = true },
+                enabled = !isWorking,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_remove_demo_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Remove demo data",
+                    tint = StatusRed
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Remove Demo Data ($demoRecordsCount)",
+                    color = StatusRed,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+
+    if (showRemoveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveConfirm = false },
+            title = { Text("Remove Demo Data?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This removes only the $demoRecordsCount tagged demo records from both Android & Web CRM. Your $realRecordsCount real records will NOT be changed."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRemoveConfirm = false
+                        errorMsg = null
+                        isWorking = true
+                        onRemoveDemoData { res ->
+                            isWorking = false
+                            res.onFailure { errorMsg = it.message ?: "Failed to remove demo data" }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_remove_demo_button")
+                ) {
+                    Text("Remove Demo")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
 

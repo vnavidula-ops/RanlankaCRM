@@ -997,6 +997,73 @@ class CrmRepository(private val context: Context) {
             }
         }
 
+    suspend fun enableDemoData(): Result<Int> = syncMutex.withLock {
+        val session = authSessionFlow.first()
+        if (!session.isAdmin) {
+            return@withLock Result.failure(SecurityException("Only Admin can enable Video Demo Data."))
+        }
+        val settings = preferences.getSettings()
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(
+                IOException("Internet connection required so demo records sync to Android & Web CRM.")
+            )
+        }
+        return@withLock runCatching {
+            val demoRecords = DemoDataProvider.buildDemoRecords(FormatUtils.todayDate())
+            val (updatedRaw, count) = restClient.upsertDemoRecordsSafely(
+                projectId = settings.projectId,
+                apiKey = settings.apiKey,
+                demoRecords = demoRecords
+            )
+            preferences.saveCachedDocumentJson(updatedRaw)
+            _syncStatus.value = _syncStatus.value.copy(
+                type = SyncStatusType.LIVE_SYNCED,
+                lastSyncedAt = FormatUtils.currentTimeHm(),
+                errorMessage = null
+            )
+            count
+        }
+    }
+
+    suspend fun removeDemoData(): Result<Int> = syncMutex.withLock {
+        val session = authSessionFlow.first()
+        if (!session.isAdmin) {
+            return@withLock Result.failure(SecurityException("Only Admin can remove Video Demo Data."))
+        }
+        val settings = preferences.getSettings()
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(
+                IOException("Internet connection required to remove demo records from Android & Web CRM.")
+            )
+        }
+        return@withLock runCatching {
+            // Also drop any locally queued demo mutations if any somehow existed
+            val queuedDemoIds = preferences.getPendingQueue()
+                .filter { mutation ->
+                    when (mutation) {
+                        is PendingMutation.AddRecord -> DemoDataProvider.isDemoRecord(mutation.record)
+                        is PendingMutation.OverlayRecord -> mutation.recordId.startsWith(DemoDataProvider.DEMO_ID_PREFIX)
+                    }
+                }
+                .map { it.mutationId }
+                .toSet()
+            if (queuedDemoIds.isNotEmpty()) {
+                preferences.removeMutationsByIds(queuedDemoIds)
+            }
+            val (updatedRaw, removedCount) = restClient.removeDemoRecordsSafely(
+                projectId = settings.projectId,
+                apiKey = settings.apiKey
+            )
+            preferences.saveCachedDocumentJson(updatedRaw)
+            _syncStatus.value = _syncStatus.value.copy(
+                type = SyncStatusType.LIVE_SYNCED,
+                lastSyncedAt = FormatUtils.currentTimeHm(),
+                errorMessage = null
+            )
+            removedCount
+        }
+    }
+
     private fun applyMutationsInMemory(
         baseRecords: List<CrmRecord>,
         queue: List<PendingMutation>

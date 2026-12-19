@@ -405,4 +405,49 @@ class ExampleRobolectricTest {
     assertFalse(signedOut.isSignedIn)
     assertEquals("staff_dev99", signedOut.effectiveUid())
   }
+
+  @Test
+  fun `demo firestore JSON merge is idempotent and removes only demo entries while preserving real records`() {
+    val baseDate = "2026-12-19"
+    val demoRecords = com.example.callcrm.data.DemoDataProvider.buildDemoRecords(baseDate)
+    val real1 = com.example.callcrm.model.CrmRecord(
+      id = "rec_1765600001_real",
+      customerName = "Real Customer One",
+      phone = "0771234567",
+      company = "Cash My Gold (CMG)",
+      callDate = baseDate,
+      status = "Business Closed",
+      dealValue = 500_000.0
+    )
+    val real2 = com.example.callcrm.model.CrmRecord(
+      id = "rec_1765600002_real",
+      customerName = "Real Customer Two",
+      phone = "0719876543",
+      company = "Jewell Exchange (JE)",
+      callDate = baseDate,
+      status = "Price asking"
+    )
+    val initialArray = org.json.JSONArray().apply {
+      put(FirestoreRestCodec.recordToFirestoreMapValue(real1))
+      put(FirestoreRestCodec.recordToFirestoreMapValue(real2))
+    }
+    val withDemo = com.example.callcrm.data.DemoDataProvider.mergeDemoValues(initialArray, demoRecords)
+    assertEquals(20, withDemo.length())
+
+    val reMerged = com.example.callcrm.data.DemoDataProvider.mergeDemoValues(withDemo, demoRecords)
+    assertEquals(20, reMerged.length())
+
+    val (afterRemoval, removedCount) = com.example.callcrm.data.DemoDataProvider.filterOutDemoValues(reMerged)
+    assertEquals(18, removedCount)
+    assertEquals(2, afterRemoval.length())
+    val remainingIds = (0 until afterRemoval.length()).map { i ->
+      FirestoreRestCodec.readString(
+        afterRemoval.getJSONObject(i)
+          .getJSONObject("mapValue")
+          .getJSONObject("fields")
+          .getJSONObject("id")
+      )
+    }
+    assertEquals(listOf(real1.id, real2.id), remainingIds)
+  }
 }

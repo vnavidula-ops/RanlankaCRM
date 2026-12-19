@@ -3,6 +3,7 @@ package com.example.callcrm
 import com.example.callcrm.call.CallerIdParser
 import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.CrmRepository
+import com.example.callcrm.data.DemoDataProvider
 import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.data.FirebaseAuthRestClient
 import com.example.callcrm.data.FirebaseStorageRestClient
@@ -1112,5 +1113,50 @@ class FirestoreRestCodecTest {
             assertEquals(expected, FormatUtils.resolveCompanyForSimHint(all, code))
             assertEquals(expected, FormatUtils.resolveCompanyForSimHint(all, expected))
         }
+    }
+
+    @Test
+    fun `video demo records cover all 7 companies and both branches and remove cleanly without touching real records`() {
+        val baseDate = "2026-12-19"
+        val demoRecords = DemoDataProvider.buildDemoRecords(baseDate)
+        assertEquals(18, demoRecords.size)
+        assertEquals(18, demoRecords.map { it.id }.toSet().size)
+        assertTrue(demoRecords.all { DemoDataProvider.isDemoRecord(it) })
+
+        // Verify all 7 companies and both branches appear in demo records
+        val codes = demoRecords.map { FormatUtils.extractCompanyCode(it.company) }.toSet()
+        assertEquals(setOf("CMG", "JE", "RNLMLV", "RNLNWL", "C4G", "GB", "3CX"), codes)
+        assertTrue(demoRecords.any { it.branch.equals("Nawala", ignoreCase = true) })
+        assertTrue(demoRecords.any { it.branch.equals("Mount Lavinia", ignoreCase = true) })
+
+        // Real records are NEVER flagged as demo
+        val real1 = CrmRecord(
+            id = "rec_1765600001_real",
+            customerName = "Real Customer One",
+            phone = "0771234567",
+            company = "Cash My Gold (CMG)",
+            callDate = baseDate,
+            status = "Business Closed",
+            dealValue = 500_000.0
+        )
+        val real2 = CrmRecord(
+            id = "rec_1765600002_real",
+            customerName = "Real Customer Two",
+            phone = "0719876543",
+            company = "Jewell Exchange (JE)",
+            callDate = baseDate,
+            status = "Price asking"
+        )
+        assertFalse(DemoDataProvider.isDemoRecord(real1))
+        assertFalse(DemoDataProvider.isDemoRecord(real2))
+
+        // Summary calculator produces rich non-zero demo totals cleanly
+        val demoSummary = SummaryReportCalculator.calculate(demoRecords, baseDate, SummaryPeriod.TODAY)
+        assertTrue(demoSummary.totalCalls > 0)
+        assertEquals(4, demoSummary.closedBusinessCount)
+        assertTrue(demoSummary.dealTotalLkr > 1_000_000.0)
+        assertEquals(1, demoSummary.closedRegularCustomerCount)
+        assertEquals(1, demoSummary.closedRegularCallerCount)
+        assertEquals(2, demoSummary.closedNewCustomerCount)
     }
 }

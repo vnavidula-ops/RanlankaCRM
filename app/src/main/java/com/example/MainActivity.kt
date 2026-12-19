@@ -265,6 +265,14 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 viewModel.changeAdminPassword(email, cur, next, cb)
             },
             onSaveAccessControlConfig = { cfg, cb -> viewModel.saveAccessControlConfig(cfg, cb) },
+            demoRecordsCount = remember(sharedState.records) {
+                sharedState.records.count { com.example.callcrm.data.DemoDataProvider.isDemoRecord(it) }
+            },
+            realRecordsCount = remember(sharedState.records) {
+                sharedState.records.count { !com.example.callcrm.data.DemoDataProvider.isDemoRecord(it) }
+            },
+            onEnableDemoData = { cb -> viewModel.enableDemoData(cb) },
+            onRemoveDemoData = { cb -> viewModel.removeDemoData(cb) },
             onBack = { viewModel.closeSettings() },
             onViewAllCallLogs = { viewModel.setShowAllCallLogs(showAll = true, navigateToCalls = true) },
             onToggleShowAllCallLogs = { viewModel.setShowAllCallLogs(showAll = it) },
