@@ -387,7 +387,10 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             onOpenNotVisitedNoAnswer = { viewModel.openNotVisitedDialog(it) },
                             onOpenReschedule = { viewModel.openRescheduleDialog(it) },
                             onOpenFollowUpDone = { viewModel.openFollowUpOutcomeDialog(it) },
-                            onEditRecord = { viewModel.openEditRecord(it) }
+                            onEditRecord = { viewModel.openEditRecord(it) },
+                            onToggleRegularCustomer = { rec, makeRegular ->
+                                viewModel.toggleCustomerRegular(rec, makeRegular)
+                            }
                         )
                         MainTab.QUEUE -> QueueScreen(
                             records = roleFilteredRecords,
@@ -406,7 +409,10 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                                     accessControl = sharedState.accessControl
                                 )
                             },
-                            onViewSlipPhoto = { rec -> viewModel.openSlipPhotoViewer(rec) }
+                            onViewSlipPhoto = { rec -> viewModel.openSlipPhotoViewer(rec) },
+                            onToggleRegularCustomer = { rec, makeRegular ->
+                                viewModel.toggleCustomerRegular(rec, makeRegular)
+                            }
                         )
                         MainTab.ADD -> AddScreen(
                             records = roleFilteredRecords,
@@ -646,7 +652,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 viewModel.dismissEditRecord()
                 viewModel.openCloseDeal(editingRecord)
             },
-            onSave = { name, phone, company, location, callType, status, branch, apptDate, apptTime, note, detailsShared, followUpDone, customVals ->
+            onSave = { name, phone, company, location, callType, status, branch, apptDate, apptTime, note, detailsShared, followUpDone, customVals, manualRegular ->
                 viewModel.submitRecordEdit(
                     record = editingRecord,
                     customerName = name,
@@ -661,7 +667,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                     note = note,
                     detailsShared = detailsShared,
                     followUpDone = followUpDone,
-                    customValues = customVals
+                    customValues = customVals,
+                    manualRegular = manualRegular
                 )
             }
         )

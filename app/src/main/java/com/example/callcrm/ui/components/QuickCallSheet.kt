@@ -1822,7 +1822,8 @@ fun RecordEditDialog(
         note: String,
         detailsShared: Boolean,
         followUpDone: Boolean,
-        customValues: Map<String, String>
+        customValues: Map<String, String>,
+        manualRegular: Boolean
     ) -> Unit
 ) {
     var customerName by remember(record) { mutableStateOf(FormatUtils.capitalizeWordsStart(record.customerName)) }
@@ -1837,6 +1838,7 @@ fun RecordEditDialog(
     var note by remember(record) { mutableStateOf(FormatUtils.capitalizeFirst(record.note)) }
     var detailsShared by remember(record) { mutableStateOf(record.detailsShared) }
     var followUpDone by remember(record) { mutableStateOf(record.followUpDone) }
+    var manualRegular by remember(record) { mutableStateOf(record.manualRegular) }
     var manualFollowUp by remember(record) {
         mutableStateOf(record.customValues["manualFollowUp"].equals("true", ignoreCase = true))
     }
@@ -1962,6 +1964,25 @@ fun RecordEditDialog(
                     Text("Follow-Up Done", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = followUpDone, onCheckedChange = { followUpDone = it })
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Regular Customer Tag", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "Switch New ↔ Regular for closed customers if older history is missing",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = manualRegular,
+                        onCheckedChange = { manualRegular = it },
+                        modifier = Modifier.testTag("edit_manual_regular_switch")
+                    )
+                }
 
                 CustomFieldsSection(
                     configs = customFieldsConfig,
@@ -2005,7 +2026,8 @@ fun RecordEditDialog(
                         note,
                         detailsShared,
                         followUpDone,
-                        customValues.toMap()
+                        customValues.toMap(),
+                        manualRegular
                     )
                 }
             ) {

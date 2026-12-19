@@ -987,4 +987,73 @@ class FirestoreRestCodecTest {
         assertTrue(SummaryReportCalculator.canUserAccessRecord(existingClosed, CrmUserRole.MANAGER, accessConfig))
         assertFalse(SummaryReportCalculator.canUserAccessRecord(existingClosed, CrmUserRole.STAFF, accessConfig))
     }
+
+    @Test
+    fun `hideZeros toggle keeps zero items and inactive companies when unchecked for weekly summary`() {
+        val records = listOf(
+            CrmRecord(
+                id = "rec_w1",
+                customerName = "Nimal",
+                phone = "0771112222",
+                company = "CMG",
+                callType = "Coin Buy",
+                status = "Appointment",
+                callDate = "2026-12-16"
+            )
+        )
+        val cleanSummary = SummaryReportCalculator.calculate(
+            records = records,
+            selectedDate = "2026-12-18",
+            period = SummaryPeriod.WEEKLY,
+            hideZeros = true
+        )
+        val cleanWa = SummaryReportCalculator.buildWhatsAppReport(cleanSummary, hideZeros = true)
+        assertTrue(cleanSummary.companyBreakdowns.all { it.hasActivity })
+        assertFalse(cleanWa.contains("Pawn - 0"))
+
+        val fullSummary = SummaryReportCalculator.calculate(
+            records = records,
+            selectedDate = "2026-12-18",
+            period = SummaryPeriod.WEEKLY,
+            hideZeros = false
+        )
+        val fullWa = SummaryReportCalculator.buildWhatsAppReport(fullSummary, hideZeros = false)
+        assertTrue(fullSummary.companyBreakdowns.size >= 7)
+        assertTrue(fullSummary.companyBreakdowns.any { it.totalCalls == 0 })
+        assertTrue(fullWa.contains("Pawn - 0"))
+        assertTrue(fullWa.contains("Filter: Showing all items (including 0)"))
+    }
+
+    @Test
+    fun `manualRegular flag promotes New Customer to Regular Customer and reverts cleanly`() {
+        val singleClosedNew = CrmRecord(
+            id = "rec_new_1",
+            customerName = "Kasun",
+            phone = "0774445555",
+            company = "RNLMLV",
+            status = "Business Closed",
+            callDate = "2026-12-18",
+            manualRegular = false
+        )
+        assertEquals(
+            CustomerHistoryTag.NEW_CUSTOMER,
+            CrmRepository.customerHistoryInfo("0774445555", listOf(singleClosedNew), "2026-12-18").tag
+        )
+        assertTrue("774445555" in CrmRepository.newCustomerPhoneKeys(listOf(singleClosedNew)))
+        assertFalse("774445555" in CrmRepository.regularPhoneKeys(listOf(singleClosedNew)))
+
+        val promoted = singleClosedNew.copy(manualRegular = true)
+        assertEquals(
+            CustomerHistoryTag.REGULAR_CUSTOMER,
+            CrmRepository.customerHistoryInfo("0774445555", listOf(promoted), "2026-12-18").tag
+        )
+        assertTrue("774445555" in CrmRepository.regularPhoneKeys(listOf(promoted)))
+        assertFalse("774445555" in CrmRepository.newCustomerPhoneKeys(listOf(promoted)))
+
+        val reverted = promoted.copy(manualRegular = false)
+        assertEquals(
+            CustomerHistoryTag.NEW_CUSTOMER,
+            CrmRepository.customerHistoryInfo("0774445555", listOf(reverted), "2026-12-18").tag
+        )
+    }
 }

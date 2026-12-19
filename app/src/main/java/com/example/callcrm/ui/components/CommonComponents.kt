@@ -47,7 +47,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -711,9 +713,11 @@ fun CrmRecordCard(
     isRegular: Boolean,
     isNewCustomer: Boolean = false,
     isRegularCaller: Boolean = false,
+    isManualRegular: Boolean = false,
     isPendingSync: Boolean = false,
     showFollowUpCheckbox: Boolean = false,
     onToggleFollowUp: ((Boolean) -> Unit)? = null,
+    onToggleRegularCustomer: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
     trailingMenuContent: @Composable (() -> Unit)? = null,
     actionContent: @Composable (() -> Unit)? = null
@@ -775,9 +779,18 @@ fun CrmRecordCard(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (isRegular) {
+                            val canSwitchBack = isManualRegular && onToggleRegularCustomer != null
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = if (canSwitchBack) {
+                                    Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { onToggleRegularCustomer?.invoke(false) }
+                                        .testTag("toggle_regular_badge_${record.id}")
+                                } else {
+                                    Modifier
+                                }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -791,14 +804,53 @@ fun CrmRecordCard(
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
-                                        text = "Regular Customer",
+                                        text = if (canSwitchBack) "Regular ★" else "Regular Customer",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
+                                    if (canSwitchBack) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapHoriz,
+                                            contentDescription = "Switch back to New Customer",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else if (isNewCustomer) {
-                            InfoChip(text = "New Customer", tint = StatusGreen)
+                            if (onToggleRegularCustomer != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = StatusGreen.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, StatusGreen.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable { onToggleRegularCustomer(true) }
+                                        .testTag("toggle_new_to_regular_${record.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = "New Customer",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = StatusGreen
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapHoriz,
+                                            contentDescription = "Switch to Regular Customer",
+                                            tint = StatusGreen,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                InfoChip(text = "New Customer", tint = StatusGreen)
+                            }
                         } else if (isRegularCaller) {
                             InfoChip(text = "Regular Caller", tint = StatusBlue)
                         } else {

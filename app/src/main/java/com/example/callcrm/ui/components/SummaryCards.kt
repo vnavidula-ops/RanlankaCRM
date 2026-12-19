@@ -22,11 +22,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,7 +48,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -59,24 +64,35 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.ui.theme.GoldAccent
-import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.util.CompanySummaryBreakdown
 import com.example.callcrm.util.FormatUtils
 
-val LuxuryObsidianCardBg = Color(0xFF1A1016)
-val LuxuryPlumCardBg = Color(0xFF280D1E)
-val LuxuryEmerald = Color(0xFF10B981)
-val LuxuryBlue = Color(0xFF3B82F6)
-val LuxuryOrange = Color(0xFFF97316)
-val LuxuryRoseRed = Color(0xFFEF4444)
+// Light Luxury Ran Lanka palette (bright, clean, executive-friendly)
+val SummaryLightPageBg = Color(0xFFFCFBF7)
+val LuxuryObsidianCardBg = Color(0xFFFFFFFF) // Aliased to pearl white for backward compat
+val SummaryCardSurface = Color(0xFFFFFFFF)
+val SummaryCardBorder = Color(0xFFE5D5A8)
+val SummaryTextPrimary = Color(0xFF1F1A1D)
+val SummaryTextMuted = Color(0xFF685D63)
+val SummarySoftMaroon = Color(0xFFF7EEF2)
+val SummarySoftGold = Color(0xFFFCF5E3)
+val SummarySoftEmerald = Color(0xFFEAF7F1)
+val SummarySoftRose = Color(0xFFFCEEEE)
+val SummarySoftBlue = Color(0xFFEEF4FF)
+val SummaryGoldText = Color(0xFF9A6E10)
+
+val LuxuryEmerald = Color(0xFF0B7A55)
+val LuxuryBlue = Color(0xFF1D4ED8)
+val LuxuryOrange = Color(0xFFC2410C)
+val LuxuryRoseRed = Color(0xFFB42318)
 
 @Composable
 fun rememberAnimatedGoldGlowAlpha(): Float {
     val transition = rememberInfiniteTransition(label = "goldGlow")
     val alpha by transition.animateFloat(
-        initialValue = 0.42f,
+        initialValue = 0.45f,
         targetValue = 0.92f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 2200, easing = LinearEasing),
@@ -85,6 +101,51 @@ fun rememberAnimatedGoldGlowAlpha(): Float {
         label = "goldBorderAlpha"
     )
     return alpha
+}
+
+@Composable
+fun LivePulseDot(
+    color: Color = LuxuryEmerald,
+    modifier: Modifier = Modifier
+) {
+    val pulse = rememberInfiniteTransition(label = "livePulse")
+    val scale by pulse.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.65f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "livePulseScale"
+    )
+    val ringAlpha by pulse.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 0.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "livePulseAlpha"
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .scale(scale)
+                .alpha(ringAlpha)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -100,10 +161,10 @@ fun RanLankaSummaryHeroHeader(
     val glowAlpha = rememberAnimatedGoldGlowAlpha()
     val shimmerTransition = rememberInfiniteTransition(label = "heroShimmer")
     val shimmerOffset by shimmerTransition.animateFloat(
-        initialValue = -250f,
+        initialValue = -280f,
         targetValue = 1150f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3800, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "heroShimmerOffset"
@@ -127,37 +188,42 @@ fun RanLankaSummaryHeroHeader(
 
     val borderBrush = Brush.linearGradient(
         colors = listOf(
-            GoldBright.copy(alpha = glowAlpha),
-            GoldAccent.copy(alpha = 0.42f),
-            GoldBright.copy(alpha = glowAlpha)
+            GoldAccent.copy(alpha = glowAlpha),
+            SummaryCardBorder,
+            GoldAccent.copy(alpha = glowAlpha)
         )
     )
 
     val shimmerOverlay = Brush.linearGradient(
         colors = listOf(
             Color.Transparent,
-            GoldBright.copy(alpha = 0.08f),
+            GoldAccent.copy(alpha = 0.08f),
             Color.Transparent
         ),
         start = Offset(shimmerOffset, 0f),
-        end = Offset(shimmerOffset + 340f, 340f)
+        end = Offset(shimmerOffset + 320f, 320f)
     )
 
-    Box(
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color.Transparent,
+        shadowElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF3F0427), MaroonPrimary, Color(0xFF1A0B14))
+                    colors = listOf(Color(0xFFFFFFFF), Color(0xFFFFFBF0), Color(0xFFF9EFF3))
                 )
             )
             .background(shimmerOverlay)
             .border(width = 1.4.dp, brush = borderBrush, shape = RoundedCornerShape(22.dp))
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
-            .padding(18.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -173,28 +239,35 @@ fun RanLankaSummaryHeroHeader(
                         contentDescription = "Ran Lanka Gem & Jewellery Logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(54.dp)
                             .clip(CircleShape)
-                            .border(1.6.dp, GoldBright, CircleShape)
+                            .border(1.8.dp, GoldAccent, CircleShape)
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Ran Lanka Gem & Jewellery",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = MaroonPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "(Pvt) Ltd. • Executive Summary",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = GoldBright
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            LivePulseDot(color = LuxuryEmerald)
+                            Text(
+                                text = "Live Executive Summary",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SummaryGoldText
+                            )
+                        }
                         Text(
                             text = periodDisplay,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.74f)
+                            color = SummaryTextMuted
                         )
                     }
                 }
@@ -202,8 +275,8 @@ fun RanLankaSummaryHeroHeader(
                 Surface(
                     onClick = onOpenRoleSwitcher,
                     shape = RoundedCornerShape(20.dp),
-                    color = Color.Black.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.75f)),
+                    color = SummarySoftMaroon,
+                    border = BorderStroke(1.dp, MaroonPrimary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("summary_role_switcher_button")
@@ -216,14 +289,14 @@ fun RanLankaSummaryHeroHeader(
                         Icon(
                             imageVector = Icons.Rounded.AdminPanelSettings,
                             contentDescription = "Switch CRM Role",
-                            tint = GoldBright,
+                            tint = MaroonPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "${activeRole.badgeEmoji} ${activeRole.displayName}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = MaroonPrimary
                         )
                     }
                 }
@@ -237,26 +310,36 @@ fun RanLankaSummaryHeroHeader(
                 HeroBranchBadge(text = "📍 Nawala (RNLNWL)")
             }
 
-            HorizontalDivider(color = GoldAccent.copy(alpha = 0.25f))
+            HorizontalDivider(color = SummaryCardBorder.copy(alpha = 0.7f))
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "DEAL VOLUME • $periodDisplay",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.78f),
-                    letterSpacing = 0.6.sp
-                )
-                Text(
-                    text = FormatUtils.formatLkr(animatedDealTotal.toDouble()),
-                    style = MaterialTheme.typography.displaySmall.copy(fontFamily = JetBrainsMono),
-                    fontWeight = FontWeight.Bold,
-                    color = GoldBright
-                )
-                Text(
-                    text = "$animatedDealsCount closed deals • ${FormatUtils.formatWeight(animatedWeight.toDouble())} gold traded",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.84f)
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "DEAL VOLUME • $periodDisplay",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SummaryTextMuted,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.5.sp
+                    )
+                    Text(
+                        text = FormatUtils.formatLkr(animatedDealTotal.toDouble()),
+                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMono),
+                        fontWeight = FontWeight.Bold,
+                        color = MaroonPrimary
+                    )
+                    Text(
+                        text = "$animatedDealsCount closed deals • ${FormatUtils.formatWeight(animatedWeight.toDouble())} gold traded",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SummaryTextMuted
+                    )
+                }
             }
         }
     }
@@ -266,14 +349,14 @@ fun RanLankaSummaryHeroHeader(
 private fun HeroBranchBadge(text: String) {
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = Color.Black.copy(alpha = 0.30f),
-        border = BorderStroke(0.8.dp, GoldAccent.copy(alpha = 0.45f))
+        color = SummarySoftGold,
+        border = BorderStroke(0.9.dp, SummaryCardBorder)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            color = Color.White.copy(alpha = 0.92f),
+            fontWeight = FontWeight.SemiBold,
+            color = SummaryGoldText,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -284,7 +367,7 @@ fun SummarySectionHeader(
     title: String,
     subtitle: String? = null,
     badgeText: String? = null,
-    badgeColor: Color = GoldBright
+    badgeColor: Color = MaroonPrimary
 ) {
     Row(
         modifier = Modifier
@@ -293,26 +376,39 @@ fun SummarySectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(badgeColor)
             )
-            if (!subtitle.isNullOrBlank()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = SummaryTextPrimary
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SummaryTextMuted
+                    )
+                }
             }
         }
         if (!badgeText.isNullOrBlank()) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = LuxuryObsidianCardBg,
-                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.65f))
+                shape = RoundedCornerShape(999.dp),
+                color = badgeColor.copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f))
             ) {
                 Text(
                     text = badgeText,
@@ -336,60 +432,79 @@ fun LuxuryStatGridCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null
 ) {
-    val glowAlpha = rememberAnimatedGoldGlowAlpha()
     val parsedCount = countText.toIntOrNull()
     val animatedInt by animateIntAsState(
         targetValue = parsedCount ?: 0,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
         label = "statCardCount"
     )
     val displayCount = if (parsedCount != null) "$animatedInt" else countText
+    val isZero = parsedCount == 0
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = (0.35f + glowAlpha * 0.25f).coerceAtMost(0.85f))),
+        shadowElevation = if (isZero) 0.dp else 1.5.dp,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = if (isZero) 0.18f else 0.32f)),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(Brush.linearGradient(colors = containerGradient))
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 13.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = emoji, fontSize = 18.sp)
-                Text(
-                    text = displayCount,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.92f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .heightIn(min = 78.dp)
+                    .fillMaxHeight()
+                    .background(accentColor.copy(alpha = if (isZero) 0.25f else 0.85f))
             )
-            if (!subtitle.isNullOrBlank()) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = accentColor.copy(alpha = 0.11f)
+                    ) {
+                        Text(
+                            text = emoji,
+                            fontSize = 15.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
+                    Text(
+                        text = displayCount,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
+                        fontWeight = FontWeight.Bold,
+                        color = if (isZero) SummaryTextMuted else accentColor,
+                        maxLines = 1
+                    )
+                }
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accentColor,
-                    maxLines = 1,
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isZero) SummaryTextMuted else SummaryTextPrimary,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SummaryTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -398,13 +513,13 @@ fun LuxuryStatGridCard(
 @Composable
 fun LuxuryCompanyBreakdownCard(
     company: CompanySummaryBreakdown,
-    dateLabel: String
+    dateLabel: String,
+    hideZeros: Boolean = true
 ) {
-    val glowAlpha = rememberAnimatedGoldGlowAlpha()
     val code = FormatUtils.extractCompanyCode(company.companyName)
     val (companyIcon, friendlyTitle, friendlySubtitle) = when (code) {
-        "RNLMLV" -> Triple("👑", "Mount Lavinia Branch (RNLMLV)", "Ran Lanka Gem & Jewellery • $dateLabel")
-        "RNLNWL" -> Triple("👑", "Nawala Branch (RNLNWL)", "Ran Lanka Gem & Jewellery • $dateLabel")
+        "RNLMLV" -> Triple("👑", "Mount Lavinia (RNLMLV)", "Ran Lanka Gem & Jewellery • $dateLabel")
+        "RNLNWL" -> Triple("👑", "Nawala (RNLNWL)", "Ran Lanka Gem & Jewellery • $dateLabel")
         "CMG" -> Triple("💰", "Cash My Gold (CMG)", "Company Summary • $dateLabel")
         "JE" -> Triple("💎", "Jewell Exchange (JE)", "Company Summary • $dateLabel")
         "C4G" -> Triple("🪙", "Cash For Gold (C4G)", "Company Summary • $dateLabel")
@@ -414,28 +529,39 @@ fun LuxuryCompanyBreakdownCard(
     }
     val animatedVolume by animateFloatAsState(
         targetValue = company.dealVolumeLkr.toFloat(),
-        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
         label = "companyDealVol"
     )
+    val totalActivity = (company.positiveCalls + company.negativeCalls + company.enquiriesCalls).coerceAtLeast(1)
+    val posFrac by animateFloatAsState(
+        targetValue = company.positiveCalls.toFloat() / totalActivity,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "posFrac"
+    )
+    val enqFrac by animateFloatAsState(
+        targetValue = company.enquiriesCalls.toFloat() / totalActivity,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "enqFrac"
+    )
+    val negFrac by animateFloatAsState(
+        targetValue = company.negativeCalls.toFloat() / totalActivity,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "negFrac"
+    )
 
-    Box(
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = SummaryCardSurface,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, SummaryCardBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF260D1D), LuxuryObsidianCardBg)
-                )
-            )
-            .border(
-                width = 1.2.dp,
-                color = GoldAccent.copy(alpha = 0.45f + glowAlpha * 0.3f),
-                shape = RoundedCornerShape(18.dp)
-            )
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
-            .padding(16.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -446,61 +572,104 @@ fun LuxuryCompanyBreakdownCard(
                         text = "$companyIcon $friendlyTitle",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = GoldBright
+                        color = MaroonPrimary
                     )
                     Text(
                         text = friendlySubtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.70f)
+                        color = SummaryTextMuted
                     )
                 }
-                if (company.dealVolumeLkr > 0.0) {
+                if (!hideZeros || company.dealVolumeLkr > 0.0) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = LuxuryEmerald.copy(alpha = 0.18f),
-                        border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.5f))
+                        color = SummarySoftEmerald,
+                        border = BorderStroke(1.dp, LuxuryEmerald.copy(alpha = 0.35f))
                     ) {
                         Text(
                             text = FormatUtils.formatLkr(animatedVolume.toDouble()),
                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF6EE7B7),
+                            color = LuxuryEmerald,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
             }
 
-            val nonZeroMetrics = buildList {
-                if (company.totalCalls > 0) add(Triple("Total Calls", "${company.totalCalls}", Color.White))
-                if (company.positiveCalls > 0) add(Triple("Positive", "${company.positiveCalls}", Color(0xFF6EE7B7)))
-                if (company.negativeCalls > 0) add(Triple("Negative", "${company.negativeCalls}", Color(0xFFFCA5A5)))
-                if (company.enquiriesCalls > 0) add(Triple("Enquiries", "${company.enquiriesCalls}", GoldBright))
-                if (company.appointments > 0) add(Triple("Appointments", "${company.appointments}", Color(0xFF93C5FD)))
-                if (company.visits > 0) add(Triple("Visits", "${company.visits}", Color(0xFFFDBA74)))
-                if (company.closedBusiness > 0) add(Triple("Closed", "${company.closedBusiness}", Color(0xFF6EE7B7)))
-                if (company.dealVolumeLkr > 0.0) add(Triple("Deal Volume", FormatUtils.formatLkr(animatedVolume.toDouble()), GoldBright))
+            // Animated live call-mix proportion bar
+            if (company.positiveCalls + company.negativeCalls + company.enquiriesCalls > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFFEDE8E2))
+                ) {
+                    if (posFrac > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(posFrac)
+                                .fillMaxHeight()
+                                .background(LuxuryEmerald)
+                        )
+                    }
+                    if (enqFrac > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(enqFrac)
+                                .fillMaxHeight()
+                                .background(GoldAccent)
+                        )
+                    }
+                    if (negFrac > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(negFrac)
+                                .fillMaxHeight()
+                                .background(LuxuryRoseRed)
+                        )
+                    }
+                }
             }
 
-            if (nonZeroMetrics.isNotEmpty()) {
-                HorizontalDivider(color = GoldAccent.copy(alpha = 0.2f))
-                val colsPerRow = if (nonZeroMetrics.size <= 3) nonZeroMetrics.size else 4
-                nonZeroMetrics.chunked(colsPerRow).forEach { rowMetrics ->
+            val metrics = buildList {
+                if (!hideZeros || company.totalCalls > 0) add(Triple("Calls", "${company.totalCalls}", SummaryTextPrimary))
+                if (!hideZeros || company.positiveCalls > 0) add(Triple("Positive", "${company.positiveCalls}", LuxuryEmerald))
+                if (!hideZeros || company.negativeCalls > 0) add(Triple("Negative", "${company.negativeCalls}", LuxuryRoseRed))
+                if (!hideZeros || company.enquiriesCalls > 0) add(Triple("Enquiries", "${company.enquiriesCalls}", SummaryGoldText))
+                if (!hideZeros || company.appointments > 0) add(Triple("Appts", "${company.appointments}", LuxuryBlue))
+                if (!hideZeros || company.visits > 0) add(Triple("Visits", "${company.visits}", LuxuryOrange))
+                if (!hideZeros || company.closedBusiness > 0) add(Triple("Closed", "${company.closedBusiness}", LuxuryEmerald))
+            }
+
+            if (metrics.isNotEmpty()) {
+                HorizontalDivider(color = Color(0xFFEEE8E2))
+                val colsPerRow = if (metrics.size <= 3) metrics.size else 4
+                metrics.chunked(colsPerRow).forEach { rowMetrics ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowMetrics.forEach { (lbl, value, color) ->
-                            val weight = if (lbl == "Deal Volume" && rowMetrics.size > 1) 1.35f else 1f
                             MiniCompanyMetric(
                                 label = lbl,
                                 value = value,
-                                valueColor = color,
-                                modifier = Modifier.weight(weight)
+                                valueColor = if (value == "0") SummaryTextMuted else color,
+                                modifier = Modifier.weight(1f)
                             )
+                        }
+                        repeat(colsPerRow - rowMetrics.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
+            } else {
+                Text(
+                    text = "No activity recorded in this period.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SummaryTextMuted
+                )
             }
         }
     }
@@ -515,8 +684,8 @@ private fun MiniCompanyMetric(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Color.White.copy(alpha = 0.06f),
-        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f)),
+        color = Color(0xFFF9F7F3),
+        border = BorderStroke(0.8.dp, Color(0xFFEAE3DA)),
         modifier = modifier
     ) {
         Column(
@@ -526,7 +695,7 @@ private fun MiniCompanyMetric(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.65f),
+                color = SummaryTextMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -551,41 +720,45 @@ fun OverallSnapshotKpiCard(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    val glowAlpha = rememberAnimatedGoldGlowAlpha()
     val parsedValue = value.toIntOrNull()
     val animatedInt by animateIntAsState(
         targetValue = parsedValue ?: 0,
-        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
         label = "snapshotKpiInt"
     )
     val displayValue = if (parsedValue != null) "$animatedInt" else value
 
-    Box(
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = SummaryCardSurface,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, SummaryCardBorder),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF310722), LuxuryObsidianCardBg)
-                )
-            )
-            .border(
-                width = 1.3.dp,
-                color = GoldAccent.copy(alpha = 0.45f + glowAlpha * 0.4f),
-                shape = RoundedCornerShape(18.dp)
-            )
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
-            .padding(14.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(text = emoji, fontSize = 18.sp)
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.11f)
+                ) {
+                    Text(
+                        text = emoji,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(5.dp)
+                    )
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.85f),
+                    fontWeight = FontWeight.SemiBold,
+                    color = SummaryTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -601,7 +774,7 @@ fun OverallSnapshotKpiCard(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.65f),
+                color = SummaryTextMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -620,13 +793,16 @@ fun CustomDateRangePickerModal(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(
+                enabled = state.selectedStartDateMillis != null,
                 onClick = {
-                    val startMillis = state.selectedStartDateMillis
+                    val startMillis = state.selectedStartDateMillis ?: return@TextButton
                     val endMillis = state.selectedEndDateMillis ?: startMillis
-                    if (startMillis != null && endMillis != null) {
-                        val s = FormatUtils.formatDateFromMillis(startMillis)
-                        val e = FormatUtils.formatDateFromMillis(endMillis)
-                        onRangeSelected(s, e)
+                    val startIso = FormatUtils.formatDateFromMillis(startMillis)
+                    val endIso = FormatUtils.formatDateFromMillis(endMillis)
+                    if (startIso <= endIso) {
+                        onRangeSelected(startIso, endIso)
+                    } else {
+                        onRangeSelected(endIso, startIso)
                     }
                     onDismiss()
                 }
@@ -642,9 +818,14 @@ fun CustomDateRangePickerModal(
     ) {
         DateRangePicker(
             state = state,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(420.dp)
+            title = {
+                Text(
+                    text = "Select Summary Date Range",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(start = 24.dp, top = 16.dp)
+                )
+            },
+            modifier = Modifier.height(500.dp)
         )
     }
 }

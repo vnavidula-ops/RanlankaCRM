@@ -1077,29 +1077,30 @@ class CrmRepository(private val context: Context) {
 
         /**
          * Customers who closed 2 or more businesses (came back and closed again)
-         * are marked as "Regular Customer". 1 closed business = "New Customer".
+         * or were manually marked as Regular (`manualRegular = true`) are
+         * "Regular Customer". 1 closed business = "New Customer".
          */
         fun regularPhoneKeys(records: List<CrmRecord>): Set<String> {
-            return records
+            val distinctRecords = records
                 .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            val closedByPhone = distinctRecords
                 .filter { it.isClosedBusiness() }
-                .map { FormatUtils.normalizePhoneKey(it.phone) }
-                .filter { it.isNotEmpty() }
-                .groupingBy { it }
-                .eachCount()
-                .filterValues { it >= 2 }
+                .groupBy { FormatUtils.normalizePhoneKey(it.phone) }
+                .filterKeys { it.isNotEmpty() }
+            return closedByPhone
+                .filterValues { deals -> deals.size >= 2 || deals.any { it.manualRegular } }
                 .keys
         }
 
         fun newCustomerPhoneKeys(records: List<CrmRecord>): Set<String> {
-            return records
+            val distinctRecords = records
                 .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            val closedByPhone = distinctRecords
                 .filter { it.isClosedBusiness() }
-                .map { FormatUtils.normalizePhoneKey(it.phone) }
-                .filter { it.isNotEmpty() }
-                .groupingBy { it }
-                .eachCount()
-                .filterValues { it == 1 }
+                .groupBy { FormatUtils.normalizePhoneKey(it.phone) }
+                .filterKeys { it.isNotEmpty() }
+            return closedByPhone
+                .filterValues { deals -> deals.size == 1 && deals.none { it.manualRegular } }
                 .keys
         }
 
@@ -1145,7 +1146,9 @@ class CrmRepository(private val context: Context) {
             if (key.length < 7) return CustomerHistoryInfo()
             val distinctRecords = records.distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
             val matching = distinctRecords.filter { FormatUtils.normalizePhoneKey(it.phone) == key }
-            val closedCount = matching.count { it.isClosedBusiness() }
+            val closedMatching = matching.filter { it.isClosedBusiness() }
+            val closedCount = closedMatching.size
+            val isManuallyRegular = closedMatching.any { it.manualRegular }
             val targetDay = FormatUtils.normalizeIsoDate(targetDate).ifBlank { FormatUtils.todayDate() }
             val savedOnDate = matching.any { recordCallDateIso(it) == targetDay }
             val distinctDates = matching
@@ -1153,7 +1156,7 @@ class CrmRepository(private val context: Context) {
                 .distinct()
 
             val tag = when {
-                closedCount >= 2 -> CustomerHistoryTag.REGULAR_CUSTOMER
+                closedCount >= 2 || (closedCount >= 1 && isManuallyRegular) -> CustomerHistoryTag.REGULAR_CUSTOMER
                 closedCount == 1 -> CustomerHistoryTag.NEW_CUSTOMER
                 currentRecordId != null -> {
                     val currentDate = matching

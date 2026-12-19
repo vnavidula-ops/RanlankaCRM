@@ -368,7 +368,8 @@ object SummaryReportCalculator {
         selectedCompanyCodes: Set<String> = emptySet(),
         customStartDate: String = selectedDate,
         customEndDate: String = selectedDate,
-        configuredCompanies: List<String> = CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG
+        configuredCompanies: List<String> = CrmAccessControlConfig.DEFAULT_COMPANIES_CONFIG,
+        hideZeros: Boolean = true
     ): DailySummaryData {
         val target = FormatUtils.normalizeIsoDate(selectedDate).ifBlank { FormatUtils.todayDate() }
         val (startDate, endDate) = resolveDateRange(
@@ -543,7 +544,8 @@ object SummaryReportCalculator {
                 }.ifEmpty { selectedCompanyCodes.toList() }
             } else {
                 configuredCompanies
-            }
+            },
+            hideZeros = hideZeros
         )
 
         val byCompany = recordsForPeriod
@@ -605,7 +607,8 @@ object SummaryReportCalculator {
         records: List<CrmRecord>,
         startDate: String,
         endDate: String,
-        configuredCompanies: List<String>
+        configuredCompanies: List<String>,
+        hideZeros: Boolean = true
     ): List<CompanySummaryBreakdown> {
         val distinct = records.distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
         return configuredCompanies.mapNotNull { companyDisplay ->
@@ -661,7 +664,7 @@ object SummaryReportCalculator {
                 visits = visits,
                 closedBusiness = closed.size,
                 dealVolumeLkr = closed.sumOf { it.dealValue }
-            ).takeIf { it.hasActivity }
+            ).takeIf { !hideZeros || it.hasActivity }
         }
     }
 
@@ -730,7 +733,8 @@ object SummaryReportCalculator {
     fun buildWhatsAppReport(
         summary: DailySummaryData,
         overallSnapshot: OverallSnapshotData? = null,
-        customHeader: String = ""
+        customHeader: String = "",
+        hideZeros: Boolean = true
     ): String {
         val headerLine = customHeader.trim().ifBlank {
             defaultHeaderText(
@@ -747,14 +751,14 @@ object SummaryReportCalculator {
             "Coin Sell" to summary.coinSellCount,
             "Location Asking" to summary.locationAskingCount,
             "Other Positive" to summary.otherPositiveCount
-        ).filter { it.second > 0 }
+        ).let { if (hideZeros) it.filter { item -> item.second > 0 } else it }
 
         val negativeEntries = listOf(
             "Long Distance" to summary.longDistanceCount,
             "Money Exchange" to summary.moneyExCount,
             "Pawn" to summary.pawnCount,
             "Other" to summary.otherNegativeCount
-        ).filter { it.second > 0 }
+        ).let { if (hideZeros) it.filter { item -> item.second > 0 } else it }
 
         val enquiryEntries = listOf(
             "Jewellery Availability Check" to summary.jewelleryAvailabilityCount,
@@ -762,72 +766,94 @@ object SummaryReportCalculator {
             "Watch" to summary.watchCount,
             "Silver" to summary.silverCount,
             "Diamond" to summary.diamondCount
-        ).filter { it.second > 0 }
+        ).let { if (hideZeros) it.filter { item -> item.second > 0 } else it }
 
         val closedEntries = listOf(
             "Regular Customer" to summary.closedRegularCustomerCount,
             "Regular Caller" to summary.closedRegularCallerCount,
             "New Customer" to summary.closedNewCustomerCount
-        ).filter { it.second > 0 }
+        ).let { if (hideZeros) it.filter { item -> item.second > 0 } else it }
+
+        val divider = "━━━━━━━━━━━━━━━━━━━━"
 
         return buildString {
             appendLine(headerLine)
             if (summary.selectedCompanies.isNotEmpty()) {
                 appendLine("Companies: ${summary.selectedCompanies.joinToString(", ")}")
             }
+            if (!hideZeros) {
+                appendLine("Filter: Showing all items (including 0)")
+            }
+            appendLine(divider)
+
             if (positiveEntries.isNotEmpty()) {
                 appendLine()
-                appendLine("🟢 Positive calls - ${summary.positiveCalls}")
+                appendLine("🟢 *Positive calls - ${summary.positiveCalls}*")
                 positiveEntries.forEach { (label, count) ->
-                    appendLine("  $label - $count")
+                    appendLine("  • $label - $count")
                 }
             }
+
             if (negativeEntries.isNotEmpty() || enquiryEntries.isNotEmpty()) {
                 appendLine()
-                appendLine("🔴 Negative / Other calls - ${summary.negativeCalls}")
+                appendLine("🔴 *Negative / Other calls - ${summary.negativeCalls}*")
                 negativeEntries.forEach { (label, count) ->
-                    appendLine("  $label - $count")
+                    appendLine("  • $label - $count")
                 }
                 if (enquiryEntries.isNotEmpty()) {
-                    appendLine("  💎 JEWELLERY & ITEM ENQUIRIES - ${summary.enquiriesTotal}")
+                    appendLine()
+                    appendLine("  💎 *JEWELLERY & ITEM ENQUIRIES - ${summary.enquiriesTotal}*")
                     enquiryEntries.forEach { (label, count) ->
-                        appendLine("    $label - $count")
+                        appendLine("    ◦ $label - $count")
                     }
                 }
             }
-            appendLine("------------------------------------")
-            appendLine(" *Total calls* - ${summary.totalCalls}")
-            if (summary.closedUniqueCustomersCount > 0 || summary.closedBusinessCount > 0) {
-                appendLine(" *Closed* - ${summary.closedUniqueCustomersCount} customers (${summary.closedBusinessCount} deals)")
+
+            appendLine()
+            appendLine(divider)
+            appendLine("📞 *Total calls* - ${summary.totalCalls}")
+
+            if (!hideZeros || summary.closedUniqueCustomersCount > 0 || summary.closedBusinessCount > 0) {
+                appendLine("🏆 *Closed* - ${summary.closedUniqueCustomersCount} customers (${summary.closedBusinessCount} deals)")
                 if (closedEntries.isNotEmpty()) {
-                    appendLine("   (${closedEntries.joinToString(" | ") { "${it.first}: ${it.second}" }})")
+                    appendLine("   ${closedEntries.joinToString("  |  ") { "${it.first}: ${it.second}" }}")
+                }
+                if (!hideZeros || summary.dealTotalLkr > 0.0) {
+                    appendLine("💰 *Deal Volume* - ${FormatUtils.formatLkr(summary.dealTotalLkr)}")
+                }
+                if (!hideZeros || summary.totalWeightGrams > 0.0) {
+                    appendLine("⚖️ *Gold Weight* - ${FormatUtils.formatWeight(summary.totalWeightGrams)}")
                 }
             }
+
+            if (!hideZeros || summary.visitedOnlyCount > 0) {
+                appendLine("🏪 *Visited only* - ${summary.visitedOnlyCount}")
+            }
+
             if (summary.companyBreakdowns.isNotEmpty()) {
-                appendLine(" *Breakdown by Company*")
+                appendLine()
+                appendLine("🏢 *Breakdown by Company*")
                 summary.companyBreakdowns.forEach { comp ->
                     val parts = buildList {
-                        if (comp.totalCalls > 0) add("Calls: ${comp.totalCalls}")
-                        if (comp.positiveCalls > 0) add("Pos: ${comp.positiveCalls}")
-                        if (comp.negativeCalls > 0) add("Neg: ${comp.negativeCalls}")
-                        if (comp.enquiriesCalls > 0) add("Enq: ${comp.enquiriesCalls}")
-                        if (comp.closedBusiness > 0) add("Closed: ${comp.closedBusiness}")
-                        if (comp.dealVolumeLkr > 0.0) add(FormatUtils.formatLkr(comp.dealVolumeLkr))
+                        if (!hideZeros || comp.totalCalls > 0) add("Calls: ${comp.totalCalls}")
+                        if (!hideZeros || comp.positiveCalls > 0) add("Pos: ${comp.positiveCalls}")
+                        if (!hideZeros || comp.negativeCalls > 0) add("Neg: ${comp.negativeCalls}")
+                        if (!hideZeros || comp.enquiriesCalls > 0) add("Enq: ${comp.enquiriesCalls}")
+                        if (!hideZeros || comp.appointments > 0) add("Appt: ${comp.appointments}")
+                        if (!hideZeros || comp.visits > 0) add("Visits: ${comp.visits}")
+                        if (!hideZeros || comp.closedBusiness > 0) add("Closed: ${comp.closedBusiness}")
+                        if (!hideZeros || comp.dealVolumeLkr > 0.0) add(FormatUtils.formatLkr(comp.dealVolumeLkr))
                     }
-                    appendLine("  ${comp.companyCode}: ${parts.joinToString(" | ")}")
+                    appendLine("  • *${comp.companyCode}*: ${parts.joinToString(" | ")}")
                 }
             }
+
             if (overallSnapshot != null) {
-                appendLine(
-                    " *Snapshot (${if (overallSnapshot.isAllTime) "All-Time" else "Period"})* - " +
-                        "Records: ${overallSnapshot.totalRecords} | " +
-                        "Closed: ${overallSnapshot.closedUniqueCustomers} | " +
-                        "Volume: ${FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr)} | " +
-                        "Regular (2+): ${overallSnapshot.regularCustomersCount}"
-                )
-            }
-            if (summary.visitedOnlyCount > 0) {
-                append(" *Visited only* - ${summary.visitedOnlyCount}")
+                appendLine()
+                appendLine(divider)
+                appendLine("📊 *Snapshot (${if (overallSnapshot.isAllTime) "All-Time" else "Period"})*")
+                appendLine("  • Records: ${overallSnapshot.totalRecords}  |  Closed: ${overallSnapshot.closedUniqueCustomers}")
+                appendLine("  • Volume: ${FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr)}  |  Regular (2+): ${overallSnapshot.regularCustomersCount}")
             }
         }.trimEnd()
     }
@@ -846,7 +872,8 @@ object SummaryPdfExporter {
         summary: DailySummaryData,
         overallSnapshot: OverallSnapshotData? = null,
         roleLabel: String = "",
-        customHeader: String = ""
+        customHeader: String = "",
+        hideZeros: Boolean = true
     ): Result<ExportResult> {
         return runCatching {
             val tag = when (summary.period) {
@@ -879,7 +906,8 @@ object SummaryPdfExporter {
                 roleLabel = roleLabel,
                 customHeader = customHeader,
                 logoBitmap = logoBitmap,
-                watermarkBitmap = watermarkBitmap
+                watermarkBitmap = watermarkBitmap,
+                hideZeros = hideZeros
             )
             try {
                 val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -961,39 +989,42 @@ object SummaryPdfExporter {
         roleLabel: String,
         customHeader: String,
         logoBitmap: Bitmap?,
-        watermarkBitmap: Bitmap?
+        watermarkBitmap: Bitmap?,
+        hideZeros: Boolean = true
     ): PdfDocument {
         val doc = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
-        val margin = 32f
+        val margin = 30f
 
-        val pageBg = Color.parseColor("#110A0E")
-        val maroon = Color.parseColor("#5A0438")
-        val obsidianCard = Color.parseColor("#1C1017")
-        val plumCard = Color.parseColor("#2A0C1F")
-        val gold = Color.parseColor("#D4AF37")
-        val goldBright = Color.parseColor("#F5D061")
-        val emerald = Color.parseColor("#34D399")
-        val roseRed = Color.parseColor("#FCA5A5")
-        val skyBlue = Color.parseColor("#93C5FD")
-        val mutedLight = Color.parseColor("#CBD5E1")
-        val borderGold = Color.parseColor("#A88424")
-        val rowDivider = Color.parseColor("#351D2B")
+        // Light Luxury Ran Lanka palette (clean, printable, boss-preferred bright styling)
+        val pageBg = Color.parseColor("#FCFBF7")
+        val maroon = Color.parseColor("#6D0A3A")
+        val cardWhite = Color.parseColor("#FFFFFF")
+        val headerTint = Color.parseColor("#F5EEF1")
+        val zebraTint = Color.parseColor("#F9F7F2")
+        val gold = Color.parseColor("#B8891E")
+        val goldSoft = Color.parseColor("#E6D39A")
+        val emerald = Color.parseColor("#0B7A55")
+        val roseRed = Color.parseColor("#B42318")
+        val skyBlue = Color.parseColor("#1D4ED8")
+        val textDark = Color.parseColor("#1F1A1D")
+        val textMuted = Color.parseColor("#665A60")
+        val rowDivider = Color.parseColor("#E8E1DC")
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 0.8f
+            strokeWidth = 0.75f
             color = rowDivider
         }
-        val goldStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val cardStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.1f
-            color = borderGold
+            strokeWidth = 0.9f
+            color = goldSoft
         }
         val watermarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            alpha = 18
+            alpha = 14
         }
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -1001,48 +1032,53 @@ object SummaryPdfExporter {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = goldBright
-            textSize = 9.5f
+            color = Color.parseColor("#F7DF9C")
+            textSize = 9.3f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = goldBright
-            textSize = 11.5f
+            color = maroon
+            textSize = 11.2f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val subSectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = gold
-            textSize = 9.8f
+            textSize = 9.6f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 9.0f
+            color = textDark
+            textSize = 8.8f
         }
         val boldBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = goldBright
+            color = maroon
             textSize = 9.2f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val kpiValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 13.5f
+            color = textDark
+            textSize = 13.0f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val kpiLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = mutedLight
-            textSize = 8.4f
+            color = textMuted
+            textSize = 8.1f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textMuted
+            textSize = 7.6f
         }
 
-        fun paintDarkBackdrop(c: Canvas) {
+        fun paintLightBackdrop(c: Canvas) {
             fillPaint.color = pageBg
             c.drawRect(0f, 0f, pageWidth.toFloat(), pageHeight.toFloat(), fillPaint)
             val wm = watermarkBitmap ?: logoBitmap
             if (wm != null && wm.width > 0 && wm.height > 0) {
-                val wmWidth = if (watermarkBitmap != null) 380f else 240f
+                val wmWidth = if (watermarkBitmap != null) 340f else 220f
                 val wmHeight = wmWidth * (wm.height.toFloat() / wm.width.toFloat())
                 val left = (pageWidth - wmWidth) / 2f
-                val top = (pageHeight - wmHeight) / 2f + 16f
+                val top = (pageHeight - wmHeight) / 2f + 18f
                 c.drawBitmap(
                     wm,
                     Rect(0, 0, wm.width, wm.height),
@@ -1055,7 +1091,13 @@ object SummaryPdfExporter {
         var pageNum = 1
         var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
         var canvas = page.canvas
-        paintDarkBackdrop(canvas)
+        paintLightBackdrop(canvas)
+
+        fun drawFooter(c: Canvas, num: Int) {
+            c.drawLine(margin, pageHeight - 26f, pageWidth - margin, pageHeight - 26f, strokePaint)
+            c.drawText("Ran Lanka Gem & Jewellery (Pvt) Ltd. • Confidential Executive Report", margin, pageHeight - 14f, footerPaint)
+            c.drawText("Page $num", pageWidth - margin - 34f, pageHeight - 14f, footerPaint)
+        }
 
         val headerTitle = customHeader.trim().ifBlank {
             "Ran Lanka Gem & Jewellery (Pvt) Ltd."
@@ -1071,43 +1113,67 @@ object SummaryPdfExporter {
             summary.selectedCompanies.joinToString(", ")
         }
 
+        // Clean Executive Header
         fillPaint.color = maroon
-        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 88f, fillPaint)
-        fillPaint.color = gold
-        canvas.drawRect(0f, 84f, pageWidth.toFloat(), 88f, fillPaint)
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 86f, fillPaint)
+        fillPaint.color = Color.parseColor("#D4AF37")
+        canvas.drawRect(0f, 82f, pageWidth.toFloat(), 86f, fillPaint)
 
         val textLeft = if (logoBitmap != null) {
-            val dst = RectF(margin, 14f, margin + 56f, 70f)
+            val dst = RectF(margin, 14f, margin + 54f, 68f)
             canvas.drawBitmap(logoBitmap, Rect(0, 0, logoBitmap.width, logoBitmap.height), dst, null)
-            margin + 68f
+            margin + 66f
         } else {
             margin
         }
 
         canvas.drawText(headerTitle, textLeft, 33f, titlePaint)
-        canvas.drawText("$rangeLabel  |  $compLabel", textLeft, 51f, subHeaderPaint)
+        canvas.drawText("$rangeLabel  |  $compLabel", textLeft, 50f, subHeaderPaint)
         val metaLine = buildString {
             append("Generated (Asia/Colombo): ${FormatUtils.todayDate()} ${FormatUtils.currentTimeHm()}")
             if (roleLabel.isNotBlank()) append("  |  Role: $roleLabel")
+            if (!hideZeros) append("  |  Includes 0-count items")
         }
         canvas.drawText(
             metaLine,
             textLeft,
-            67f,
-            Paint(subHeaderPaint).apply { color = Color.WHITE; textSize = 8.5f }
+            66f,
+            Paint(subHeaderPaint).apply { color = Color.parseColor("#F5EBF0"); textSize = 8.2f }
         )
 
         var y = 104f
 
         fun ensureSpace(needed: Float) {
             if (y + needed > pageHeight - 40f) {
+                drawFooter(canvas, pageNum)
                 doc.finishPage(page)
                 pageNum++
                 page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
                 canvas = page.canvas
-                paintDarkBackdrop(canvas)
-                y = margin
+                paintLightBackdrop(canvas)
+                y = margin + 4f
             }
+        }
+
+        fun drawSectionHeading(title: String, badge: String? = null, badgeColor: Int = maroon) {
+            ensureSpace(26f)
+            fillPaint.color = badgeColor
+            canvas.drawRoundRect(RectF(margin, y - 10f, margin + 4f, y + 3f), 2f, 2f, fillPaint)
+            canvas.drawText(title, margin + 10f, y, sectionPaint)
+            if (!badge.isNullOrBlank()) {
+                val bw = (badge.length * 5.6f + 16f).coerceAtLeast(56f)
+                val bRect = RectF(pageWidth - margin - bw, y - 12f, pageWidth - margin, y + 4f)
+                fillPaint.color = headerTint
+                canvas.drawRoundRect(bRect, 8f, 8f, fillPaint)
+                canvas.drawRoundRect(bRect, 8f, 8f, cardStrokePaint)
+                canvas.drawText(
+                    badge,
+                    bRect.left + 8f,
+                    y - 1f,
+                    Paint(kpiLabelPaint).apply { color = badgeColor; textSize = 8.0f }
+                )
+            }
+            y += 10f
         }
 
         fun drawStatBoxRow(items: List<Triple<String, String, Int>>, maxCols: Int = 4) {
@@ -1117,189 +1183,215 @@ object SummaryPdfExporter {
             items.chunked(maxCols).forEach { row ->
                 val colsInRow = row.size.coerceAtLeast(1)
                 val colW = (totalWidth - gap * (colsInRow - 1)) / colsInRow
-                ensureSpace(44f)
+                ensureSpace(46f)
                 row.forEachIndexed { idx, (label, value, tintColor) ->
                     val left = margin + idx * (colW + gap)
-                    val rect = RectF(left, y, left + colW, y + 38f)
-                    fillPaint.color = obsidianCard
+                    val rect = RectF(left, y, left + colW, y + 40f)
+                    fillPaint.color = cardWhite
                     canvas.drawRoundRect(rect, 8f, 8f, fillPaint)
-                    canvas.drawRoundRect(rect, 8f, 8f, goldStrokePaint)
-                    canvas.drawText(label.take(28), left + 9f, y + 14f, kpiLabelPaint)
+                    canvas.drawRoundRect(rect, 8f, 8f, cardStrokePaint)
+                    // Soft colored left accent strip
+                    fillPaint.color = tintColor
+                    canvas.drawRoundRect(RectF(left, y + 6f, left + 3.2f, y + 34f), 1.6f, 1.6f, fillPaint)
+
+                    canvas.drawText(label.take(26), left + 10f, y + 14.5f, kpiLabelPaint)
                     kpiValuePaint.color = tintColor
-                    kpiValuePaint.textSize = 12f
-                    canvas.drawText(value.take(22), left + 9f, y + 31f, kpiValuePaint)
+                    kpiValuePaint.textSize = 12.2f
+                    canvas.drawText(value.take(22), left + 10f, y + 32f, kpiValuePaint)
                 }
-                y += 44f
+                y += 46f
             }
         }
 
-        // 1. Positive Calls Breakdown (auto-hide zero counts)
+        // Top executive highlight strip
+        drawStatBoxRow(
+            listOf(
+                Triple("TOTAL CALLS", "${summary.totalCalls}", maroon),
+                Triple("CLOSED DEALS", "${summary.closedBusinessCount}", emerald),
+                Triple("DEAL VOLUME", FormatUtils.formatLkr(summary.dealTotalLkr), gold),
+                Triple("GOLD WEIGHT", FormatUtils.formatWeight(summary.totalWeightGrams), skyBlue)
+            ),
+            maxCols = 4
+        )
+        y += 8f
+
+        // 1. Positive Calls Breakdown
         val positiveBoxes = listOf(
-            Triple("💰 Price Asking", "${summary.priceAskingCount}", emerald),
-            Triple("📅 Appt / Will Come", "${summary.appointmentWillComeCount}", emerald),
-            Triple("🪙 Coin Buy", "${summary.coinBuyCount}", emerald),
-            Triple("🪙 Coin Sell", "${summary.coinSellCount}", emerald),
-            Triple("📍 Location Asking", "${summary.locationAskingCount}", emerald),
-            Triple("✨ Other Positive", "${summary.otherPositiveCount}", emerald)
-        ).filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true }
+            Triple("Price Asking", "${summary.priceAskingCount}", emerald),
+            Triple("Appt / Will Come", "${summary.appointmentWillComeCount}", emerald),
+            Triple("Coin Buy", "${summary.coinBuyCount}", emerald),
+            Triple("Coin Sell", "${summary.coinSellCount}", emerald),
+            Triple("Location Asking", "${summary.locationAskingCount}", emerald),
+            Triple("Other Positive", "${summary.otherPositiveCount}", emerald)
+        ).let { list ->
+            if (hideZeros) list.filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true } else list
+        }
 
         if (positiveBoxes.isNotEmpty()) {
-            ensureSpace(70f)
-            canvas.drawText("1. Positive Calls Breakdown (${summary.positiveCalls})", margin, y, sectionPaint)
-            y += 8f
-            drawStatBoxRow(positiveBoxes, maxCols = 4)
+            drawSectionHeading("1. Positive Calls Breakdown", "Total: ${summary.positiveCalls}", emerald)
+            drawStatBoxRow(positiveBoxes, maxCols = 3)
             y += 6f
         }
 
-        // 2. Negative / Other Calls Breakdown + Jewellery & Item Enquiries subsection (auto-hide zero counts)
+        // 2. Negative / Other Calls Breakdown + Jewellery & Item Enquiries
         val negativeBoxes = listOf(
-            Triple("📍 Long Distance", "${summary.longDistanceCount}", roseRed),
-            Triple("💱 Money Exchange", "${summary.moneyExCount}", roseRed),
-            Triple("🏦 Pawn", "${summary.pawnCount}", roseRed),
-            Triple("📋 Other", "${summary.otherNegativeCount}", roseRed)
-        ).filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true }
+            Triple("Long Distance", "${summary.longDistanceCount}", roseRed),
+            Triple("Money Exchange", "${summary.moneyExCount}", roseRed),
+            Triple("Pawn", "${summary.pawnCount}", roseRed),
+            Triple("Other", "${summary.otherNegativeCount}", roseRed)
+        ).let { list ->
+            if (hideZeros) list.filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true } else list
+        }
 
         val enquiryBoxes = listOf(
-            Triple("💎 Avail. Check", "${summary.jewelleryAvailabilityCount}", goldBright),
-            Triple("💠 Gem", "${summary.gemCount}", goldBright),
-            Triple("⌚ Watch", "${summary.watchCount}", goldBright),
-            Triple("🥈 Silver", "${summary.silverCount}", goldBright),
-            Triple("💍 Diamond", "${summary.diamondCount}", goldBright)
-        ).filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true }
+            Triple("Availability Check", "${summary.jewelleryAvailabilityCount}", gold),
+            Triple("Gem", "${summary.gemCount}", gold),
+            Triple("Watch", "${summary.watchCount}", gold),
+            Triple("Silver", "${summary.silverCount}", gold),
+            Triple("Diamond", "${summary.diamondCount}", gold)
+        ).let { list ->
+            if (hideZeros) list.filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true } else list
+        }
 
         if (negativeBoxes.isNotEmpty() || enquiryBoxes.isNotEmpty()) {
-            ensureSpace(70f)
-            canvas.drawText("2. Negative / Other Calls Breakdown (Negative: ${summary.negativeCalls})", margin, y, sectionPaint)
-            y += 8f
+            drawSectionHeading("2. Other Calls & Enquiries", "Negative: ${summary.negativeCalls}", roseRed)
             if (negativeBoxes.isNotEmpty()) {
                 drawStatBoxRow(negativeBoxes, maxCols = 4)
             }
             if (enquiryBoxes.isNotEmpty()) {
                 ensureSpace(64f)
                 y += 2f
-                canvas.drawText("💎 JEWELLERY & ITEM ENQUIRIES (${summary.enquiriesTotal})", margin, y, subSectionPaint)
+                canvas.drawText("JEWELLERY & ITEM ENQUIRIES (${summary.enquiriesTotal})", margin + 4f, y, subSectionPaint)
                 y += 8f
                 drawStatBoxRow(enquiryBoxes, maxCols = 3)
             }
             y += 6f
         }
 
-        // 3. Closed Customers Breakdown (auto-hide zero counts)
+        // 3. Closed Customers Breakdown
         val closedBoxes = listOf(
-            Triple("👑 Total Closed Cust.", "${summary.closedUniqueCustomersCount}", emerald),
-            Triple("🔁 Regular Customers", "${summary.closedRegularCustomerCount}", goldBright),
-            Triple("📞 Regular Callers", "${summary.closedRegularCallerCount}", skyBlue),
-            Triple("🆕 New Customers", "${summary.closedNewCustomerCount}", emerald)
-        ).filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true }
+            Triple("Total Closed Cust.", "${summary.closedUniqueCustomersCount}", emerald),
+            Triple("Regular Customers", "${summary.closedRegularCustomerCount}", gold),
+            Triple("Regular Callers", "${summary.closedRegularCallerCount}", skyBlue),
+            Triple("New Customers", "${summary.closedNewCustomerCount}", emerald)
+        ).let { list ->
+            if (hideZeros) list.filter { it.second.toIntOrNull()?.let { n -> n > 0 } == true } else list
+        }
 
         if (closedBoxes.isNotEmpty()) {
-            ensureSpace(70f)
-            canvas.drawText("3. Closed Customers Breakdown", margin, y, sectionPaint)
-            y += 8f
+            drawSectionHeading("3. Closed Customers Breakdown", "Unique: ${summary.closedUniqueCustomersCount}", gold)
             drawStatBoxRow(closedBoxes, maxCols = 4)
             y += 6f
         }
 
-        // 4. Breakdown by Company (hidden if empty)
+        // 4. Breakdown by Company
         if (summary.companyBreakdowns.isNotEmpty()) {
-            ensureSpace(70f)
-            canvas.drawText("4. Breakdown by Company ($rangeLabel)", margin, y, sectionPaint)
-            y += 10f
+            drawSectionHeading("4. Breakdown by Company", "${summary.companyBreakdowns.size} listed", maroon)
             for (comp in summary.companyBreakdowns) {
-                ensureSpace(48f)
-                val rect = RectF(margin, y, pageWidth - margin, y + 40f)
-                fillPaint.color = plumCard
+                ensureSpace(46f)
+                val rect = RectF(margin, y, pageWidth - margin, y + 38f)
+                fillPaint.color = cardWhite
                 canvas.drawRoundRect(rect, 8f, 8f, fillPaint)
-                canvas.drawRoundRect(rect, 8f, 8f, goldStrokePaint)
-                canvas.drawText(comp.companyName, margin + 10f, y + 14f, boldBodyPaint)
-                if (comp.dealVolumeLkr > 0.0) {
+                canvas.drawRoundRect(rect, 8f, 8f, cardStrokePaint)
+                fillPaint.color = maroon
+                canvas.drawRoundRect(RectF(margin, y + 6f, margin + 3.5f, y + 32f), 1.8f, 1.8f, fillPaint)
+
+                canvas.drawText(comp.companyName, margin + 12f, y + 14.5f, boldBodyPaint)
+                if (!hideZeros || comp.dealVolumeLkr > 0.0) {
                     canvas.drawText(
                         FormatUtils.formatLkr(comp.dealVolumeLkr),
-                        pageWidth - margin - 125f,
-                        y + 14f,
+                        pageWidth - margin - 115f,
+                        y + 14.5f,
                         Paint(boldBodyPaint).apply { color = emerald }
                     )
                 }
                 val metricsLine = buildList {
-                    if (comp.totalCalls > 0) add("Calls: ${comp.totalCalls}")
-                    if (comp.positiveCalls > 0) add("Pos: ${comp.positiveCalls}")
-                    if (comp.negativeCalls > 0) add("Neg: ${comp.negativeCalls}")
-                    if (comp.enquiriesCalls > 0) add("Enquiries: ${comp.enquiriesCalls}")
-                    if (comp.appointments > 0) add("Appts: ${comp.appointments}")
-                    if (comp.visits > 0) add("Visits: ${comp.visits}")
-                    if (comp.closedBusiness > 0) add("Closed: ${comp.closedBusiness}")
-                }.joinToString("  |  ")
-                canvas.drawText(metricsLine, margin + 10f, y + 30f, bodyPaint)
-                y += 46f
+                    if (!hideZeros || comp.totalCalls > 0) add("Calls: ${comp.totalCalls}")
+                    if (!hideZeros || comp.positiveCalls > 0) add("Pos: ${comp.positiveCalls}")
+                    if (!hideZeros || comp.negativeCalls > 0) add("Neg: ${comp.negativeCalls}")
+                    if (!hideZeros || comp.enquiriesCalls > 0) add("Enq: ${comp.enquiriesCalls}")
+                    if (!hideZeros || comp.appointments > 0) add("Appts: ${comp.appointments}")
+                    if (!hideZeros || comp.visits > 0) add("Visits: ${comp.visits}")
+                    if (!hideZeros || comp.closedBusiness > 0) add("Closed: ${comp.closedBusiness}")
+                }.joinToString("   |   ").ifBlank { "No activity recorded in this period" }
+                canvas.drawText(metricsLine, margin + 12f, y + 29f, bodyPaint)
+                y += 44f
             }
             y += 4f
         }
 
-        // 5. Overall CRM Snapshot (ALWAYS KEEP ALL 4 KPI CARDS VISIBLE EVEN WHEN ZERO)
-        ensureSpace(72f)
+        // 5. Overall CRM Snapshot (Always visible)
         val snapLabel = if (overallSnapshot.isAllTime) "All-Time" else "Selected Period"
-        canvas.drawText("5. Overall CRM Snapshot ($snapLabel)", margin, y, sectionPaint)
-        y += 8f
+        drawSectionHeading("5. Overall CRM Snapshot", snapLabel, maroon)
         drawStatBoxRow(
             listOf(
-                Triple("📋 Total CRM Records", "${overallSnapshot.totalRecords}", Color.WHITE),
-                Triple("🏆 Closed Business", "${overallSnapshot.closedUniqueCustomers}", emerald),
-                Triple("💰 Deal Volume (LKR)", FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr), goldBright),
-                Triple("👑 Regular Cust. (2+)", "${overallSnapshot.regularCustomersCount}", gold)
+                Triple("Total CRM Records", "${overallSnapshot.totalRecords}", textDark),
+                Triple("Closed Business", "${overallSnapshot.closedUniqueCustomers}", emerald),
+                Triple("Deal Volume (LKR)", FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr), gold),
+                Triple("Regular Cust. (2+)", "${overallSnapshot.regularCustomersCount}", maroon)
             ),
             maxCols = 4
         )
         y += 8f
 
-        // Activity Log (compact, dark glass styling)
+        // Activity Log (clean zebra-striped light table)
         if (summary.dayRecords.isNotEmpty()) {
-            ensureSpace(48f)
-            canvas.drawText("Activity Log (${summary.dayRecords.size} records)", margin, y, sectionPaint)
-            y += 12f
+            drawSectionHeading("Activity Log", "${summary.dayRecords.size} records", maroon)
 
             fun drawTableHeader() {
-                fillPaint.color = plumCard
-                canvas.drawRect(margin, y, pageWidth - margin, y + 19f, fillPaint)
-                canvas.drawLine(margin, y + 19f, pageWidth - margin, y + 19f, goldStrokePaint)
-                canvas.drawText("Date/Time", margin + 4f, y + 13f, boldBodyPaint)
-                canvas.drawText("Customer / Phone", margin + 74f, y + 13f, boldBodyPaint)
-                canvas.drawText("Company", margin + 235f, y + 13f, boldBodyPaint)
-                canvas.drawText("Type / Status", margin + 335f, y + 13f, boldBodyPaint)
-                canvas.drawText("Deal", pageWidth - margin - 68f, y + 13f, boldBodyPaint)
-                y += 23f
+                fillPaint.color = headerTint
+                canvas.drawRoundRect(RectF(margin, y, pageWidth - margin, y + 20f), 4f, 4f, fillPaint)
+                canvas.drawLine(margin, y + 20f, pageWidth - margin, y + 20f, cardStrokePaint)
+                canvas.drawText("Date/Time", margin + 6f, y + 13.5f, boldBodyPaint)
+                canvas.drawText("Customer / Phone", margin + 74f, y + 13.5f, boldBodyPaint)
+                canvas.drawText("Company", margin + 235f, y + 13.5f, boldBodyPaint)
+                canvas.drawText("Type / Status", margin + 335f, y + 13.5f, boldBodyPaint)
+                canvas.drawText("Deal", pageWidth - margin - 68f, y + 13.5f, boldBodyPaint)
+                y += 22f
             }
 
             drawTableHeader()
 
-            for (rec in summary.dayRecords) {
+            summary.dayRecords.forEachIndexed { idx, rec ->
                 if (y > pageHeight - 48f) {
+                    drawFooter(canvas, pageNum)
                     doc.finishPage(page)
                     pageNum++
                     page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
                     canvas = page.canvas
-                    paintDarkBackdrop(canvas)
-                    y = margin
+                    paintLightBackdrop(canvas)
+                    y = margin + 4f
                     drawTableHeader()
+                }
+                if (idx % 2 == 1) {
+                    fillPaint.color = zebraTint
+                    canvas.drawRect(margin, y - 1f, pageWidth - margin, y + 17f, fillPaint)
                 }
                 val dateTimeLabel = "${rec.callDate.drop(5)} ${rec.time}".trim().take(12)
                 val custLabel = buildString {
                     append(rec.customerName.ifBlank { "Unnamed" })
                     if (rec.phone.isNotBlank()) append(" (${rec.phone})")
                 }.take(28)
-                val compLabel = rec.company.take(16)
+                val compCode = FormatUtils.extractCompanyCode(rec.company).ifBlank { rec.company.take(12) }
                 val typeStatus = "${rec.callType.ifBlank { "Call" }} / ${rec.status}".take(22)
                 val dealLabel = if (rec.dealValue > 0.0) FormatUtils.formatLkr(rec.dealValue) else "-"
 
-                canvas.drawText(dateTimeLabel, margin + 4f, y + 12f, bodyPaint)
-                canvas.drawText(custLabel, margin + 74f, y + 12f, bodyPaint)
-                canvas.drawText(compLabel, margin + 235f, y + 12f, bodyPaint)
-                canvas.drawText(typeStatus, margin + 335f, y + 12f, bodyPaint)
-                canvas.drawText(dealLabel, pageWidth - margin - 68f, y + 12f, bodyPaint)
-                canvas.drawLine(margin, y + 16f, pageWidth - margin, y + 16f, strokePaint)
+                canvas.drawText(dateTimeLabel, margin + 6f, y + 11.5f, bodyPaint)
+                canvas.drawText(custLabel, margin + 74f, y + 11.5f, bodyPaint)
+                canvas.drawText(compCode.take(14), margin + 235f, y + 11.5f, bodyPaint)
+                canvas.drawText(typeStatus, margin + 335f, y + 11.5f, bodyPaint)
+                canvas.drawText(
+                    dealLabel,
+                    pageWidth - margin - 68f,
+                    y + 11.5f,
+                    if (rec.dealValue > 0.0) Paint(boldBodyPaint).apply { color = emerald; textSize = 8.4f } else bodyPaint
+                )
+                canvas.drawLine(margin, y + 16.5f, pageWidth - margin, y + 16.5f, strokePaint)
                 y += 18f
             }
         }
 
+        drawFooter(canvas, pageNum)
         doc.finishPage(page)
         return doc
     }

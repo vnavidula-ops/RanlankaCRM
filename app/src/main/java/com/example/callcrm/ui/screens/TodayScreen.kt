@@ -76,7 +76,8 @@ fun TodayScreen(
     onOpenCloseDeal: (CrmRecord) -> Unit,
     onOpenNotVisitedNoAnswer: (CrmRecord) -> Unit,
     onOpenReschedule: (CrmRecord) -> Unit,
-    onEditRecord: (CrmRecord) -> Unit
+    onEditRecord: (CrmRecord) -> Unit,
+    onToggleRegularCustomer: (CrmRecord, Boolean) -> Unit = { _, _ -> }
 ) {
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(TodayFilter.ALL) }
@@ -257,6 +258,7 @@ fun TodayScreen(
                         val isNewCustomer = history.tag == CustomerHistoryTag.NEW_CUSTOMER ||
                             (history.tag == CustomerHistoryTag.NONE && record.isClosedBusiness())
                         val isRegularCaller = history.tag == CustomerHistoryTag.REGULAR_CALLER
+                        val isManualRegularOnly = isRegular && history.closedDealCount < 2
                         val isFollowUp = CrmRepository.needsFollowUp(record, today)
                         val isEligible = CrmRepository.isFollowUpEligible(record)
                         val isApptOrWillCome = CrmRepository.isAppointmentOrWillCome(record)
@@ -267,6 +269,7 @@ fun TodayScreen(
                             isRegular = isRegular,
                             isNewCustomer = isNewCustomer,
                             isRegularCaller = isRegularCaller,
+                            isManualRegular = isManualRegularOnly,
                             isPendingSync = record.id in pendingRecordIds,
                             showFollowUpCheckbox = isEligible,
                             onToggleFollowUp = { checked ->
@@ -275,6 +278,9 @@ fun TodayScreen(
                                 } else {
                                     onToggleFollowUp(record, checked)
                                 }
+                            },
+                            onToggleRegularCustomer = { makeRegular ->
+                                onToggleRegularCustomer(record, makeRegular)
                             },
                             onClick = { onEditRecord(record) },
                             trailingMenuContent = {

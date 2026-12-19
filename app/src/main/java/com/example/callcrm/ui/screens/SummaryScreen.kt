@@ -41,6 +41,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -84,13 +86,23 @@ import com.example.callcrm.ui.components.CustomDateRangePickerModal
 import com.example.callcrm.ui.components.LuxuryBlue
 import com.example.callcrm.ui.components.LuxuryCompanyBreakdownCard
 import com.example.callcrm.ui.components.LuxuryEmerald
-import com.example.callcrm.ui.components.LuxuryObsidianCardBg
 import com.example.callcrm.ui.components.LuxuryRoseRed
 import com.example.callcrm.ui.components.LuxuryStatGridCard
 import com.example.callcrm.ui.components.OverallSnapshotKpiCard
 import com.example.callcrm.ui.components.RanLankaSummaryHeroHeader
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
+import com.example.callcrm.ui.components.SummaryCardBorder
+import com.example.callcrm.ui.components.SummaryCardSurface
+import com.example.callcrm.ui.components.SummaryGoldText
+import com.example.callcrm.ui.components.SummaryLightPageBg
 import com.example.callcrm.ui.components.SummarySectionHeader
+import com.example.callcrm.ui.components.SummarySoftBlue
+import com.example.callcrm.ui.components.SummarySoftEmerald
+import com.example.callcrm.ui.components.SummarySoftGold
+import com.example.callcrm.ui.components.SummarySoftMaroon
+import com.example.callcrm.ui.components.SummarySoftRose
+import com.example.callcrm.ui.components.SummaryTextMuted
+import com.example.callcrm.ui.components.SummaryTextPrimary
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
@@ -136,10 +148,14 @@ fun SummaryScreen(
     var customHeader by remember { mutableStateOf("") }
 
     var snapshotAllTime by remember { mutableStateOf(true) }
+    var hideZerosForRange by remember { mutableStateOf(true) }
     var showMainDatePicker by remember { mutableStateOf(false) }
     var showMainRangePicker by remember { mutableStateOf(false) }
     var showRoleSwitcher by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
+
+    val isDailyPeriod = selectedPeriod == SummaryPeriod.TODAY || selectedPeriod == SummaryPeriod.YESTERDAY
+    val effectiveHideZeros = if (isDailyPeriod) true else hideZerosForRange
 
     val visibleCompanyNames = remember(accessControl, authSession) {
         accessControl.companiesForSession(authSession)
@@ -167,7 +183,8 @@ fun SummaryScreen(
         customStartDate,
         customEndDate,
         selectedCompanies,
-        visibleCompanyNames
+        visibleCompanyNames,
+        effectiveHideZeros
     ) {
         SummaryReportCalculator.calculate(
             records = roleScopedRecords,
@@ -176,7 +193,8 @@ fun SummaryScreen(
             selectedCompanyCodes = selectedCompanies,
             customStartDate = customStartDate,
             customEndDate = customEndDate,
-            configuredCompanies = visibleCompanyNames
+            configuredCompanies = visibleCompanyNames,
+            hideZeros = effectiveHideZeros
         )
     }
 
@@ -209,7 +227,11 @@ fun SummaryScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SummaryLightPageBg)
+    ) {
         // Subtle Ran Lanka Wordmark Watermark centered behind Summary dashboard
         Image(
             painter = painterResource(id = R.drawable.ranlanka_watermark),
@@ -218,7 +240,7 @@ fun SummaryScreen(
             modifier = Modifier
                 .fillMaxWidth(0.84f)
                 .align(Alignment.Center)
-                .alpha(0.06f)
+                .alpha(0.055f)
         )
 
         PullToRefreshBox(
@@ -245,15 +267,16 @@ fun SummaryScreen(
                     onOpenRoleSwitcher = { showRoleSwitcher = true }
                 )
 
-                // Top Date-Filter Bar (Today, Yesterday, This Week, This Month, Custom Date Range)
+                // Top Date-Filter Bar (Light Luxury card)
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = LuxuryObsidianCardBg,
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+                    color = SummaryCardSurface,
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.dp, SummaryCardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -265,13 +288,20 @@ fun SummaryScreen(
                                 text = "📅 Period & Branch Filter",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = GoldBright
+                                color = MaroonPrimary
                             )
-                            Text(
-                                text = "${summary.totalCalls} calls • ${summary.closedUniqueCustomersCount} closed",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = Color.White.copy(alpha = 0.78f)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SummarySoftMaroon
+                            ) {
+                                Text(
+                                    text = "${summary.totalCalls} calls • ${summary.closedUniqueCustomersCount} closed",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaroonPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
 
                         FlowRow(
@@ -305,17 +335,87 @@ fun SummaryScreen(
                                     },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = MaroonPrimary,
-                                        selectedLabelColor = GoldBright,
-                                        containerColor = Color.White.copy(alpha = 0.07f),
-                                        labelColor = Color.White.copy(alpha = 0.85f)
+                                        selectedLabelColor = Color.White,
+                                        containerColor = Color(0xFFF6F2EC),
+                                        labelColor = SummaryTextPrimary
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
                                         enabled = true,
                                         selected = isSelected,
-                                        borderColor = Color.White.copy(alpha = 0.16f),
-                                        selectedBorderColor = GoldBright
+                                        borderColor = Color(0xFFE5DDD3),
+                                        selectedBorderColor = MaroonPrimary
                                     ),
                                     modifier = Modifier.testTag("summary_period_${period.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        // Hide-0 controls: auto-active on Daily, user-toggleable checkbox on Weekly/Monthly/Custom Range
+                        AnimatedVisibility(
+                            visible = !isDailyPeriod,
+                            enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                            exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
+                        ) {
+                            Surface(
+                                onClick = { hideZerosForRange = !hideZerosForRange },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (hideZerosForRange) SummarySoftEmerald else SummarySoftGold,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (hideZerosForRange) LuxuryEmerald.copy(alpha = 0.35f) else SummaryCardBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("summary_hide_zeros_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = hideZerosForRange,
+                                        onCheckedChange = { hideZerosForRange = it },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = LuxuryEmerald,
+                                            uncheckedColor = SummaryGoldText
+                                        ),
+                                        modifier = Modifier.testTag("summary_hide_zeros_checkbox")
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Hide 0 items (Clean summary)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SummaryTextPrimary
+                                        )
+                                        Text(
+                                            text = if (hideZerosForRange) {
+                                                "0 values hidden in view, WhatsApp & PDF"
+                                            } else {
+                                                "Showing all categories & companies including 0"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SummaryTextMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isDailyPeriod) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SummarySoftEmerald,
+                                border = BorderStroke(0.8.dp, LuxuryEmerald.copy(alpha = 0.28f))
+                            ) {
+                                Text(
+                                    text = "✓ Daily Summary automatically hides 0-value items for a clean view.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = LuxuryEmerald,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -344,7 +444,7 @@ fun SummaryScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                     contentDescription = "Previous period",
-                                    tint = GoldBright
+                                    tint = MaroonPrimary
                                 )
                             }
 
@@ -357,8 +457,8 @@ fun SummaryScreen(
                                     }
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                color = MaroonPrimary.copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                                color = SummarySoftGold,
+                                border = BorderStroke(1.dp, SummaryCardBorder),
                                 modifier = Modifier.testTag("summary_date_selector")
                             ) {
                                 Row(
@@ -369,14 +469,14 @@ fun SummaryScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.CalendarToday,
                                         contentDescription = "Pick summary date",
-                                        tint = GoldBright,
+                                        tint = SummaryGoldText,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = periodDisplay,
                                         style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        color = SummaryTextPrimary
                                     )
                                 }
                             }
@@ -400,7 +500,7 @@ fun SummaryScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                     contentDescription = "Next period",
-                                    tint = GoldBright
+                                    tint = MaroonPrimary
                                 )
                             }
                         }
@@ -417,9 +517,15 @@ fun SummaryScreen(
                                     label = { Text("All (${visibleCompanyNames.size})") },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = GoldAccent,
-                                        selectedLabelColor = Color.Black,
-                                        containerColor = Color.White.copy(alpha = 0.06f),
-                                        labelColor = Color.White.copy(alpha = 0.85f)
+                                        selectedLabelColor = Color.White,
+                                        containerColor = Color(0xFFF6F2EC),
+                                        labelColor = SummaryTextPrimary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selectedCompanies.isEmpty(),
+                                        borderColor = Color(0xFFE5DDD3),
+                                        selectedBorderColor = GoldAccent
                                     ),
                                     modifier = Modifier.testTag("summary_company_all")
                                 )
@@ -443,9 +549,15 @@ fun SummaryScreen(
                                         label = { Text(chipLabel) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = GoldAccent,
-                                            selectedLabelColor = Color.Black,
-                                            containerColor = Color.White.copy(alpha = 0.06f),
-                                            labelColor = Color.White.copy(alpha = 0.85f)
+                                            selectedLabelColor = Color.White,
+                                            containerColor = Color(0xFFF6F2EC),
+                                            labelColor = SummaryTextPrimary
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = isSelected,
+                                            borderColor = Color(0xFFE5DDD3),
+                                            selectedBorderColor = GoldAccent
                                         ),
                                         modifier = Modifier.testTag("summary_company_$code")
                                     )
@@ -458,8 +570,9 @@ fun SummaryScreen(
                 // Friendly Report Export & Custom Title Card
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+                    colors = CardDefaults.cardColors(containerColor = SummaryCardSurface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, SummaryCardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -505,14 +618,15 @@ fun SummaryScreen(
                                     val reportText = SummaryReportCalculator.buildWhatsAppReport(
                                         summary = summary,
                                         overallSnapshot = overallSnapshot,
-                                        customHeader = customHeader
+                                        customHeader = customHeader,
+                                        hideZeros = effectiveHideZeros
                                     )
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     clipboard?.setPrimaryClip(ClipData.newPlainText("Ran Lanka CRM Summary", reportText))
                                     onShowMessage("WhatsApp report copied ($periodDisplay)")
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
+                                colors = ButtonDefaults.buttonColors(containerColor = LuxuryEmerald),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -533,7 +647,8 @@ fun SummaryScreen(
                                                 summary = summary,
                                                 overallSnapshot = overallSnapshot,
                                                 roleLabel = activeRole.displayName,
-                                                customHeader = customHeader
+                                                customHeader = customHeader,
+                                                hideZeros = effectiveHideZeros
                                             )
                                         }
                                         isExporting = false
@@ -574,7 +689,8 @@ fun SummaryScreen(
                                                 summary = summary,
                                                 overallSnapshot = overallSnapshot,
                                                 roleLabel = activeRole.displayName,
-                                                customHeader = customHeader
+                                                customHeader = customHeader,
+                                                hideZeros = effectiveHideZeros
                                             )
                                         }
                                         isExporting = false
@@ -587,20 +703,20 @@ fun SummaryScreen(
                                         }
                                     }
                                 },
-                                border = BorderStroke(1.dp, GoldAccent),
+                                border = BorderStroke(1.2.dp, GoldAccent),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("share_summary_pdf_button")
                             ) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share PDF", tint = GoldAccent)
+                                Icon(Icons.Rounded.Share, contentDescription = "Share PDF", tint = SummaryGoldText)
                             }
                         }
                     }
                 }
 
                 // =========================================================================
-                // SECTION 1: 🟢 Positive Calls Breakdown (zero auto-hide)
+                // SECTION 1: 🟢 Positive Calls Breakdown (respects effectiveHideZeros)
                 // =========================================================================
                 val positiveItems = listOf(
                     Triple("💰", "Price Asking", summary.priceAskingCount),
@@ -609,7 +725,7 @@ fun SummaryScreen(
                     Triple("🪙", "Coin Sell", summary.coinSellCount),
                     Triple("📍", "Location Asking", summary.locationAskingCount),
                     Triple("✨", "Other Positive", summary.otherPositiveCount)
-                ).filter { it.third > 0 }
+                ).let { if (effectiveHideZeros) it.filter { item -> item.third > 0 } else it }
                     .map { Triple(it.first, it.second, "${it.third}") }
 
                 AnimatedVisibility(
@@ -627,20 +743,20 @@ fun SummaryScreen(
                         StatGrid2Cols(
                             items = positiveItems,
                             accentColor = LuxuryEmerald,
-                            containerGradient = listOf(Color(0xFF0A2E20), Color(0xFF141815))
+                            containerGradient = listOf(SummaryCardSurface, SummarySoftEmerald)
                         )
                     }
                 }
 
                 // =========================================================================
-                // SECTION 2: 🔴 Negative / Other Calls Breakdown + Nested 💎 JEWELLERY & ITEM ENQUIRIES
+                // SECTION 2: 🔴 Other Calls & Nested 💎 JEWELLERY & ITEM ENQUIRIES
                 // =========================================================================
                 val negativeItems = listOf(
                     Triple("📍", "Long Distance", summary.longDistanceCount),
                     Triple("💱", "Money Exchange", summary.moneyExCount),
                     Triple("🏦", "Pawn", summary.pawnCount),
                     Triple("📋", "Other", summary.otherNegativeCount)
-                ).filter { it.third > 0 }
+                ).let { if (effectiveHideZeros) it.filter { item -> item.third > 0 } else it }
                     .map { Triple(it.first, it.second, "${it.third}") }
 
                 val enquiryItems = listOf(
@@ -649,7 +765,7 @@ fun SummaryScreen(
                     Triple("⌚", "Watch", summary.watchCount),
                     Triple("🥈", "Silver", summary.silverCount),
                     Triple("💍", "Diamond", summary.diamondCount)
-                ).filter { it.third > 0 }
+                ).let { if (effectiveHideZeros) it.filter { item -> item.third > 0 } else it }
                     .map { Triple(it.first, it.second, "${it.third}") }
 
                 AnimatedVisibility(
@@ -668,15 +784,16 @@ fun SummaryScreen(
                             StatGrid2Cols(
                                 items = negativeItems,
                                 accentColor = LuxuryRoseRed,
-                                containerGradient = listOf(Color(0xFF3A0C18), Color(0xFF180C11))
+                                containerGradient = listOf(SummaryCardSurface, SummarySoftRose)
                             )
                         }
 
                         if (enquiryItems.isNotEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = LuxuryObsidianCardBg,
-                                border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.6f)),
+                                color = SummaryCardSurface,
+                                shadowElevation = 1.5.dp,
+                                border = BorderStroke(1.dp, SummaryCardBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("jewellery_item_enquiries_subsection")
@@ -689,12 +806,12 @@ fun SummaryScreen(
                                         title = "💎 Jewellery & Item Enquiries",
                                         subtitle = "Separate enquiry totals",
                                         badgeText = "Total: ${summary.enquiriesTotal}",
-                                        badgeColor = GoldBright
+                                        badgeColor = SummaryGoldText
                                     )
                                     StatGrid2Cols(
                                         items = enquiryItems,
-                                        accentColor = GoldBright,
-                                        containerGradient = listOf(Color(0xFF2F0823), LuxuryObsidianCardBg)
+                                        accentColor = SummaryGoldText,
+                                        containerGradient = listOf(SummaryCardSurface, SummarySoftGold)
                                     )
                                 }
                             }
@@ -703,7 +820,7 @@ fun SummaryScreen(
                 }
 
                 // =========================================================================
-                // SECTION 3: 🏆 Closed Customers Breakdown (Unique customers, zero auto-hide)
+                // SECTION 3: 🏆 Closed Customers Breakdown
                 // =========================================================================
                 data class ClosedCardItem(
                     val emoji: String,
@@ -719,16 +836,16 @@ fun SummaryScreen(
                         label = "Total Closed Customers",
                         count = summary.closedUniqueCustomersCount,
                         subtitle = "${summary.closedBusinessCount} deals in period",
-                        accent = GoldBright,
-                        gradient = listOf(Color(0xFF3F0629), LuxuryObsidianCardBg)
+                        accent = MaroonPrimary,
+                        gradient = listOf(SummaryCardSurface, SummarySoftMaroon)
                     ),
                     ClosedCardItem(
                         emoji = "🔁",
                         label = "Regular Customers (Repeat Closed)",
                         count = summary.closedRegularCustomerCount,
-                        subtitle = "2+ closed businesses",
-                        accent = GoldAccent,
-                        gradient = listOf(Color(0xFF342404), LuxuryObsidianCardBg)
+                        subtitle = "2+ closed or marked Regular",
+                        accent = SummaryGoldText,
+                        gradient = listOf(SummaryCardSurface, SummarySoftGold)
                     ),
                     ClosedCardItem(
                         emoji = "📞",
@@ -736,7 +853,7 @@ fun SummaryScreen(
                         count = summary.closedRegularCallerCount,
                         subtitle = "Prior CRM calls before closing",
                         accent = LuxuryBlue,
-                        gradient = listOf(Color(0xFF102243), LuxuryObsidianCardBg)
+                        gradient = listOf(SummaryCardSurface, SummarySoftBlue)
                     ),
                     ClosedCardItem(
                         emoji = "🆕",
@@ -744,9 +861,9 @@ fun SummaryScreen(
                         count = summary.closedNewCustomerCount,
                         subtitle = "1st interaction closed",
                         accent = LuxuryEmerald,
-                        gradient = listOf(Color(0xFF0A2E20), LuxuryObsidianCardBg)
+                        gradient = listOf(SummaryCardSurface, SummarySoftEmerald)
                     )
-                ).filter { it.count > 0 }
+                ).let { if (effectiveHideZeros) it.filter { item -> item.count > 0 } else it }
 
                 AnimatedVisibility(
                     visible = closedItems.isNotEmpty(),
@@ -758,7 +875,7 @@ fun SummaryScreen(
                             title = "🏆 Closed Customers Breakdown",
                             subtitle = "Unique customers without duplicate counting",
                             badgeText = "Unique: ${summary.closedUniqueCustomersCount}",
-                            badgeColor = GoldBright
+                            badgeColor = SummaryGoldText
                         )
                         closedItems.chunked(2).forEach { rowCards ->
                             Row(
@@ -776,13 +893,16 @@ fun SummaryScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
+                                if (rowCards.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
                 }
 
                 // =========================================================================
-                // SECTION 4: 🏢 Breakdown by Company (Zero-record companies hidden automatically)
+                // SECTION 4: 🏢 Breakdown by Company
                 // =========================================================================
                 AnimatedVisibility(
                     visible = summary.companyBreakdowns.isNotEmpty(),
@@ -793,26 +913,27 @@ fun SummaryScreen(
                         SummarySectionHeader(
                             title = "🏢 Breakdown by Company",
                             subtitle = "Selected Date: $periodDisplay • Role: ${activeRole.displayName}",
-                            badgeText = "${summary.companyBreakdowns.size} active",
-                            badgeColor = GoldBright
+                            badgeText = if (effectiveHideZeros) "${summary.companyBreakdowns.size} active" else "${summary.companyBreakdowns.size} total",
+                            badgeColor = MaroonPrimary
                         )
                         summary.companyBreakdowns.forEach { companyStats ->
                             LuxuryCompanyBreakdownCard(
                                 company = companyStats,
-                                dateLabel = periodDisplay
+                                dateLabel = periodDisplay,
+                                hideZeros = effectiveHideZeros
                             )
                         }
                     }
                 }
 
                 // =========================================================================
-                // SECTION 5: 📊 Overall CRM Snapshot (Always visible even when values are 0)
+                // SECTION 5: 📊 Overall CRM Snapshot (Always visible)
                 // =========================================================================
                 SummarySectionHeader(
                     title = "📊 Overall CRM Snapshot",
                     subtitle = if (snapshotAllTime) "All-Time Firebase Totals" else "Filtered Snapshot ($periodDisplay)",
                     badgeText = if (snapshotAllTime) "All-Time" else "Filtered",
-                    badgeColor = GoldBright
+                    badgeColor = MaroonPrimary
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -824,7 +945,15 @@ fun SummaryScreen(
                         label = { Text("All-Time Snapshot") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaroonPrimary,
-                            selectedLabelColor = GoldBright
+                            selectedLabelColor = Color.White,
+                            containerColor = SummaryCardSurface,
+                            labelColor = SummaryTextPrimary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = snapshotAllTime,
+                            borderColor = SummaryCardBorder,
+                            selectedBorderColor = MaroonPrimary
                         ),
                         modifier = Modifier.testTag("snapshot_mode_all_time")
                     )
@@ -834,7 +963,15 @@ fun SummaryScreen(
                         label = { Text("Filtered Period Snapshot") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaroonPrimary,
-                            selectedLabelColor = GoldBright
+                            selectedLabelColor = Color.White,
+                            containerColor = SummaryCardSurface,
+                            labelColor = SummaryTextPrimary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = !snapshotAllTime,
+                            borderColor = SummaryCardBorder,
+                            selectedBorderColor = MaroonPrimary
                         ),
                         modifier = Modifier.testTag("snapshot_mode_filtered")
                     )
@@ -849,12 +986,12 @@ fun SummaryScreen(
                         title = "Total CRM Records",
                         value = "${overallSnapshot.totalRecords}",
                         subtitle = if (snapshotAllTime) "Valid Firebase CRM records" else "Records in period",
-                        accent = Color.White,
+                        accent = SummaryTextPrimary,
                         modifier = Modifier.weight(1f)
                     )
                     OverallSnapshotKpiCard(
                         emoji = "🏆",
-                        title = if (snapshotAllTime) "All-Time Closed Business" else "Period Closed Business",
+                        title = if (snapshotAllTime) "All-Time Closed" else "Period Closed",
                         value = "${overallSnapshot.closedUniqueCustomers}",
                         subtitle = "${overallSnapshot.closedDealsCount} closed deals",
                         accent = LuxuryEmerald,
@@ -867,18 +1004,18 @@ fun SummaryScreen(
                 ) {
                     OverallSnapshotKpiCard(
                         emoji = "💰",
-                        title = if (snapshotAllTime) "All-Time Deal Volume (LKR)" else "Period Deal Volume (LKR)",
+                        title = if (snapshotAllTime) "All-Time Volume" else "Period Volume",
                         value = FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr),
                         subtitle = "Actual transaction value",
-                        accent = GoldBright,
+                        accent = SummaryGoldText,
                         modifier = Modifier.weight(1f)
                     )
                     OverallSnapshotKpiCard(
                         emoji = "👑",
-                        title = "Regular Customers (2+ Closed)",
+                        title = "Regular Customers",
                         value = "${overallSnapshot.regularCustomersCount}",
-                        subtitle = "Repeat closed customers",
-                        accent = GoldAccent,
+                        subtitle = "2+ closed or marked Regular",
+                        accent = MaroonPrimary,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -963,6 +1100,9 @@ private fun StatGrid2Cols(
                         containerGradient = containerGradient,
                         modifier = Modifier.weight(1f)
                     )
+                }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }

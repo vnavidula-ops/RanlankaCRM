@@ -71,7 +71,8 @@ fun QueueScreen(
     onEditRecord: (CrmRecord) -> Unit,
     onOpenPhotoClose: () -> Unit = {},
     canViewSlipPhoto: (CrmRecord) -> Boolean = { false },
-    onViewSlipPhoto: (CrmRecord) -> Unit = {}
+    onViewSlipPhoto: (CrmRecord) -> Unit = {},
+    onToggleRegularCustomer: (CrmRecord, Boolean) -> Unit = { _, _ -> }
 ) {
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(QueueFilter.TODAY_QUEUE) }
@@ -305,6 +306,7 @@ fun QueueScreen(
                         val isNewCustomer = history.tag == CustomerHistoryTag.NEW_CUSTOMER ||
                             (history.tag == CustomerHistoryTag.NONE && record.isClosedBusiness())
                         val isRegularCaller = history.tag == CustomerHistoryTag.REGULAR_CALLER
+                        val isManualRegularOnly = isRegular && history.closedDealCount < 2
                         val showActions = !record.isClosedBusiness() && !record.isCancelledStatus()
 
                         CrmRecordCard(
@@ -312,7 +314,11 @@ fun QueueScreen(
                             isRegular = isRegular,
                             isNewCustomer = isNewCustomer,
                             isRegularCaller = isRegularCaller,
+                            isManualRegular = isManualRegularOnly,
                             isPendingSync = record.id in pendingRecordIds,
+                            onToggleRegularCustomer = { makeRegular ->
+                                onToggleRegularCustomer(record, makeRegular)
+                            },
                             onClick = { onEditRecord(record) }
                         ) {
                             if (showActions) {

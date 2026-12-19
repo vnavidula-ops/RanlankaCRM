@@ -904,7 +904,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         note: String,
         detailsShared: Boolean,
         followUpDone: Boolean,
-        customValues: Map<String, String>
+        customValues: Map<String, String>,
+        manualRegular: Boolean = record.manualRegular
     ) {
         viewModelScope.launch {
             val isCancelled = status.equals("Cancelled", true) ||
@@ -923,7 +924,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 "note" to FormatUtils.capitalizeFirst(note.trim()),
                 "detailsShared" to detailsShared,
                 "followUpDone" to (followUpDone || isCancelled),
-                "cancelled" to isCancelled
+                "cancelled" to isCancelled,
+                "manualRegular" to manualRegular
             )
             if (cleanBranch.equals("Nawala", true) || cleanBranch.equals("Mount Lavinia", true)) {
                 overlay["showroom"] = cleanBranch
@@ -933,8 +935,64 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 overlayFields = overlay,
                 customValuesOverlay = customValues
             )
+            if (!manualRegular && record.manualRegular) {
+                val phoneKey = FormatUtils.normalizePhoneKey(phone)
+                if (phoneKey.length >= 7) {
+                    sharedState.value.records
+                        .filter {
+                            it.id != record.id &&
+                                it.manualRegular &&
+                                FormatUtils.normalizePhoneKey(it.phone) == phoneKey
+                        }
+                        .forEach { other ->
+                            repository.updateRecordFields(
+                                recordId = other.id,
+                                overlayFields = mapOf("manualRegular" to false)
+                            )
+                        }
+                }
+            }
             _editTarget.value = null
             emitOutcomeSnackbar(outcome)
+        }
+    }
+
+    fun toggleCustomerRegular(record: CrmRecord, makeRegular: Boolean) {
+        viewModelScope.launch {
+            val phoneKey = FormatUtils.normalizePhoneKey(record.phone)
+            val targets = if (makeRegular) {
+                listOf(record)
+            } else {
+                val flagged = if (phoneKey.length >= 7) {
+                    sharedState.value.records.filter {
+                        it.manualRegular && FormatUtils.normalizePhoneKey(it.phone) == phoneKey
+                    }
+                } else {
+                    emptyList()
+                }
+                if (flagged.isNotEmpty()) flagged else listOf(record)
+            }
+
+            var lastOutcome: SaveOutcome? = null
+            for (target in targets) {
+                lastOutcome = repository.updateRecordFields(
+                    recordId = target.id,
+                    overlayFields = mapOf("manualRegular" to makeRegular)
+                )
+            }
+            if (lastOutcome != null) {
+                val message = if (makeRegular) {
+                    "Marked as Regular Customer ★"
+                } else {
+                    "Switched back to New Customer"
+                }
+                val suffix = when (lastOutcome) {
+                    SaveOutcome.SYNCED -> ""
+                    SaveOutcome.QUEUED_OFFLINE -> " (Queued offline)"
+                    SaveOutcome.QUEUED_ON_ERROR -> " (Saved locally — will retry sync)"
+                }
+                _snackbarEvents.tryEmit(message + suffix)
+            }
         }
     }
 
