@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,18 +15,19 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,20 +38,31 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.CallReceived
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderShared
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,7 +83,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +90,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.callcrm.model.AuthSessionState
@@ -83,41 +98,42 @@ import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.ui.components.CustomDateRangePickerModal
+import com.example.callcrm.ui.components.EditorialLedgerCard
+import com.example.callcrm.ui.components.EditorialQuadGridCard
+import com.example.callcrm.ui.components.GoldAmbientAuraBackground
+import com.example.callcrm.ui.components.LedgerItemData
 import com.example.callcrm.ui.components.LuxuryBlue
 import com.example.callcrm.ui.components.LuxuryCompanyBreakdownCard
 import com.example.callcrm.ui.components.LuxuryEmerald
 import com.example.callcrm.ui.components.LuxuryRoseRed
-import com.example.callcrm.ui.components.LuxuryStatGridCard
-import com.example.callcrm.ui.components.OverallSnapshotKpiCard
+import com.example.callcrm.ui.components.QuadStatData
 import com.example.callcrm.ui.components.RanLankaSummaryHeroHeader
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
-import com.example.callcrm.ui.components.SummaryCardBorder
+import com.example.callcrm.ui.components.StaggeredReveal
+import com.example.callcrm.ui.components.SummaryCallMixDonutCard
 import com.example.callcrm.ui.components.SummaryCardSurface
+import com.example.callcrm.ui.components.SummaryEmptyStateCard
 import com.example.callcrm.ui.components.SummaryGoldText
+import com.example.callcrm.ui.components.SummaryHairlineGold
 import com.example.callcrm.ui.components.SummaryLightPageBg
 import com.example.callcrm.ui.components.SummarySectionHeader
-import com.example.callcrm.ui.components.SummarySoftBlue
 import com.example.callcrm.ui.components.SummarySoftEmerald
 import com.example.callcrm.ui.components.SummarySoftGold
-import com.example.callcrm.ui.components.SummarySoftMaroon
-import com.example.callcrm.ui.components.SummarySoftRose
 import com.example.callcrm.ui.components.SummaryTextMuted
 import com.example.callcrm.ui.components.SummaryTextPrimary
 import com.example.callcrm.ui.theme.GoldAccent
-import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
-import com.example.callcrm.ui.theme.MaroonDark
 import com.example.callcrm.ui.theme.MaroonPrimary
-import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.util.FormatUtils
 import com.example.callcrm.util.SummaryPdfExporter
 import com.example.callcrm.util.SummaryPeriod
 import com.example.callcrm.util.SummaryReportCalculator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SummaryScreen(
     records: List<CrmRecord>,
@@ -146,6 +162,8 @@ fun SummaryScreen(
     var customEndDate by remember { mutableStateOf(today) }
     var selectedCompanies by remember { mutableStateOf<Set<String>>(emptySet()) }
     var customHeader by remember { mutableStateOf("") }
+    var showCustomTitleEditor by remember { mutableStateOf(false) }
+    var copiedFlash by remember { mutableStateOf(false) }
 
     var snapshotAllTime by remember { mutableStateOf(true) }
     var hideZerosForRange by remember { mutableStateOf(true) }
@@ -156,6 +174,13 @@ fun SummaryScreen(
 
     val isDailyPeriod = selectedPeriod == SummaryPeriod.TODAY || selectedPeriod == SummaryPeriod.YESTERDAY
     val effectiveHideZeros = if (isDailyPeriod) true else hideZerosForRange
+
+    LaunchedEffect(copiedFlash) {
+        if (copiedFlash) {
+            delay(1800)
+            copiedFlash = false
+        }
+    }
 
     val visibleCompanyNames = remember(accessControl, authSession) {
         accessControl.companiesForSession(authSession)
@@ -169,7 +194,6 @@ fun SummaryScreen(
         )
     }
 
-    // Clear selected company chips if role changed and removed that company
     LaunchedEffect(visibleCompanyNames) {
         selectedCompanies = selectedCompanies.filter { sel ->
             visibleCompanyNames.any { it.equals(sel, ignoreCase = true) }
@@ -227,20 +251,36 @@ fun SummaryScreen(
         }
     }
 
+    val categorizedTotal = summary.positiveCalls + summary.enquiriesTotal + summary.negativeCalls
+    val positiveRatePct = if (categorizedTotal > 0) {
+        (summary.positiveCalls * 100f) / categorizedTotal
+    } else {
+        0f
+    }
+
+    val hasPeriodActivity = summary.totalCalls > 0 ||
+        summary.closedBusinessCount > 0 ||
+        summary.enquiriesTotal > 0 ||
+        summary.appointmentsCount > 0 ||
+        summary.visitedOnlyCount > 0
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(SummaryLightPageBg)
     ) {
-        // Subtle Ran Lanka Wordmark Watermark centered behind Summary dashboard
+        // Breathing light-luxury gold & blush ambient silk background
+        GoldAmbientAuraBackground()
+
+        // Delicate centered Ran Lanka wordmark watermark
         Image(
             painter = painterResource(id = R.drawable.ranlanka_watermark),
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .fillMaxWidth(0.84f)
+                .fillMaxWidth(0.76f)
                 .align(Alignment.Center)
-                .alpha(0.055f)
+                .alpha(0.042f)
         )
 
         PullToRefreshBox(
@@ -254,70 +294,42 @@ fun SummaryScreen(
                     .widthIn(max = 720.dp)
                     .align(Alignment.TopCenter)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Branded Hero Banner + Role Badge
-                RanLankaSummaryHeroHeader(
-                    periodDisplay = periodDisplay,
-                    dealTotalLkr = summary.dealTotalLkr,
-                    closedDealsCount = summary.closedBusinessCount,
-                    totalWeightGrams = summary.totalWeightGrams,
-                    activeRole = activeRole,
-                    onOpenRoleSwitcher = { showRoleSwitcher = true }
-                )
+                // 1. Signature Ran Lanka Executive Masthead
+                StaggeredReveal(delayMillis = 0) {
+                    RanLankaSummaryHeroHeader(
+                        periodDisplay = periodDisplay,
+                        dealTotalLkr = summary.dealTotalLkr,
+                        closedDealsCount = summary.closedBusinessCount,
+                        totalWeightGrams = summary.totalWeightGrams,
+                        positiveRatePercent = positiveRatePct,
+                        totalCalls = categorizedTotal,
+                        activeRole = activeRole,
+                        onOpenRoleSwitcher = { showRoleSwitcher = true }
+                    )
+                }
 
-                // Top Date-Filter Bar (Light Luxury card)
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = SummaryCardSurface,
-                    shadowElevation = 2.dp,
-                    border = BorderStroke(1.dp, SummaryCardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                // 2. Refined Period, Date & Company Controls (clean airy strip — no nested clutter)
+                StaggeredReveal(delayMillis = 60) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Horizontal Period Tabs
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "📅 Period & Branch Filter",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaroonPrimary
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = SummarySoftMaroon
-                            ) {
-                                Text(
-                                    text = "${summary.totalCalls} calls • ${summary.closedUniqueCustomersCount} closed",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaroonPrimary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf(
                                 SummaryPeriod.TODAY to "Today",
                                 SummaryPeriod.YESTERDAY to "Yesterday",
                                 SummaryPeriod.THIS_WEEK to "This Week",
                                 SummaryPeriod.THIS_MONTH to "This Month",
-                                SummaryPeriod.CUSTOM_RANGE to "Custom Range"
+                                SummaryPeriod.CUSTOM_RANGE to "Custom"
                             ).forEach { (period, label) ->
                                 val isSelected = selectedPeriod == period
-                                FilterChip(
-                                    selected = isSelected,
+                                Surface(
                                     onClick = {
                                         if (period == SummaryPeriod.CUSTOM_RANGE) {
                                             selectedPeriod = SummaryPeriod.CUSTOM_RANGE
@@ -327,30 +339,200 @@ fun SummaryScreen(
                                             selectedPeriod = period
                                         }
                                     },
-                                    label = {
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isSelected) MaroonPrimary else SummaryCardSurface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) MaroonPrimary else SummaryHairlineGold
+                                    ),
+                                    shadowElevation = if (isSelected) 2.dp else 0.dp,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("summary_period_${period.name.lowercase()}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    ) {
                                         Text(
                                             text = label,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) Color.White else SummaryTextPrimary,
+                                            maxLines = 1
                                         )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaroonPrimary,
-                                        selectedLabelColor = Color.White,
-                                        containerColor = Color(0xFFF6F2EC),
-                                        labelColor = SummaryTextPrimary
-                                    ),
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
-                                        selected = isSelected,
-                                        borderColor = Color(0xFFE5DDD3),
-                                        selectedBorderColor = MaroonPrimary
-                                    ),
-                                    modifier = Modifier.testTag("summary_period_${period.name.lowercase()}")
-                                )
+                                    }
+                                }
                             }
                         }
 
-                        // Hide-0 controls: auto-active on Daily, user-toggleable checkbox on Weekly/Monthly/Custom Range
+                        // Compact Date Stepper Bar
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = SummaryCardSurface,
+                            border = BorderStroke(1.dp, SummaryHairlineGold),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        when (selectedPeriod) {
+                                            SummaryPeriod.TODAY, SummaryPeriod.YESTERDAY -> {
+                                                selectedPeriod = SummaryPeriod.TODAY
+                                                selectedDate = FormatUtils.shiftDate(summary.startDate, -1)
+                                            }
+                                            SummaryPeriod.THIS_WEEK -> selectedDate = FormatUtils.shiftDate(selectedDate, -7)
+                                            SummaryPeriod.THIS_MONTH -> selectedDate = FormatUtils.shiftMonth(selectedDate, -1)
+                                            SummaryPeriod.CUSTOM_RANGE -> {
+                                                customStartDate = FormatUtils.shiftDate(customStartDate, -1)
+                                                customEndDate = FormatUtils.shiftDate(customEndDate, -1)
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                        contentDescription = "Previous period",
+                                        tint = MaroonPrimary
+                                    )
+                                }
+
+                                Surface(
+                                    onClick = {
+                                        if (selectedPeriod == SummaryPeriod.CUSTOM_RANGE) {
+                                            showMainRangePicker = true
+                                        } else {
+                                            showMainDatePicker = true
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = SummarySoftGold,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("summary_date_selector")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarToday,
+                                            contentDescription = "Pick summary date",
+                                            tint = SummaryGoldText,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = periodDisplay,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
+                                            fontWeight = FontWeight.Bold,
+                                            color = SummaryTextPrimary
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        when (selectedPeriod) {
+                                            SummaryPeriod.TODAY, SummaryPeriod.YESTERDAY -> {
+                                                selectedPeriod = SummaryPeriod.TODAY
+                                                selectedDate = FormatUtils.shiftDate(summary.startDate, 1)
+                                            }
+                                            SummaryPeriod.THIS_WEEK -> selectedDate = FormatUtils.shiftDate(selectedDate, 7)
+                                            SummaryPeriod.THIS_MONTH -> selectedDate = FormatUtils.shiftMonth(selectedDate, 1)
+                                            SummaryPeriod.CUSTOM_RANGE -> {
+                                                customStartDate = FormatUtils.shiftDate(customStartDate, 1)
+                                                customEndDate = FormatUtils.shiftDate(customEndDate, 1)
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "Next period",
+                                        tint = MaroonPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        // Horizontal Company Filter Pills (clean, single row)
+                        if (visibleCompanyNames.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                val allSelected = selectedCompanies.isEmpty()
+                                Surface(
+                                    onClick = { selectedCompanies = emptySet() },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (allSelected) GoldAccent else SummaryCardSurface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (allSelected) GoldAccent else SummaryHairlineGold
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("summary_company_all")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = "All (${visibleCompanyNames.size})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (allSelected) Color.White else SummaryTextPrimary
+                                        )
+                                    }
+                                }
+                                visibleCompanyNames.forEach { companyName ->
+                                    val code = FormatUtils.extractCompanyCode(companyName)
+                                    val isSelected = companyName in selectedCompanies
+                                    Surface(
+                                        onClick = {
+                                            selectedCompanies = if (isSelected) {
+                                                selectedCompanies - companyName
+                                            } else {
+                                                selectedCompanies + companyName
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isSelected) GoldAccent else SummaryCardSurface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) GoldAccent else SummaryHairlineGold
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("summary_company_$code")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = code,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSelected) Color.White else SummaryTextPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Hide-0 Option: Auto-hidden on Daily; clean checkbox on Weekly / Monthly / Custom
                         AnimatedVisibility(
                             visible = !isDailyPeriod,
                             enter = fadeIn(tween(220)) + expandVertically(tween(220)),
@@ -358,11 +540,11 @@ fun SummaryScreen(
                         ) {
                             Surface(
                                 onClick = { hideZerosForRange = !hideZerosForRange },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (hideZerosForRange) SummarySoftEmerald else SummarySoftGold,
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (hideZerosForRange) SummarySoftEmerald else SummaryCardSurface,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (hideZerosForRange) LuxuryEmerald.copy(alpha = 0.35f) else SummaryCardBorder
+                                    if (hideZerosForRange) LuxuryEmerald.copy(alpha = 0.35f) else SummaryHairlineGold
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -371,7 +553,7 @@ fun SummaryScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Checkbox(
@@ -387,12 +569,12 @@ fun SummaryScreen(
                                         Text(
                                             text = "Hide 0 items (Clean summary)",
                                             style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = SummaryTextPrimary
                                         )
                                         Text(
                                             text = if (hideZerosForRange) {
-                                                "0 values hidden in view, WhatsApp & PDF"
+                                                "Applied to screen, WhatsApp copy & PDF"
                                             } else {
                                                 "Showing all categories & companies including 0"
                                             },
@@ -405,210 +587,35 @@ fun SummaryScreen(
                         }
 
                         if (isDailyPeriod) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = SummarySoftEmerald,
-                                border = BorderStroke(0.8.dp, LuxuryEmerald.copy(alpha = 0.28f))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = LuxuryEmerald,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
-                                    text = "✓ Daily Summary automatically hides 0-value items for a clean view.",
+                                    text = "Daily view hides 0-value items automatically",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = LuxuryEmerald,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    color = SummaryTextMuted
                                 )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    when (selectedPeriod) {
-                                        SummaryPeriod.TODAY, SummaryPeriod.YESTERDAY -> {
-                                            selectedPeriod = SummaryPeriod.TODAY
-                                            selectedDate = FormatUtils.shiftDate(summary.startDate, -1)
-                                        }
-                                        SummaryPeriod.THIS_WEEK -> selectedDate = FormatUtils.shiftDate(selectedDate, -7)
-                                        SummaryPeriod.THIS_MONTH -> selectedDate = FormatUtils.shiftMonth(selectedDate, -1)
-                                        SummaryPeriod.CUSTOM_RANGE -> {
-                                            customStartDate = FormatUtils.shiftDate(customStartDate, -1)
-                                            customEndDate = FormatUtils.shiftDate(customEndDate, -1)
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                    contentDescription = "Previous period",
-                                    tint = MaroonPrimary
-                                )
-                            }
-
-                            Surface(
-                                onClick = {
-                                    if (selectedPeriod == SummaryPeriod.CUSTOM_RANGE) {
-                                        showMainRangePicker = true
-                                    } else {
-                                        showMainDatePicker = true
-                                    }
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = SummarySoftGold,
-                                border = BorderStroke(1.dp, SummaryCardBorder),
-                                modifier = Modifier.testTag("summary_date_selector")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CalendarToday,
-                                        contentDescription = "Pick summary date",
-                                        tint = SummaryGoldText,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = periodDisplay,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
-                                        fontWeight = FontWeight.Bold,
-                                        color = SummaryTextPrimary
-                                    )
-                                }
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    when (selectedPeriod) {
-                                        SummaryPeriod.TODAY, SummaryPeriod.YESTERDAY -> {
-                                            selectedPeriod = SummaryPeriod.TODAY
-                                            selectedDate = FormatUtils.shiftDate(summary.startDate, 1)
-                                        }
-                                        SummaryPeriod.THIS_WEEK -> selectedDate = FormatUtils.shiftDate(selectedDate, 7)
-                                        SummaryPeriod.THIS_MONTH -> selectedDate = FormatUtils.shiftMonth(selectedDate, 1)
-                                        SummaryPeriod.CUSTOM_RANGE -> {
-                                            customStartDate = FormatUtils.shiftDate(customStartDate, 1)
-                                            customEndDate = FormatUtils.shiftDate(customEndDate, 1)
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = "Next period",
-                                    tint = MaroonPrimary
-                                )
-                            }
-                        }
-
-                        // Company filter chips (scoped strictly to assigned companies for current role)
-                        if (visibleCompanyNames.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilterChip(
-                                    selected = selectedCompanies.isEmpty(),
-                                    onClick = { selectedCompanies = emptySet() },
-                                    label = { Text("All (${visibleCompanyNames.size})") },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = GoldAccent,
-                                        selectedLabelColor = Color.White,
-                                        containerColor = Color(0xFFF6F2EC),
-                                        labelColor = SummaryTextPrimary
-                                    ),
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
-                                        selected = selectedCompanies.isEmpty(),
-                                        borderColor = Color(0xFFE5DDD3),
-                                        selectedBorderColor = GoldAccent
-                                    ),
-                                    modifier = Modifier.testTag("summary_company_all")
-                                )
-                                visibleCompanyNames.forEach { companyName ->
-                                    val code = FormatUtils.extractCompanyCode(companyName)
-                                    val chipLabel = when (code) {
-                                        "RNLMLV" -> "Mount Lavinia (RNLMLV)"
-                                        "RNLNWL" -> "Nawala (RNLNWL)"
-                                        else -> code
-                                    }
-                                    val isSelected = companyName in selectedCompanies
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = {
-                                            selectedCompanies = if (isSelected) {
-                                                selectedCompanies - companyName
-                                            } else {
-                                                selectedCompanies + companyName
-                                            }
-                                        },
-                                        label = { Text(chipLabel) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = GoldAccent,
-                                            selectedLabelColor = Color.White,
-                                            containerColor = Color(0xFFF6F2EC),
-                                            labelColor = SummaryTextPrimary
-                                        ),
-                                        border = FilterChipDefaults.filterChipBorder(
-                                            enabled = true,
-                                            selected = isSelected,
-                                            borderColor = Color(0xFFE5DDD3),
-                                            selectedBorderColor = GoldAccent
-                                        ),
-                                        modifier = Modifier.testTag("summary_company_$code")
-                                    )
-                                }
                             }
                         }
                     }
                 }
 
-                // Friendly Report Export & Custom Title Card
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = SummaryCardSurface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    border = BorderStroke(1.dp, SummaryCardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                // 3. Sleek Primary Export Bar (WhatsApp Copy, Download PDF, Share PDF)
+                StaggeredReveal(delayMillis = 100) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
-                            value = customHeader,
-                            onValueChange = { customHeader = FormatUtils.capitalizeFirst(it) },
-                            label = { Text("Custom Report Title (Optional)") },
-                            placeholder = { Text(effectiveHeader) },
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        customHeader = SummaryReportCalculator.defaultHeaderText(
-                                            period = summary.period,
-                                            startDate = summary.startDate,
-                                            endDate = summary.endDate,
-                                            selectedCompanies = summary.selectedCompanies
-                                        )
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoFixHigh,
-                                        contentDescription = "Auto-fill header"
-                                    )
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("summary_custom_header_input")
-                        )
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -623,17 +630,28 @@ fun SummaryScreen(
                                     )
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     clipboard?.setPrimaryClip(ClipData.newPlainText("Ran Lanka CRM Summary", reportText))
+                                    copiedFlash = true
                                     onShowMessage("WhatsApp report copied ($periodDisplay)")
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = LuxuryEmerald),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1.1f)
                                     .height(48.dp)
                                     .testTag("copy_whatsapp_report_button")
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text(" WhatsApp", fontWeight = FontWeight.Bold)
+                                Icon(
+                                    imageVector = if (copiedFlash) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (copiedFlash) "Copied!" else "WhatsApp",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             Button(
@@ -664,17 +682,31 @@ fun SummaryScreen(
                                         }
                                     }
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaroonPrimary),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("download_summary_pdf_button")
                             ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                if (isExporting) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isExporting) " ..." else " PDF",
-                                    fontWeight = FontWeight.Bold
+                                    text = if (isExporting) "Saving" else "Save PDF",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
                             }
 
@@ -703,207 +735,223 @@ fun SummaryScreen(
                                         }
                                     }
                                 },
-                                border = BorderStroke(1.2.dp, GoldAccent),
-                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, GoldAccent),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = SummaryCardSurface),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("share_summary_pdf_button")
                             ) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share PDF", tint = SummaryGoldText)
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Share PDF",
+                                    tint = SummaryGoldText,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
+                        }
+
+                        // Subtle toggle for custom report title (keeps layout airy until needed)
+                        TextButton(
+                            onClick = { showCustomTitleEditor = !showCustomTitleEditor },
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = SummaryGoldText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = when {
+                                    showCustomTitleEditor -> "Hide report title editor"
+                                    customHeader.isNotBlank() -> "Title: ${customHeader.take(22)}"
+                                    else -> "Customize report title"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SummaryGoldText
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = showCustomTitleEditor,
+                            enter = fadeIn(tween(200)) + expandVertically(tween(200)),
+                            exit = fadeOut(tween(150)) + shrinkVertically(tween(150))
+                        ) {
+                            OutlinedTextField(
+                                value = customHeader,
+                                onValueChange = { customHeader = FormatUtils.capitalizeFirst(it) },
+                                label = { Text("Custom Report Title (Optional)") },
+                                placeholder = { Text(effectiveHeader) },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            customHeader = SummaryReportCalculator.defaultHeaderText(
+                                                period = summary.period,
+                                                startDate = summary.startDate,
+                                                endDate = summary.endDate,
+                                                selectedCompanies = summary.selectedCompanies
+                                            )
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoFixHigh,
+                                            contentDescription = "Auto-fill header"
+                                        )
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("summary_custom_header_input")
+                            )
                         }
                     }
                 }
 
-                // =========================================================================
-                // SECTION 1: 🟢 Positive Calls Breakdown (respects effectiveHideZeros)
-                // =========================================================================
+                // 4. Visual Call Activity Pulse (Animated Live Donut Chart)
+                StaggeredReveal(delayMillis = 140) {
+                    if (hasPeriodActivity || !effectiveHideZeros) {
+                        SummaryCallMixDonutCard(
+                            totalCalls = summary.totalCalls,
+                            positiveCalls = summary.positiveCalls,
+                            enquiriesCalls = summary.enquiriesTotal,
+                            negativeCalls = summary.negativeCalls,
+                            appointmentsCount = summary.appointmentsCount,
+                            visitsCount = summary.visitedOnlyCount
+                        )
+                    } else {
+                        SummaryEmptyStateCard(periodDisplay = periodDisplay)
+                    }
+                }
+
+                // 5. Positive Calls Editorial Ledger Card
                 val positiveItems = listOf(
-                    Triple("💰", "Price Asking", summary.priceAskingCount),
-                    Triple("📅", "Appointment / Will Come", summary.appointmentWillComeCount),
-                    Triple("🪙", "Coin Buy", summary.coinBuyCount),
-                    Triple("🪙", "Coin Sell", summary.coinSellCount),
-                    Triple("📍", "Location Asking", summary.locationAskingCount),
-                    Triple("✨", "Other Positive", summary.otherPositiveCount)
-                ).let { if (effectiveHideZeros) it.filter { item -> item.third > 0 } else it }
-                    .map { Triple(it.first, it.second, "${it.third}") }
+                    LedgerItemData("Price Asking", summary.priceAskingCount),
+                    LedgerItemData("Appointment / Will Come", summary.appointmentWillComeCount),
+                    LedgerItemData("Coin Buy", summary.coinBuyCount),
+                    LedgerItemData("Coin Sell", summary.coinSellCount),
+                    LedgerItemData("Location Asking", summary.locationAskingCount),
+                    LedgerItemData("Other Positive", summary.otherPositiveCount)
+                ).let { if (effectiveHideZeros) it.filter { item -> item.count > 0 } else it }
 
                 AnimatedVisibility(
                     visible = positiveItems.isNotEmpty(),
                     enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SummarySectionHeader(
-                            title = "🟢 Positive Calls",
-                            subtitle = "Price, appointments, coins, location & positive calls",
-                            badgeText = "Total: ${summary.positiveCalls}",
-                            badgeColor = LuxuryEmerald
-                        )
-                        StatGrid2Cols(
-                            items = positiveItems,
-                            accentColor = LuxuryEmerald,
-                            containerGradient = listOf(SummaryCardSurface, SummarySoftEmerald)
-                        )
-                    }
-                }
-
-                // =========================================================================
-                // SECTION 2: 🔴 Other Calls & Nested 💎 JEWELLERY & ITEM ENQUIRIES
-                // =========================================================================
-                val negativeItems = listOf(
-                    Triple("📍", "Long Distance", summary.longDistanceCount),
-                    Triple("💱", "Money Exchange", summary.moneyExCount),
-                    Triple("🏦", "Pawn", summary.pawnCount),
-                    Triple("📋", "Other", summary.otherNegativeCount)
-                ).let { if (effectiveHideZeros) it.filter { item -> item.third > 0 } else it }
-                    .map { Triple(it.first, it.second, "${it.third}") }
-
-                val enquiryItems = listOf(
-                    Triple("💎", "Jewellery Availability Check", summary.jewelleryAvailabilityCount),
-                    Triple("💠", "Gem", summary.gemCount),
-                    Triple("⌚", "Watch", summary.watchCount),
-                    Triple("🥈", "Silver", summary.silverCount),
-                    Triple("💍", "Diamond", summary.diamondCount)
-                ).let { if (effectiveHideZeros) it.filter { item -> item.third > 0 } else it }
-                    .map { Triple(it.first, it.second, "${it.third}") }
-
-                AnimatedVisibility(
-                    visible = negativeItems.isNotEmpty() || enquiryItems.isNotEmpty(),
-                    enter = fadeIn(tween(260)) + expandVertically(tween(260)),
-                    exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SummarySectionHeader(
-                            title = "🔴 Other Calls & Enquiries",
-                            subtitle = "Item enquiries counted separately",
-                            badgeText = "Negative: ${summary.negativeCalls}",
-                            badgeColor = LuxuryRoseRed
-                        )
-                        if (negativeItems.isNotEmpty()) {
-                            StatGrid2Cols(
-                                items = negativeItems,
-                                accentColor = LuxuryRoseRed,
-                                containerGradient = listOf(SummaryCardSurface, SummarySoftRose)
-                            )
-                        }
-
-                        if (enquiryItems.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = SummaryCardSurface,
-                                shadowElevation = 1.5.dp,
-                                border = BorderStroke(1.dp, SummaryCardBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("jewellery_item_enquiries_subsection")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    SummarySectionHeader(
-                                        title = "💎 Jewellery & Item Enquiries",
-                                        subtitle = "Separate enquiry totals",
-                                        badgeText = "Total: ${summary.enquiriesTotal}",
-                                        badgeColor = SummaryGoldText
-                                    )
-                                    StatGrid2Cols(
-                                        items = enquiryItems,
-                                        accentColor = SummaryGoldText,
-                                        containerGradient = listOf(SummaryCardSurface, SummarySoftGold)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // =========================================================================
-                // SECTION 3: 🏆 Closed Customers Breakdown
-                // =========================================================================
-                data class ClosedCardItem(
-                    val emoji: String,
-                    val label: String,
-                    val count: Int,
-                    val subtitle: String,
-                    val accent: Color,
-                    val gradient: List<Color>
-                )
-                val closedItems = listOf(
-                    ClosedCardItem(
-                        emoji = "👑",
-                        label = "Total Closed Customers",
-                        count = summary.closedUniqueCustomersCount,
-                        subtitle = "${summary.closedBusinessCount} deals in period",
-                        accent = MaroonPrimary,
-                        gradient = listOf(SummaryCardSurface, SummarySoftMaroon)
-                    ),
-                    ClosedCardItem(
-                        emoji = "🔁",
-                        label = "Regular Customers (Repeat Closed)",
-                        count = summary.closedRegularCustomerCount,
-                        subtitle = "2+ closed or marked Regular",
-                        accent = SummaryGoldText,
-                        gradient = listOf(SummaryCardSurface, SummarySoftGold)
-                    ),
-                    ClosedCardItem(
-                        emoji = "📞",
-                        label = "Regular Callers (Prior Calls)",
-                        count = summary.closedRegularCallerCount,
-                        subtitle = "Prior CRM calls before closing",
-                        accent = LuxuryBlue,
-                        gradient = listOf(SummaryCardSurface, SummarySoftBlue)
-                    ),
-                    ClosedCardItem(
-                        emoji = "🆕",
-                        label = "New Customers (First Time)",
-                        count = summary.closedNewCustomerCount,
-                        subtitle = "1st interaction closed",
-                        accent = LuxuryEmerald,
-                        gradient = listOf(SummaryCardSurface, SummarySoftEmerald)
+                    EditorialLedgerCard(
+                        title = "Positive Calls",
+                        subtitle = "Price, appointments, coins & inquiries",
+                        icon = Icons.Rounded.TrendingUp,
+                        totalBadge = "Total ${summary.positiveCalls}",
+                        accentColor = LuxuryEmerald,
+                        items = positiveItems
                     )
+                }
+
+                // 6. Other Calls Editorial Ledger Card
+                val negativeItems = listOf(
+                    LedgerItemData("Long Distance", summary.longDistanceCount),
+                    LedgerItemData("Money Exchange", summary.moneyExCount),
+                    LedgerItemData("Pawn", summary.pawnCount),
+                    LedgerItemData("Other", summary.otherNegativeCount)
                 ).let { if (effectiveHideZeros) it.filter { item -> item.count > 0 } else it }
 
                 AnimatedVisibility(
-                    visible = closedItems.isNotEmpty(),
+                    visible = negativeItems.isNotEmpty(),
+                    enter = fadeIn(tween(260)) + expandVertically(tween(260)),
+                    exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
+                ) {
+                    EditorialLedgerCard(
+                        title = "Other Calls",
+                        subtitle = "Non-gold or out-of-range calls",
+                        icon = Icons.Rounded.CallReceived,
+                        totalBadge = "Total ${summary.negativeCalls}",
+                        accentColor = LuxuryRoseRed,
+                        items = negativeItems
+                    )
+                }
+
+                // 7. Jewellery & Item Enquiries (Warm Champagne Gold Card)
+                val enquiryItems = listOf(
+                    LedgerItemData("Jewellery Availability Check", summary.jewelleryAvailabilityCount),
+                    LedgerItemData("Gem", summary.gemCount),
+                    LedgerItemData("Watch", summary.watchCount),
+                    LedgerItemData("Silver", summary.silverCount),
+                    LedgerItemData("Diamond", summary.diamondCount)
+                ).let { if (effectiveHideZeros) it.filter { item -> item.count > 0 } else it }
+
+                AnimatedVisibility(
+                    visible = enquiryItems.isNotEmpty(),
+                    enter = fadeIn(tween(260)) + expandVertically(tween(260)),
+                    exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
+                ) {
+                    EditorialLedgerCard(
+                        title = "Jewellery & Item Enquiries",
+                        subtitle = "Tracked separately from gold calls",
+                        icon = Icons.Rounded.Diamond,
+                        totalBadge = "Total ${summary.enquiriesTotal}",
+                        accentColor = SummaryGoldText,
+                        items = enquiryItems,
+                        warmGoldTint = true,
+                        modifier = Modifier.testTag("jewellery_item_enquiries_subsection")
+                    )
+                }
+
+                // 8. Closed Customers Breakdown (Clean Hairline Quad Card)
+                val closedQuadItems = listOf(
+                    QuadStatData(
+                        label = "Closed Customers",
+                        value = "${summary.closedUniqueCustomersCount}",
+                        subtitle = "${summary.closedBusinessCount} total deals",
+                        icon = Icons.Rounded.WorkspacePremium,
+                        accent = MaroonPrimary
+                    ),
+                    QuadStatData(
+                        label = "Regular Customers",
+                        value = "${summary.closedRegularCustomerCount}",
+                        subtitle = "Repeat or marked Regular",
+                        icon = Icons.Rounded.Repeat,
+                        accent = SummaryGoldText
+                    ),
+                    QuadStatData(
+                        label = "Regular Callers",
+                        value = "${summary.closedRegularCallerCount}",
+                        subtitle = "Prior calls before closing",
+                        icon = Icons.Rounded.PhoneInTalk,
+                        accent = LuxuryBlue
+                    ),
+                    QuadStatData(
+                        label = "New Customers",
+                        value = "${summary.closedNewCustomerCount}",
+                        subtitle = "First-time closed",
+                        icon = Icons.Rounded.PersonAdd,
+                        accent = LuxuryEmerald
+                    )
+                ).let { list ->
+                    if (effectiveHideZeros) list.filter { (it.value.toIntOrNull() ?: 0) > 0 } else list
+                }
+
+                AnimatedVisibility(
+                    visible = closedQuadItems.isNotEmpty(),
                     enter = fadeIn(tween(240)) + expandVertically(tween(240)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SummarySectionHeader(
-                            title = "🏆 Closed Customers Breakdown",
-                            subtitle = "Unique customers without duplicate counting",
-                            badgeText = "Unique: ${summary.closedUniqueCustomersCount}",
-                            badgeColor = SummaryGoldText
-                        )
-                        closedItems.chunked(2).forEach { rowCards ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                rowCards.forEach { card ->
-                                    LuxuryStatGridCard(
-                                        emoji = card.emoji,
-                                        label = card.label,
-                                        countText = "${card.count}",
-                                        subtitle = card.subtitle,
-                                        accentColor = card.accent,
-                                        containerGradient = card.gradient,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (rowCards.size == 1) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
+                    EditorialQuadGridCard(
+                        title = "Closed Customers",
+                        subtitle = "Unique customers without duplicate counts",
+                        headerIcon = Icons.Rounded.Verified,
+                        headerAccent = MaroonPrimary,
+                        headerBadge = "${summary.closedUniqueCustomersCount} Unique",
+                        items = closedQuadItems
+                    )
                 }
 
-                // =========================================================================
-                // SECTION 4: 🏢 Breakdown by Company
-                // =========================================================================
+                // 9. Company Performance Cards
                 AnimatedVisibility(
                     visible = summary.companyBreakdowns.isNotEmpty(),
                     enter = fadeIn(tween(260)) + expandVertically(tween(260)),
@@ -911,9 +959,9 @@ fun SummaryScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SummarySectionHeader(
-                            title = "🏢 Breakdown by Company",
-                            subtitle = "Selected Date: $periodDisplay • Role: ${activeRole.displayName}",
-                            badgeText = if (effectiveHideZeros) "${summary.companyBreakdowns.size} active" else "${summary.companyBreakdowns.size} total",
+                            title = "By Company",
+                            subtitle = "Role view: ${activeRole.displayName} • $periodDisplay",
+                            badgeText = if (effectiveHideZeros) "${summary.companyBreakdowns.size} Active" else "${summary.companyBreakdowns.size} Total",
                             badgeColor = MaroonPrimary
                         )
                         summary.companyBreakdowns.forEach { companyStats ->
@@ -926,101 +974,110 @@ fun SummaryScreen(
                     }
                 }
 
-                // =========================================================================
-                // SECTION 5: 📊 Overall CRM Snapshot (Always visible)
-                // =========================================================================
-                SummarySectionHeader(
-                    title = "📊 Overall CRM Snapshot",
-                    subtitle = if (snapshotAllTime) "All-Time Firebase Totals" else "Filtered Snapshot ($periodDisplay)",
-                    badgeText = if (snapshotAllTime) "All-Time" else "Filtered",
-                    badgeColor = MaroonPrimary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = snapshotAllTime,
-                        onClick = { snapshotAllTime = true },
-                        label = { Text("All-Time Snapshot") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaroonPrimary,
-                            selectedLabelColor = Color.White,
-                            containerColor = SummaryCardSurface,
-                            labelColor = SummaryTextPrimary
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = snapshotAllTime,
-                            borderColor = SummaryCardBorder,
-                            selectedBorderColor = MaroonPrimary
-                        ),
-                        modifier = Modifier.testTag("snapshot_mode_all_time")
-                    )
-                    FilterChip(
-                        selected = !snapshotAllTime,
-                        onClick = { snapshotAllTime = false },
-                        label = { Text("Filtered Period Snapshot") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaroonPrimary,
-                            selectedLabelColor = Color.White,
-                            containerColor = SummaryCardSurface,
-                            labelColor = SummaryTextPrimary
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = !snapshotAllTime,
-                            borderColor = SummaryCardBorder,
-                            selectedBorderColor = MaroonPrimary
-                        ),
-                        modifier = Modifier.testTag("snapshot_mode_filtered")
-                    )
+                // 10. Overall CRM Snapshot (Clean Executive Closing Card)
+                StaggeredReveal(delayMillis = 180) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "CRM Snapshot",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = SummaryTextPrimary
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SummaryCardSurface,
+                                border = BorderStroke(1.dp, SummaryHairlineGold)
+                            ) {
+                                Row(modifier = Modifier.padding(3.dp)) {
+                                    Surface(
+                                        onClick = { snapshotAllTime = true },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (snapshotAllTime) MaroonPrimary else Color.Transparent,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("snapshot_mode_all_time")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "All-Time",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (snapshotAllTime) Color.White else SummaryTextMuted
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { snapshotAllTime = false },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (!snapshotAllTime) MaroonPrimary else Color.Transparent,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("snapshot_mode_filtered")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Period",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (!snapshotAllTime) Color.White else SummaryTextMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        EditorialQuadGridCard(
+                            title = if (snapshotAllTime) "All-Time Totals" else "Period Totals",
+                            subtitle = if (snapshotAllTime) "Complete Firebase CRM records" else periodDisplay,
+                            headerIcon = Icons.Rounded.FolderShared,
+                            headerAccent = SummaryGoldText,
+                            items = listOf(
+                                QuadStatData(
+                                    label = "CRM Records",
+                                    value = "${overallSnapshot.totalRecords}",
+                                    subtitle = if (snapshotAllTime) "All saved records" else "Records in period",
+                                    icon = Icons.Rounded.FolderShared,
+                                    accent = SummaryTextPrimary
+                                ),
+                                QuadStatData(
+                                    label = "Closed Customers",
+                                    value = "${overallSnapshot.closedUniqueCustomers}",
+                                    subtitle = "${overallSnapshot.closedDealsCount} closed deals",
+                                    icon = Icons.Rounded.Verified,
+                                    accent = LuxuryEmerald
+                                ),
+                                QuadStatData(
+                                    label = "Deal Volume",
+                                    value = FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr),
+                                    subtitle = "Actual transaction value",
+                                    icon = Icons.Rounded.Payments,
+                                    accent = SummaryGoldText
+                                ),
+                                QuadStatData(
+                                    label = "Regular Customers",
+                                    value = "${overallSnapshot.regularCustomersCount}",
+                                    subtitle = "2+ closed or marked",
+                                    icon = Icons.Rounded.Star,
+                                    accent = MaroonPrimary
+                                )
+                            )
+                        )
+                    }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OverallSnapshotKpiCard(
-                        emoji = "📋",
-                        title = "Total CRM Records",
-                        value = "${overallSnapshot.totalRecords}",
-                        subtitle = if (snapshotAllTime) "Valid Firebase CRM records" else "Records in period",
-                        accent = SummaryTextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OverallSnapshotKpiCard(
-                        emoji = "🏆",
-                        title = if (snapshotAllTime) "All-Time Closed" else "Period Closed",
-                        value = "${overallSnapshot.closedUniqueCustomers}",
-                        subtitle = "${overallSnapshot.closedDealsCount} closed deals",
-                        accent = LuxuryEmerald,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OverallSnapshotKpiCard(
-                        emoji = "💰",
-                        title = if (snapshotAllTime) "All-Time Volume" else "Period Volume",
-                        value = FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr),
-                        subtitle = "Actual transaction value",
-                        accent = SummaryGoldText,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OverallSnapshotKpiCard(
-                        emoji = "👑",
-                        title = "Regular Customers",
-                        value = "${overallSnapshot.regularCustomersCount}",
-                        subtitle = "2+ closed or marked Regular",
-                        accent = MaroonPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -1076,35 +1133,5 @@ fun SummaryScreen(
             onSignInAccount = onSignInAccount,
             onSignOut = onSignOutAccount
         )
-    }
-}
-
-@Composable
-private fun StatGrid2Cols(
-    items: List<Triple<String, String, String>>,
-    accentColor: Color,
-    containerGradient: List<Color>
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.chunked(2).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rowItems.forEach { (emoji, label, value) ->
-                    LuxuryStatGridCard(
-                        emoji = emoji,
-                        label = label,
-                        countText = value,
-                        accentColor = accentColor,
-                        containerGradient = containerGradient,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (rowItems.size == 1) {
-                    Spacer(Modifier.weight(1f))
-                }
-            }
-        }
     }
 }
