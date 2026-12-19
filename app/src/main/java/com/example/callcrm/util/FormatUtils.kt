@@ -163,10 +163,15 @@ object FormatUtils {
 
     fun resolveCompanyForSimHint(companies: List<String>, simHint: String): String {
         if (simHint.isBlank()) return companies.firstOrNull().orEmpty()
-        return companies.firstOrNull {
-            it.contains("($simHint)", ignoreCase = true) ||
-                it.contains(simHint, ignoreCase = true)
-        } ?: companies.firstOrNull().orEmpty()
+        val trimmed = simHint.trim()
+        val hintCode = extractCompanyCode(trimmed)
+        return companies.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+            ?: companies.firstOrNull {
+                extractCompanyCode(it).equals(hintCode, ignoreCase = true) ||
+                    it.contains("($hintCode)", ignoreCase = true) ||
+                    it.contains(trimmed, ignoreCase = true)
+            }
+            ?: companies.firstOrNull().orEmpty()
     }
 
     fun formatDdMmYyyy(isoDate: String): String {

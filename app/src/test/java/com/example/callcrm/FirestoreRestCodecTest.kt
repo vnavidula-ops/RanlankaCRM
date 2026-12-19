@@ -3,6 +3,7 @@ package com.example.callcrm
 import com.example.callcrm.call.CallerIdParser
 import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.CrmRepository
+import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.data.FirebaseAuthRestClient
 import com.example.callcrm.data.FirebaseStorageRestClient
 import com.example.callcrm.data.FirestoreRestCodec
@@ -1055,5 +1056,61 @@ class FirestoreRestCodecTest {
             CustomerHistoryTag.NEW_CUSTOMER,
             CrmRepository.customerHistoryInfo("0774445555", listOf(reverted), "2026-12-18").tag
         )
+    }
+
+    @Test
+    fun `per-phone SIM filter hides disabled slots, preserves unknown slot and 3CX, and maps custom companies`() {
+        // Default both enabled
+        assertTrue(DeviceCallLogReader.isSimSlotEnabled(0, sim1Enabled = true, sim2Enabled = true))
+        assertTrue(DeviceCallLogReader.isSimSlotEnabled(1, sim1Enabled = true, sim2Enabled = true))
+        assertTrue(DeviceCallLogReader.isSimSlotEnabled(-1, sim1Enabled = true, sim2Enabled = true))
+
+        // SIM 2 turned OFF -> hides slot 1, keeps slot 0 and unknown slot -1
+        assertTrue(DeviceCallLogReader.isSimSlotEnabled(0, sim1Enabled = true, sim2Enabled = false))
+        assertFalse(DeviceCallLogReader.isSimSlotEnabled(1, sim1Enabled = true, sim2Enabled = false))
+        assertTrue(DeviceCallLogReader.isSimSlotEnabled(-1, sim1Enabled = true, sim2Enabled = false))
+
+        // SIM 1 turned OFF -> hides slot 0, keeps slot 1 and unknown slot -1
+        assertFalse(DeviceCallLogReader.isSimSlotEnabled(0, sim1Enabled = false, sim2Enabled = true))
+        assertTrue(DeviceCallLogReader.isSimSlotEnabled(1, sim1Enabled = false, sim2Enabled = true))
+
+        // Custom per-phone company mapping normalizes display names to codes and keeps 3CX intact
+        assertEquals(
+            "RNLMLV",
+            DeviceCallLogReader.simCompanyHintForSlot(
+                simSlot = 0,
+                sim1Company = "Ran Lanka - Mount Lavinia (RNLMLV)",
+                sim2Company = "Gold Brothers (GB)"
+            )
+        )
+        assertEquals(
+            "GB",
+            DeviceCallLogReader.simCompanyHintForSlot(
+                simSlot = 1,
+                sim1Company = "Ran Lanka - Mount Lavinia (RNLMLV)",
+                sim2Company = "Gold Brothers (GB)"
+            )
+        )
+        assertEquals(
+            "3CX",
+            DeviceCallLogReader.simCompanyHintForSlot(
+                simSlot = 0,
+                callSource = "3CX",
+                sim1Company = "C4G",
+                sim2Company = "RNLNWL"
+            )
+        )
+        assertEquals(
+            "",
+            DeviceCallLogReader.simCompanyHintForSlot(simSlot = -1, sim1Company = "CMG", sim2Company = "JE")
+        )
+
+        // All 7 canonical companies resolve cleanly from SIM hint code or full display name
+        val all = CrmWebSettings.DEFAULT_COMPANIES
+        for (expected in all) {
+            val code = FormatUtils.extractCompanyCode(expected)
+            assertEquals(expected, FormatUtils.resolveCompanyForSimHint(all, code))
+            assertEquals(expected, FormatUtils.resolveCompanyForSimHint(all, expected))
+        }
     }
 }

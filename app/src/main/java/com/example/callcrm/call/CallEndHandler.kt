@@ -82,11 +82,16 @@ object CallEndHandler {
 
             val suggestedCache = prefs.getCallerIdCache()
             val crmRecords = app.repository.sharedState.value.records
+            val appSettings = prefs.getSettings()
 
             val rawLatest = DeviceCallLogReader.readLatestCall(
                 context = context,
                 crmRecords = crmRecords,
-                suggestedCallerNames = suggestedCache
+                suggestedCallerNames = suggestedCache,
+                sim1Enabled = appSettings.sim1Enabled,
+                sim2Enabled = appSettings.sim2Enabled,
+                sim1Company = appSettings.sim1Company,
+                sim2Company = appSettings.sim2Company
             )
             var latestCall = if (rawLatest != null) {
                 rawLatest
@@ -144,6 +149,18 @@ object CallEndHandler {
             val dedupKey = "${latestCall.callLogId}|${latestCall.phone}|${latestCall.callDate}|${latestCall.time}"
             val lastKey = prefs.getLastHandledCallKey()
             if (dedupKey == lastKey && dedupKey.isNotBlank()) {
+                return@withLock
+            }
+            if (latestCall.callSource.isBlank() &&
+                !DeviceCallLogReader.isSimSlotEnabled(
+                    latestCall.simSlot,
+                    appSettings.sim1Enabled,
+                    appSettings.sim2Enabled
+                )
+            ) {
+                prefs.setLastHandledCallKey(dedupKey)
+                lastEmittedPhoneKey = resolvedPhoneKey
+                lastEmittedAtMillis = nowMillis
                 return@withLock
             }
             prefs.setLastHandledCallKey(dedupKey)

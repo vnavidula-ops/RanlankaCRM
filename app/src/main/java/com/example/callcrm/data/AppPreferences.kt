@@ -65,6 +65,10 @@ class AppPreferences(private val context: Context) {
         val ACCOUNT_DISPLAY_NAME = stringPreferencesKey("account_display_name")
         val ACCOUNT_ID_TOKEN = stringPreferencesKey("account_id_token")
         val ACCOUNT_REFRESH_TOKEN = stringPreferencesKey("account_refresh_token")
+        val SIM1_ENABLED = booleanPreferencesKey("sim1_enabled")
+        val SIM2_ENABLED = booleanPreferencesKey("sim2_enabled")
+        val SIM1_COMPANY = stringPreferencesKey("sim1_company")
+        val SIM2_COMPANY = stringPreferencesKey("sim2_company")
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.callCrmDataStore.data.map { prefs ->
@@ -84,7 +88,11 @@ class AppPreferences(private val context: Context) {
             showAllCallLogs = prefs[Keys.SHOW_ALL_CALL_LOGS] ?: false,
             memberNumbers = decodeMembers(prefs[Keys.MEMBER_NUMBERS_JSON] ?: ""),
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-            githubRepo = prefs[Keys.GITHUB_REPO] ?: AppSettingsState.DEFAULT_GITHUB_REPO
+            githubRepo = prefs[Keys.GITHUB_REPO] ?: AppSettingsState.DEFAULT_GITHUB_REPO,
+            sim1Enabled = prefs[Keys.SIM1_ENABLED] ?: true,
+            sim2Enabled = prefs[Keys.SIM2_ENABLED] ?: true,
+            sim1Company = prefs[Keys.SIM1_COMPANY] ?: AppSettingsState.DEFAULT_SIM1_COMPANY,
+            sim2Company = prefs[Keys.SIM2_COMPANY] ?: AppSettingsState.DEFAULT_SIM2_COMPANY
         )
     }
 
@@ -195,7 +203,11 @@ class AppPreferences(private val context: Context) {
                 showAllCallLogs = prefs[Keys.SHOW_ALL_CALL_LOGS] ?: false,
                 memberNumbers = decodeMembers(prefs[Keys.MEMBER_NUMBERS_JSON] ?: ""),
                 autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
-                githubRepo = prefs[Keys.GITHUB_REPO] ?: AppSettingsState.DEFAULT_GITHUB_REPO
+                githubRepo = prefs[Keys.GITHUB_REPO] ?: AppSettingsState.DEFAULT_GITHUB_REPO,
+                sim1Enabled = prefs[Keys.SIM1_ENABLED] ?: true,
+                sim2Enabled = prefs[Keys.SIM2_ENABLED] ?: true,
+                sim1Company = prefs[Keys.SIM1_COMPANY] ?: AppSettingsState.DEFAULT_SIM1_COMPANY,
+                sim2Company = prefs[Keys.SIM2_COMPANY] ?: AppSettingsState.DEFAULT_SIM2_COMPANY
             )
             val updated = transform(current)
             prefs[Keys.PROJECT_ID] = updated.projectId
@@ -212,6 +224,10 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.MEMBER_NUMBERS_JSON] = encodeMembers(updated.memberNumbers)
             prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
             prefs[Keys.GITHUB_REPO] = updated.githubRepo
+            prefs[Keys.SIM1_ENABLED] = updated.sim1Enabled
+            prefs[Keys.SIM2_ENABLED] = updated.sim2Enabled
+            prefs[Keys.SIM1_COMPANY] = updated.sim1Company
+            prefs[Keys.SIM2_COMPANY] = updated.sim2Company
         }
     }
 

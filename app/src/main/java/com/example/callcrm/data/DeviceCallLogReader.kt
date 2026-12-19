@@ -9,6 +9,7 @@ import android.provider.CallLog
 import android.provider.ContactsContract
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.model.CallAttempt
 import com.example.callcrm.model.CapturedCall
 import com.example.callcrm.model.CrmRecord
@@ -126,6 +127,28 @@ object DeviceCallLogReader {
     }
 
     @SuppressLint("MissingPermission")
+    fun getActiveSimLabels(context: Context): Map<Int, String> {
+        if (!hasPhoneStatePermission(context)) return emptyMap()
+        return runCatching {
+            val subMgr = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                ?: return@runCatching emptyMap()
+            val list = subMgr.activeSubscriptionInfoList ?: return@runCatching emptyMap()
+            val labels = linkedMapOf<Int, String>()
+            list.forEach { info ->
+                val slot = info.simSlotIndex
+                if (slot >= 0) {
+                    val label = info.displayName?.toString()?.trim().orEmpty()
+                        .ifBlank { info.carrierName?.toString()?.trim().orEmpty() }
+                    if (label.isNotBlank()) {
+                        labels[slot] = label
+                    }
+                }
+            }
+            labels
+        }.getOrDefault(emptyMap())
+    }
+
+    @SuppressLint("MissingPermission")
     private fun buildAccountIdToSimSlotMap(context: Context): Map<String, Int> {
         if (!hasPhoneStatePermission(context)) return emptyMap()
         return runCatching {
@@ -186,19 +209,42 @@ object DeviceCallLogReader {
         }
     }
 
-    fun simCompanyHintForSlot(simSlot: Int, callSource: String = ""): String {
-        if (callSource.equals("3CX", ignoreCase = true)) return "3CX"
+    fun isSimSlotEnabled(
+        simSlot: Int,
+        sim1Enabled: Boolean = true,
+        sim2Enabled: Boolean = true
+    ): Boolean {
         return when (simSlot) {
-            0 -> "CMG"
-            1 -> "JE"
-            else -> ""
+            0 -> sim1Enabled
+            1 -> sim2Enabled
+            else -> true
         }
+    }
+
+    fun simCompanyHintForSlot(
+        simSlot: Int,
+        callSource: String = "",
+        sim1Company: String = AppSettingsState.DEFAULT_SIM1_COMPANY,
+        sim2Company: String = AppSettingsState.DEFAULT_SIM2_COMPANY
+    ): String {
+        if (callSource.equals("3CX", ignoreCase = true)) return "3CX"
+        val raw = when (simSlot) {
+            0 -> sim1Company
+            1 -> sim2Company
+            else -> return ""
+        }.trim()
+        if (raw.isEmpty()) return ""
+        return FormatUtils.extractCompanyCode(raw)
     }
 
     fun readLatestCall(
         context: Context,
         crmRecords: List<CrmRecord> = emptyList(),
-        suggestedCallerNames: Map<String, String> = emptyMap()
+        suggestedCallerNames: Map<String, String> = emptyMap(),
+        sim1Enabled: Boolean = true,
+        sim2Enabled: Boolean = true,
+        sim1Company: String = AppSettingsState.DEFAULT_SIM1_COMPANY,
+        sim2Company: String = AppSettingsState.DEFAULT_SIM2_COMPANY
     ): CapturedCall? {
         if (!hasCallLogPermission(context)) return null
         val today = FormatUtils.todayDate()
@@ -234,7 +280,7 @@ object DeviceCallLogReader {
 
                 val callSource = detectCallSource(phoneAccountComp, phoneAccountId, rawNumber)
                 val simSlot = if (callSource.isBlank()) resolveSimSlot(phoneAccountId, slotMap) else -1
-                val simHint = simCompanyHintForSlot(simSlot, callSource)
+                val simHint = simCompanyHintForSlot(simSlot, callSource, sim1Company, sim2Company)
                 val phoneKey = FormatUtils.normalizePhoneKey(number)
                 val callDate = FormatUtils.formatDateFromMillis(dateMillis)
 
@@ -271,6 +317,9 @@ object DeviceCallLogReader {
                             val rAccComp = cursor.getString(7).orEmpty()
                             val rSource = detectCallSource(rAccComp, rAccId, cursor.getString(1).orEmpty())
                             val rSlot = if (rSource.isBlank()) resolveSimSlot(rAccId, slotMap) else -1
+                            if (rSource.isBlank() && !isSimSlotEnabled(rSlot, sim1Enabled, sim2Enabled)) {
+                                continue
+                            }
                             todayAttempts.add(
                                 CallAttempt(
                                     id = rId,
@@ -281,7 +330,7 @@ object DeviceCallLogReader {
                                     callDate = rCallDate,
                                     time = FormatUtils.formatTimeFromMillis(rDateMillis),
                                     simSlot = rSlot,
-                                    simCompanyHint = simCompanyHintForSlot(rSlot, rSource),
+                                    simCompanyHint = simCompanyHintForSlot(rSlot, rSource, sim1Company, sim2Company),
                                     callSource = rSource
                                 )
                             )
@@ -356,6 +405,10 @@ object DeviceCallLogReader {
         suggestedCallerNames: Map<String, String> = emptyMap(),
         voipCalls: List<VoipCallLogEntry> = emptyList(),
         pendingRecordIds: Set<String> = emptySet(),
+        sim1Enabled: Boolean = true,
+        sim2Enabled: Boolean = true,
+        sim1Company: String = AppSettingsState.DEFAULT_SIM1_COMPANY,
+        sim2Company: String = AppSettingsState.DEFAULT_SIM2_COMPANY,
         limit: Int = 250
     ): List<DeviceCallLogEntry> {
         val hasLogPerm = hasCallLogPermission(context)
@@ -438,7 +491,10 @@ object DeviceCallLogReader {
 
                         val callSource = detectCallSource(phoneAccountComp, phoneAccountId, rawNumber)
                         val simSlot = if (callSource.isBlank()) resolveSimSlot(phoneAccountId, slotMap) else -1
-                        val simHint = simCompanyHintForSlot(simSlot, callSource)
+                        if (callSource.isBlank() && !isSimSlotEnabled(simSlot, sim1Enabled, sim2Enabled)) {
+                            continue
+                        }
+                        val simHint = simCompanyHintForSlot(simSlot, callSource, sim1Company, sim2Company)
 
                         rawRows.add(
                             RawCallRow(

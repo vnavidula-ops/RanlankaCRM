@@ -388,12 +388,18 @@ data class AppSettingsState(
     val showAllCallLogs: Boolean = false,
     val memberNumbers: List<MemberNumber> = emptyList(),
     val autoCheckUpdates: Boolean = true,
-    val githubRepo: String = DEFAULT_GITHUB_REPO
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
+    val sim1Enabled: Boolean = true,
+    val sim2Enabled: Boolean = true,
+    val sim1Company: String = DEFAULT_SIM1_COMPANY,
+    val sim2Company: String = DEFAULT_SIM2_COMPANY
 ) {
     companion object {
         const val DEFAULT_PROJECT_ID = "call-and-visit-crm"
         const val DEFAULT_API_KEY = "AIzaSyCquC3ea0EasrjjrxxCKtmSDP7Gbj9r-Kk"
         const val DEFAULT_GITHUB_REPO = "vnavidula-ops/RanlankaCRM"
+        const val DEFAULT_SIM1_COMPANY = "CMG"
+        const val DEFAULT_SIM2_COMPANY = "JE"
     }
 }
 

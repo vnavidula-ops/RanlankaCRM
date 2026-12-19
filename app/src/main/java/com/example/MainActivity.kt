@@ -268,6 +268,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             onBack = { viewModel.closeSettings() },
             onViewAllCallLogs = { viewModel.setShowAllCallLogs(showAll = true, navigateToCalls = true) },
             onToggleShowAllCallLogs = { viewModel.setShowAllCallLogs(showAll = it) },
+            onUpdateSimSettings = { slot, enabled, company -> viewModel.updateSimSettings(slot, enabled, company) },
             onAddMemberNumber = { name, phone -> viewModel.addMemberNumber(name, phone) },
             onRemoveMemberNumber = { phone -> viewModel.removeMemberNumber(phone) },
             onSaveConnection = { projectId, apiKey ->

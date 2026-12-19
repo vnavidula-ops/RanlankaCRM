@@ -179,7 +179,11 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     showAll = cfg.showAllCallLogs,
                     members = cfg.memberNumbers,
                     suggested = suggested,
-                    voips = voips
+                    voips = voips,
+                    sim1Enabled = cfg.sim1Enabled,
+                    sim2Enabled = cfg.sim2Enabled,
+                    sim1Company = cfg.sim1Company,
+                    sim2Company = cfg.sim2Company
                 )
             }.collect { input ->
                 refreshDeviceCallLog(
@@ -188,7 +192,11 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     showAllLogs = input.showAll,
                     memberNumbers = input.members,
                     suggestedCallerNames = input.suggested,
-                    voipEntries = input.voips
+                    voipEntries = input.voips,
+                    sim1Enabled = input.sim1Enabled,
+                    sim2Enabled = input.sim2Enabled,
+                    sim1Company = input.sim1Company,
+                    sim2Company = input.sim2Company
                 )
             }
         }
@@ -225,7 +233,11 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 showAllLogs = cfg.showAllCallLogs,
                 memberNumbers = cfg.memberNumbers,
                 suggestedCallerNames = callerIdCache.value,
-                voipEntries = voipCalls.value
+                voipEntries = voipCalls.value,
+                sim1Enabled = cfg.sim1Enabled,
+                sim2Enabled = cfg.sim2Enabled,
+                sim1Company = cfg.sim1Company,
+                sim2Company = cfg.sim2Company
             )
             if (cfg.autoSyncEnabled) {
                 repository.syncNow()
@@ -290,7 +302,11 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 showAllLogs = cfg.showAllCallLogs,
                 memberNumbers = cfg.memberNumbers,
                 suggestedCallerNames = callerIdCache.value,
-                voipEntries = voipCalls.value
+                voipEntries = voipCalls.value,
+                sim1Enabled = cfg.sim1Enabled,
+                sim2Enabled = cfg.sim2Enabled,
+                sim1Company = cfg.sim1Company,
+                sim2Company = cfg.sim2Company
             )
             _isRefreshing.value = false
             if (showToast) {
@@ -310,7 +326,11 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         showAllLogs: Boolean = settings.value.showAllCallLogs,
         memberNumbers: List<MemberNumber> = settings.value.memberNumbers,
         suggestedCallerNames: Map<String, String> = callerIdCache.value,
-        voipEntries: List<VoipCallLogEntry> = voipCalls.value
+        voipEntries: List<VoipCallLogEntry> = voipCalls.value,
+        sim1Enabled: Boolean = settings.value.sim1Enabled,
+        sim2Enabled: Boolean = settings.value.sim2Enabled,
+        sim1Company: String = settings.value.sim1Company,
+        sim2Company: String = settings.value.sim2Company
     ) {
         viewModelScope.launch {
             val entries = withContext(Dispatchers.IO) {
@@ -321,7 +341,11 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     memberNumbers = memberNumbers,
                     suggestedCallerNames = suggestedCallerNames,
                     voipCalls = voipEntries,
-                    pendingRecordIds = pendingRecordIds
+                    pendingRecordIds = pendingRecordIds,
+                    sim1Enabled = sim1Enabled,
+                    sim2Enabled = sim2Enabled,
+                    sim1Company = sim1Company,
+                    sim2Company = sim2Company
                 )
             }
             _recentCalls.value = entries
@@ -1083,6 +1107,36 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateSimSettings(
+        slot: Int,
+        enabled: Boolean? = null,
+        company: String? = null
+    ) {
+        val code = company?.trim()?.takeIf { it.isNotEmpty() }?.let { FormatUtils.extractCompanyCode(it) }
+        viewModelScope.launch {
+            repository.updateSettings { current ->
+                when (slot) {
+                    1 -> current.copy(
+                        sim1Enabled = enabled ?: current.sim1Enabled,
+                        sim1Company = code ?: current.sim1Company
+                    )
+                    2 -> current.copy(
+                        sim2Enabled = enabled ?: current.sim2Enabled,
+                        sim2Company = code ?: current.sim2Company
+                    )
+                    else -> current
+                }
+            }
+            val msg = when {
+                enabled == false -> "SIM $slot calls hidden on this phone"
+                enabled == true -> "SIM $slot enabled for CRM calls"
+                code != null -> "SIM $slot set to $code on this phone"
+                else -> "SIM settings saved"
+            }
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
     fun setCallMonitorEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.updateSettings { it.copy(callMonitorEnabled = enabled) }
@@ -1643,6 +1697,10 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         val showAll: Boolean,
         val members: List<MemberNumber>,
         val suggested: Map<String, String>,
-        val voips: List<VoipCallLogEntry>
+        val voips: List<VoipCallLogEntry>,
+        val sim1Enabled: Boolean,
+        val sim2Enabled: Boolean,
+        val sim1Company: String,
+        val sim2Company: String
     )
 }

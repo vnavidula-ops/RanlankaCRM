@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -78,15 +79,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.callcrm.call.CallerIdNotificationListener
+import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.model.AuthSessionState
 import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmUserAccount
 import com.example.callcrm.model.CrmUserRole
+import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.components.AdminCompanyAndRoleConfigCard
 import com.example.callcrm.ui.components.AdminPasswordManagementCard
 import com.example.callcrm.ui.components.AdminTeamAccountsCard
+import com.example.callcrm.ui.components.DropdownSelector
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
@@ -140,6 +144,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onViewAllCallLogs: () -> Unit,
     onToggleShowAllCallLogs: (Boolean) -> Unit,
+    onUpdateSimSettings: (slot: Int, enabled: Boolean?, company: String?) -> Unit = { _, _, _ -> },
     onAddMemberNumber: (name: String, phone: String) -> Unit,
     onRemoveMemberNumber: (phone: String) -> Unit,
     onSaveConnection: (String, String) -> Unit,
@@ -174,11 +179,20 @@ fun SettingsScreen(
     var hasCallerIdNotifAccess by remember {
         mutableStateOf(CallerIdNotificationListener.isNotificationAccessEnabled(context))
     }
+    var activeSimLabels by remember {
+        mutableStateOf(DeviceCallLogReader.getActiveSimLabels(context))
+    }
+    val simCompanyOptions = remember(accessControl, authSession) {
+        val roleCompanies = accessControl.companiesForSession(authSession)
+        val rawList = if (roleCompanies.isNotEmpty()) roleCompanies else CrmWebSettings.DEFAULT_COMPANIES
+        FormatUtils.normalizeRanLankaCompanyList(rawList, fallbackToDefaults = true)
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasCallerIdNotifAccess = CallerIdNotificationListener.isNotificationAccessEnabled(context)
+                activeSimLabels = DeviceCallLogReader.getActiveSimLabels(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -310,6 +324,14 @@ fun SettingsScreen(
                     onSaveConfig = onSaveAccessControlConfig
                 )
             }
+
+            // Visible to ALL roles (Staff, Manager, Boss, Admin) — saved locally on this phone only
+            SimSetupCard(
+                settings = settings,
+                simLabels = activeSimLabels,
+                companyOptions = simCompanyOptions,
+                onUpdateSimSettings = onUpdateSimSettings
+            )
 
             // 1. Call Log Settings: "All Call Log" + "Add Member Number" directly below it
             SettingsCard(title = "📲 Call Log Settings") {
@@ -838,3 +860,147 @@ private fun SettingsToggleRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+@Composable
+private fun SimSetupCard(
+    settings: AppSettingsState,
+    simLabels: Map<Int, String>,
+    companyOptions: List<String>,
+    onUpdateSimSettings: (slot: Int, enabled: Boolean?, company: String?) -> Unit
+) {
+    SettingsCard(title = "📶 SIM 1 & SIM 2 Setup") {
+        Text(
+            text = "Saved on this phone only. Turn off a SIM if you don't use it for work so its calls stay hidden.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        SimSlotRow(
+            slotNumber = 1,
+            carrierLabel = simLabels[0].orEmpty(),
+            enabled = settings.sim1Enabled,
+            selectedCompanyCode = settings.sim1Company,
+            companyOptions = companyOptions,
+            onToggleEnabled = { onUpdateSimSettings(1, it, null) },
+            onSelectCompany = { onUpdateSimSettings(1, null, it) }
+        )
+
+        SimSlotRow(
+            slotNumber = 2,
+            carrierLabel = simLabels[1].orEmpty(),
+            enabled = settings.sim2Enabled,
+            selectedCompanyCode = settings.sim2Company,
+            companyOptions = companyOptions,
+            onToggleEnabled = { onUpdateSimSettings(2, it, null) },
+            onSelectCompany = { onUpdateSimSettings(2, null, it) }
+        )
+
+        if (!settings.sim1Enabled && !settings.sim2Enabled) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = StatusAmber.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Both SIMs are off — only 3CX / WhatsApp calls will show.",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = StatusAmber,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimSlotRow(
+    slotNumber: Int,
+    carrierLabel: String,
+    enabled: Boolean,
+    selectedCompanyCode: String,
+    companyOptions: List<String>,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectCompany: (String) -> Unit
+) {
+    val resolvedDisplay = remember(companyOptions, selectedCompanyCode) {
+        if (selectedCompanyCode.isBlank()) companyOptions.firstOrNull().orEmpty()
+        else FormatUtils.resolveCompanyForSimHint(companyOptions, selectedCompanyCode)
+    }
+    val heading = if (carrierLabel.isNotBlank()) "SIM $slotNumber • $carrierLabel" else "SIM $slotNumber"
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (enabled) {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SimCard,
+                        contentDescription = heading,
+                        tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = heading,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (enabled) {
+                                "Company: ${FormatUtils.extractCompanyCode(resolvedDisplay)}"
+                            } else {
+                                "Calls on SIM $slotNumber are hidden from Call Log & popups"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggleEnabled,
+                    modifier = Modifier.testTag("settings_sim${slotNumber}_switch")
+                )
+            }
+
+            if (enabled && companyOptions.isNotEmpty()) {
+                DropdownSelector(
+                    label = "SIM $slotNumber Company",
+                    selected = resolvedDisplay,
+                    options = companyOptions,
+                    onSelect = onSelectCompany,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_sim${slotNumber}_company")
+                )
+            }
+        }
+    }
+}
+
