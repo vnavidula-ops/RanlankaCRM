@@ -325,4 +325,115 @@ object NotificationHelper {
             NotificationManagerCompat.from(context).notify(NOTIF_ID_EVENING_SUMMARY, notification)
         }
     }
+
+    fun showDailySlotSummaryNotification(
+        context: Context,
+        slotLabel: String,
+        dueRecords: List<CrmRecord>
+    ) {
+        if (!hasNotificationPermission(context) || dueRecords.isEmpty()) return
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, "today")
+        }
+        val openPi = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_MORNING_SUMMARY + 50,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val nextCustomer = dueRecords.firstOrNull { it.phone.isNotBlank() }
+        val snoozeIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_SNOOZE_30M_SLOT
+            putExtra(NotificationActionReceiver.EXTRA_NOTIF_ID, NOTIF_ID_MORNING_SUMMARY)
+            putExtra(NotificationActionReceiver.EXTRA_SLOT_LABEL, slotLabel)
+        }
+        val snoozePi = PendingIntent.getBroadcast(
+            context,
+            NOTIF_ID_MORNING_SUMMARY + 51,
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val count = dueRecords.size
+        val summaryLines = dueRecords.take(6).joinToString("\n") { rec ->
+            val name = rec.customerName.ifBlank { rec.phone.ifBlank { "Customer" } }
+            val comp = rec.company.ifBlank { rec.showroom }
+            if (comp.isNotBlank()) "• $name ($comp)" else "• $name"
+        } + if (count > 6) "\n+ ${count - 6} more due" else ""
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_FOLLOWUP_REMINDERS)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("$slotLabel Follow-Ups • $count due")
+            .setContentText(
+                if (count == 1) "1 customer waiting for follow-up" else "$count customers waiting for follow-up"
+            )
+            .setStyle(NotificationCompat.BigTextStyle().bigText(summaryLines))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openPi)
+            .addAction(0, "Open Follow-Ups", openPi)
+
+        if (nextCustomer != null) {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${nextCustomer.phone}")).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val dialPi = PendingIntent.getActivity(
+                context,
+                NOTIF_ID_MORNING_SUMMARY + 52,
+                dialIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Call next", dialPi)
+        }
+        builder.addAction(0, "Snooze 30 min", snoozePi)
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_MORNING_SUMMARY, builder.build())
+        }
+    }
+
+    fun showUnlabelledCallNotification(context: Context, call: CapturedCall) {
+        if (!hasNotificationPermission(context)) return
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_CALL_CAPTURE, true)
+            putExtra(EXTRA_CALL_LOG_ID, call.callLogId)
+            putExtra(EXTRA_CALL_NAME, call.customerName)
+            putExtra(EXTRA_CALL_PHONE, call.phone)
+            putExtra(EXTRA_CALL_DIRECTION, call.direction)
+            putExtra(EXTRA_CALL_DATE, call.callDate)
+            putExtra(EXTRA_CALL_TIME, call.time)
+            putExtra(EXTRA_CALL_DURATION, call.callDuration)
+            putExtra(EXTRA_CALL_SOURCE, call.source)
+            putExtra(EXTRA_CALL_SIM_SLOT, call.simSlot)
+            putExtra(EXTRA_CALL_SIM_HINT, call.simCompanyHint)
+            putExtra(EXTRA_CALL_NAME_SOURCE, call.nameSource)
+            putExtra(EXTRA_CALL_SOURCE_TYPE, call.callSource)
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_CALL_ENDED + 5,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val label = call.customerName.ifBlank { call.phone.ifBlank { "Recent call" } }
+        val notification = NotificationCompat.Builder(context, CHANNEL_CALL_ENTRY)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("Saved as Unlabelled")
+            .setContentText("$label is under 'Needs details' on Today.")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .addAction(0, "Complete details", pi)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_CALL_ENDED + 5, notification)
+        }
+    }
 }

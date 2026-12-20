@@ -89,16 +89,25 @@ import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.model.AuthSessionState
 import com.example.callcrm.model.CrmAccessControlConfig
+import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmUserAccount
 import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.CrmWebSettings
+import com.example.callcrm.model.LeadSourceItem
+import com.example.callcrm.model.ReminderSlot
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.components.AdminCompanyAndRoleConfigCard
 import com.example.callcrm.ui.components.AdminPasswordManagementCard
 import com.example.callcrm.ui.components.AdminTeamAccountsCard
+import com.example.callcrm.ui.components.CallRecordingsSafCard
+import com.example.callcrm.ui.components.DailyReminderSlotsCard
 import com.example.callcrm.ui.components.DropdownSelector
 import com.example.callcrm.ui.components.GoldBorderCard
+import com.example.callcrm.ui.components.LeadSourcesEditorCard
+import com.example.callcrm.ui.components.OverlayAndAutostartCard
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
+import com.example.callcrm.ui.components.TargetsAndMergeCard
+import com.example.callcrm.util.DuplicateGroup
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
@@ -176,7 +185,17 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit = {},
     onDownloadUpdate: (GitHubReleaseInfo) -> Unit = {},
     onInstallReadyApk: (GitHubReleaseInfo, String) -> Unit = { _, _ -> },
-    onOpenSignatureMismatchGuide: () -> Unit = {}
+    onOpenSignatureMismatchGuide: () -> Unit = {},
+    allRecords: List<CrmRecord> = emptyList(),
+    onUpdateReminderSlots: (List<ReminderSlot>) -> Unit = {},
+    onToggleReminderIncludeOverdue: (Boolean) -> Unit = {},
+    onToggleReminderSkipSundays: (Boolean) -> Unit = {},
+    onToggleOverlayPopup: (Boolean) -> Unit = {},
+    onSetRecordingsFolderUri: (String) -> Unit = {},
+    onAcceptRecordingNotice: () -> Unit = {},
+    onSaveLeadSources: (List<LeadSourceItem>) -> Unit = {},
+    onSaveTargets: (Double, Double) -> Unit = { _, _ -> },
+    onMergeDuplicates: (List<DuplicateGroup>) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -610,39 +629,43 @@ fun SettingsScreen(
                 )
             }
 
-            // Follow-Up Reminders
-            SettingsCard(title = "🔔 Follow-Up Reminders") {
-                SettingsToggleRow(
-                    title = "Enable Follow-Up Reminders",
-                    subtitle = "9 AM summary, callback actions, 6 PM tomorrow preview",
-                    checked = settings.remindersEnabled,
-                    onCheckedChange = onToggleReminders
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Morning Reminder Time", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = "Daily summary & callbacks at %02d:%02d".format(
-                                settings.morningReminderHour,
-                                settings.morningReminderMinute
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { showTimePicker = true },
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.AccessTime, contentDescription = null)
-                        Text("  Change")
-                    }
-                }
-            }
+            // Daily Follow-Up Reminders (3 customizable Asia/Colombo slots: 09:00, 13:00, 14:00)
+            DailyReminderSlotsCard(
+                settings = settings,
+                onToggleReminders = onToggleReminders,
+                onUpdateSlots = onUpdateReminderSlots,
+                onToggleIncludeOverdue = onToggleReminderIncludeOverdue,
+                onToggleSkipSundays = onToggleReminderSkipSundays
+            )
+
+            // Incoming Call Floating Overlay & OEM Autostart
+            OverlayAndAutostartCard(
+                overlayEnabled = settings.overlayPopupEnabled,
+                onToggleOverlay = onToggleOverlayPopup
+            )
+
+            // Phone's Own Call Recordings Folder (SAF)
+            CallRecordingsSafCard(
+                folderUri = settings.recordingsFolderUri,
+                noticeAccepted = settings.recordingNoticeAccepted,
+                onFolderPicked = onSetRecordingsFolderUri,
+                onAcceptNotice = onAcceptRecordingNotice
+            )
+
+            // Editable "How Did You Find Us?" Lead Source Chips
+            LeadSourcesEditorCard(
+                leadSources = settings.leadSources,
+                onSaveLeadSources = onSaveLeadSources
+            )
+
+            // Sales Targets & Duplicate Customer Merge Tool
+            TargetsAndMergeCard(
+                dailyTargetLkr = settings.dailyTargetLkr,
+                monthlyTargetLkr = settings.monthlyTargetLkr,
+                allRecords = allRecords,
+                onSaveTargets = onSaveTargets,
+                onMergeDuplicates = onMergeDuplicates
+            )
 
             // Appearance
             SettingsCard(title = "🎨 Appearance") {

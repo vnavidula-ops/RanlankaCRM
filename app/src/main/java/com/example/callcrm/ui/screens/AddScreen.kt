@@ -81,7 +81,13 @@ import com.example.callcrm.ui.motion.rememberReduceMotion
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.model.LeadSourceItem
+import com.example.callcrm.ui.components.ExistingCustomerCheckBanner
+import com.example.callcrm.ui.components.LeadSourceChipPicker
 import com.example.callcrm.ui.theme.MaroonPrimary
+import com.example.callcrm.util.CustomerIntelligence
+import com.example.callcrm.util.CustomerMetaKeys
+import com.example.callcrm.util.DefaultLeadSources
 import com.example.callcrm.util.FormatUtils
 import kotlinx.coroutines.delay
 
@@ -93,6 +99,7 @@ fun AddScreen(
     customFieldsConfig: List<CustomFieldConfig>,
     accessControl: CrmAccessControlConfig = CrmAccessControlConfig(),
     authSession: AuthSessionState = AuthSessionState(),
+    leadSources: List<LeadSourceItem> = DefaultLeadSources.defaultItems,
     selectedMode: Int = 0,
     onSelectMode: (Int) -> Unit = {},
     photoState: PhotoClosedUiState = PhotoClosedUiState(),
@@ -221,6 +228,7 @@ fun AddScreen(
                     pendingRecordIds = pendingRecordIds,
                     webSettings = webSettings,
                     customFieldsConfig = customFieldsConfig,
+                    leadSources = leadSources,
                     onSaveCall = onSaveCall
                 )
                 1 -> DirectWalkInForm(
@@ -256,6 +264,7 @@ private fun ManualCallForm(
     pendingRecordIds: Set<String> = emptySet(),
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
+    leadSources: List<LeadSourceItem> = DefaultLeadSources.defaultItems,
     onSaveCall: (
         customerName: String,
         phone: String,
@@ -300,10 +309,21 @@ private fun ManualCallForm(
     var callDuration by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var detailsShared by remember { mutableStateOf(false) }
+    var leadSource by remember { mutableStateOf("") }
+    var leadSourceOther by remember { mutableStateOf("") }
+    var referredBy by remember { mutableStateOf("") }
     val customValues = remember { mutableStateMapOf<String, String>() }
     var phoneError by remember { mutableStateOf<String?>(null) }
     var phoneShakeKey by remember { mutableIntStateOf(0) }
     var saveBtnState by remember { mutableStateOf(PrimaryButtonState.IDLE) }
+
+    val existingProfile = remember(phone, records) {
+        if (phone.count { it.isDigit() } >= 9) CustomerIntelligence.findProfileByPhone(phone, records)
+        else null
+    }
+    val knownLeadSource = existingProfile?.firstSource
+        ?.takeIf { it.isNotBlank() && !it.equals(DefaultLeadSources.UNKNOWN, true) }
+        .orEmpty()
 
     LaunchedEffect(saveBtnState) {
         if (saveBtnState == PrimaryButtonState.SUCCESS) {
@@ -362,8 +382,37 @@ private fun ManualCallForm(
                     records = records,
                     pendingRecordIds = pendingRecordIds
                 )
+
+                ExistingCustomerCheckBanner(
+                    phone = phone,
+                    customerName = customerName,
+                    records = records,
+                    onAutoFillExisting = { profile ->
+                        if (profile.primaryName.isNotBlank()) customerName = profile.primaryName
+                        if (phone.isBlank() && profile.primaryPhone.isNotBlank()) phone = profile.primaryPhone
+                        if (leadSource.isBlank() &&
+                            profile.firstSource.isNotBlank() &&
+                            !profile.firstSource.equals(DefaultLeadSources.UNKNOWN, true)
+                        ) {
+                            leadSource = profile.firstSource
+                        }
+                    }
+                )
             }
         }
+
+        LeadSourceChipPicker(
+            selectedSource = leadSource,
+            knownSource = knownLeadSource,
+            otherText = leadSourceOther,
+            referredByText = referredBy,
+            leadSources = leadSources,
+            allRecords = records,
+            collapseWhenKnown = true,
+            onSelectSource = { leadSource = it },
+            onOtherTextChange = { leadSourceOther = it },
+            onReferredByChange = { referredBy = it }
+        )
 
         DropdownSelector(
             label = "Company Name",
@@ -582,6 +631,26 @@ private fun ManualCallForm(
                 } else {
                     finalCustomValues.remove("manualFollowUp")
                 }
+                val resolvedSource = leadSource.ifBlank { knownLeadSource }
+                if (resolvedSource.isNotBlank()) {
+                    finalCustomValues[CustomerMetaKeys.LEAD_SOURCE] = resolvedSource
+                    finalCustomValues[CustomerMetaKeys.LAST_LEAD_SOURCE] = resolvedSource
+                    if (knownLeadSource.isBlank()) {
+                        finalCustomValues[CustomerMetaKeys.FIRST_LEAD_SOURCE] = resolvedSource
+                    } else {
+                        finalCustomValues[CustomerMetaKeys.FIRST_LEAD_SOURCE] = knownLeadSource
+                    }
+                }
+                if (leadSourceOther.isNotBlank()) {
+                    finalCustomValues[CustomerMetaKeys.LEAD_SOURCE_OTHER] = leadSourceOther.trim()
+                }
+                if (referredBy.isNotBlank()) {
+                    finalCustomValues[CustomerMetaKeys.REFERRED_BY] = referredBy.trim()
+                }
+                val phoneKey = FormatUtils.normalizePhoneKey(phone)
+                if (phoneKey.length >= 9) {
+                    finalCustomValues[CustomerMetaKeys.CUSTOMER_KEY] = phoneKey
+                }
                 onSaveCall(
                     customerName,
                     phone,
@@ -608,6 +677,9 @@ private fun ManualCallForm(
                     callDuration = ""
                     note = ""
                     detailsShared = false
+                    leadSource = ""
+                    leadSourceOther = ""
+                    referredBy = ""
                     customValues.clear()
                 }
             },

@@ -1753,6 +1753,164 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         _slipPhotoViewer.value = SlipPhotoViewerState.Closed
     }
 
+    fun setReminderSlots(slots: List<com.example.callcrm.model.ReminderSlot>) {
+        viewModelScope.launch {
+            repository.preferences.updateSettings {
+                val first = slots.firstOrNull()
+                it.copy(
+                    reminderSlots = slots,
+                    morningReminderHour = first?.hour ?: it.morningReminderHour,
+                    morningReminderMinute = first?.minute ?: it.morningReminderMinute
+                )
+            }
+            val updated = repository.preferences.getSettings()
+            ReminderScheduler.scheduleAll(app, updated)
+            _snackbarEvents.tryEmit("Daily reminder times updated")
+        }
+    }
+
+    fun toggleReminderIncludeOverdue(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferences.updateSettings { it.copy(reminderIncludeOverdue = enabled) }
+        }
+    }
+
+    fun toggleReminderSkipSundays(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferences.updateSettings { it.copy(reminderSkipSundays = enabled) }
+            val updated = repository.preferences.getSettings()
+            ReminderScheduler.scheduleAll(app, updated)
+        }
+    }
+
+    fun saveLeadSources(sources: List<com.example.callcrm.model.LeadSourceItem>) {
+        viewModelScope.launch {
+            repository.preferences.updateSettings { it.copy(leadSources = sources) }
+            _snackbarEvents.tryEmit("Lead sources updated")
+        }
+    }
+
+    fun setRecordingsFolderUri(uri: String) {
+        viewModelScope.launch {
+            repository.preferences.updateSettings { it.copy(recordingsFolderUri = uri) }
+            _snackbarEvents.tryEmit(
+                if (uri.isNotBlank()) "Recordings folder linked" else "Recordings folder cleared"
+            )
+        }
+    }
+
+    fun acceptRecordingNotice() {
+        viewModelScope.launch {
+            repository.preferences.updateSettings { it.copy(recordingNoticeAccepted = true) }
+        }
+    }
+
+    fun toggleOverlayPopup(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferences.updateSettings { it.copy(overlayPopupEnabled = enabled) }
+        }
+    }
+
+    fun saveTargets(dailyLkr: Double, monthlyLkr: Double) {
+        viewModelScope.launch {
+            repository.preferences.updateSettings {
+                it.copy(
+                    dailyTargetLkr = dailyLkr.coerceAtLeast(0.0),
+                    monthlyTargetLkr = monthlyLkr.coerceAtLeast(0.0)
+                )
+            }
+            _snackbarEvents.tryEmit("Sales targets updated")
+        }
+    }
+
+    fun saveUnlabelledCall(capturedCall: CapturedCall) {
+        if (capturedCall.phone.isBlank() && capturedCall.customerName.isBlank()) return
+        viewModelScope.launch {
+            val today = capturedCall.callDate.ifBlank { FormatUtils.todayDate() }
+            val existing = CrmRepository.findSameDayDuplicateRecord(
+                records = sharedState.value.records,
+                phone = capturedCall.phone,
+                customerName = capturedCall.customerName,
+                callDate = today
+            )
+            if (existing != null) return@launch
+            val nowMs = System.currentTimeMillis()
+            val company = FormatUtils.resolveCompanyForSimHint(
+                sharedState.value.settings.companies,
+                capturedCall.simCompanyHint
+            )
+            val record = CrmRecord(
+                id = FormatUtils.generateRecordId(),
+                callDate = today,
+                time = capturedCall.time.ifBlank { FormatUtils.currentTimeHm() },
+                company = company,
+                customerName = FormatUtils.capitalizeWordsStart(capturedCall.customerName),
+                phone = capturedCall.phone,
+                callType = "Unlabelled",
+                status = "Unlabelled",
+                callDuration = capturedCall.callDuration.ifBlank { "0s" },
+                createdById = authSession.value.effectiveUid(),
+                createdByName = authSession.value.effectiveDisplayName,
+                source = capturedCall.source.ifBlank { "android" },
+                createdAtMs = nowMs,
+                customValues = mapOf(
+                    com.example.callcrm.util.CustomerMetaKeys.UNLABELLED to "true",
+                    com.example.callcrm.util.CustomerMetaKeys.CUSTOMER_KEY to FormatUtils.normalizePhoneKey(capturedCall.phone)
+                )
+            )
+            repository.addRecord(record)
+            com.example.callcrm.notifications.NotificationHelper.showUnlabelledCallNotification(
+                app,
+                capturedCall
+            )
+            _snackbarEvents.tryEmit("Saved as Unlabelled under 'Needs details'")
+        }
+    }
+
+    fun applyDuplicateMerge(
+        groups: List<com.example.callcrm.util.DuplicateGroup>,
+        onDone: (Int) -> Unit = {}
+    ) {
+        if (groups.isEmpty()) {
+            onDone(0)
+            return
+        }
+        viewModelScope.launch {
+            var mergedCount = 0
+            for (g in groups) {
+                val keepCv = g.keepRecord.customValues.toMutableMap()
+                if (g.altPhones.isNotEmpty()) {
+                    val existingAlts = com.example.callcrm.util.CustomerIntelligence.parseAltPhones(
+                        keepCv[com.example.callcrm.util.CustomerMetaKeys.ALT_PHONES]
+                    )
+                    keepCv[com.example.callcrm.util.CustomerMetaKeys.ALT_PHONES] =
+                        com.example.callcrm.util.CustomerIntelligence.formatAltPhones(existingAlts + g.altPhones)
+                }
+                if (g.combinedNotes.isNotBlank()) {
+                    keepCv[com.example.callcrm.util.CustomerMetaKeys.MERGED_NOTES] = g.combinedNotes
+                }
+                repository.updateRecordFields(
+                    recordId = g.keepRecord.id,
+                    overlayFields = emptyMap(),
+                    customValuesOverlay = keepCv
+                )
+                for (dup in g.duplicateRecords) {
+                    val dupCv = dup.customValues.toMutableMap().apply {
+                        put(com.example.callcrm.util.CustomerMetaKeys.MERGED_INTO, g.keepRecord.id)
+                    }
+                    repository.updateRecordFields(
+                        recordId = dup.id,
+                        overlayFields = emptyMap(),
+                        customValuesOverlay = dupCv
+                    )
+                    mergedCount++
+                }
+            }
+            _snackbarEvents.tryEmit("Merged $mergedCount duplicate record(s) safely")
+            onDone(mergedCount)
+        }
+    }
+
     private fun emitOutcomeSnackbar(outcome: SaveOutcome, customSyncMsg: String = "Saved & synced") {
         val msg = when (outcome) {
             SaveOutcome.SYNCED -> customSyncMsg

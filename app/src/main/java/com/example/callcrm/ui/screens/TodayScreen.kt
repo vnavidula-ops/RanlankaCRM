@@ -77,10 +77,12 @@ import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
+import com.example.callcrm.util.CustomerIntelligence
 import com.example.callcrm.util.FormatUtils
 
 private enum class TodayFilter(val label: String) {
     ALL("All Today & Due"),
+    NEEDS_DETAILS("Needs details"),
     FOLLOW_UPS("Follow-Ups"),
     PREVIOUS_DAYS("Previous Days"),
     CALLS_TODAY("Calls Today")
@@ -134,8 +136,10 @@ fun TodayScreen(
                 val isFollowUp = CrmRepository.needsFollowUp(rec, today)
                 val isPastDue = CrmRepository.isPreviousDayFollowUp(rec, today)
 
+                val isUnlabelled = CustomerIntelligence.isUnlabelled(rec)
                 when (filter) {
-                    TodayFilter.ALL -> isTodayCall || isFollowUp
+                    TodayFilter.ALL -> isTodayCall || isFollowUp || isUnlabelled
+                    TodayFilter.NEEDS_DETAILS -> isUnlabelled
                     TodayFilter.FOLLOW_UPS -> isFollowUp
                     TodayFilter.PREVIOUS_DAYS -> isPastDue
                     TodayFilter.CALLS_TODAY -> isTodayCall
@@ -150,6 +154,7 @@ fun TodayScreen(
             base.filter {
                 it.customerName.contains(q, ignoreCase = true) ||
                     it.phone.contains(q, ignoreCase = true) ||
+                    it.nic.contains(q, ignoreCase = true) ||
                     it.company.contains(q, ignoreCase = true) ||
                     it.location.contains(q, ignoreCase = true) ||
                     it.note.contains(q, ignoreCase = true)
@@ -158,12 +163,18 @@ fun TodayScreen(
 
         searched.sortedWith(
             compareBy<CrmRecord> { it.followUpDone }
+                .thenByDescending { CustomerIntelligence.isUnlabelled(it) }
                 .thenByDescending { CrmRepository.needsFollowUp(it, today) }
                 .thenByDescending { it.apptDate.ifBlank { it.callDate } }
                 .thenByDescending { it.time }
         )
     }
 
+    val needsDetailsCount = remember(records) {
+        records
+            .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            .count { CustomerIntelligence.isUnlabelled(it) }
+    }
     val followUpPendingCount = deduplicatedFollowUps.size
     val previousDayCount = remember(deduplicatedFollowUps, today) {
         deduplicatedFollowUps.count { CrmRepository.isPreviousDayFollowUp(it, today) }
@@ -242,10 +253,12 @@ fun TodayScreen(
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(TodayFilter.entries) { item ->
-                    val label = if (item == TodayFilter.PREVIOUS_DAYS && previousDayCount > 0) {
-                        "${item.label} ($previousDayCount)"
-                    } else {
-                        item.label
+                    val label = when {
+                        item == TodayFilter.PREVIOUS_DAYS && previousDayCount > 0 ->
+                            "${item.label} ($previousDayCount)"
+                        item == TodayFilter.NEEDS_DETAILS && needsDetailsCount > 0 ->
+                            "${item.label} ($needsDetailsCount)"
+                        else -> item.label
                     }
                     FilterChip(
                         selected = filter == item,

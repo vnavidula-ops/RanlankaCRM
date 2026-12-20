@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -13,10 +14,13 @@ import com.example.callcrm.model.AuthSessionState
 import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmUserRole
+import com.example.callcrm.model.LeadSourceItem
 import com.example.callcrm.model.MemberNumber
 import com.example.callcrm.model.PendingMutation
+import com.example.callcrm.model.ReminderSlot
 import com.example.callcrm.model.VoipCallLogEntry
 import com.example.callcrm.ui.theme.ThemeMode
+import com.example.callcrm.util.DefaultLeadSources
 import com.example.callcrm.util.FormatUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -70,6 +74,15 @@ class AppPreferences(private val context: Context) {
         val SIM1_COMPANY = stringPreferencesKey("sim1_company")
         val SIM2_COMPANY = stringPreferencesKey("sim2_company")
         val SHARE_BOSS_CALL_LOGS = booleanPreferencesKey("share_boss_call_logs")
+        val REMINDER_SLOTS_JSON = stringPreferencesKey("reminder_slots_json")
+        val REMINDER_INCLUDE_OVERDUE = booleanPreferencesKey("reminder_include_overdue")
+        val REMINDER_SKIP_SUNDAYS = booleanPreferencesKey("reminder_skip_sundays")
+        val LEAD_SOURCES_JSON = stringPreferencesKey("lead_sources_json")
+        val RECORDINGS_FOLDER_URI = stringPreferencesKey("recordings_folder_uri")
+        val RECORDING_NOTICE_ACCEPTED = booleanPreferencesKey("recording_notice_accepted")
+        val OVERLAY_POPUP_ENABLED = booleanPreferencesKey("overlay_popup_enabled")
+        val DAILY_TARGET_LKR = doublePreferencesKey("daily_target_lkr")
+        val MONTHLY_TARGET_LKR = doublePreferencesKey("monthly_target_lkr")
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.callCrmDataStore.data.map { prefs ->
@@ -82,6 +95,9 @@ class AppPreferences(private val context: Context) {
             remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
             morningReminderHour = prefs[Keys.MORNING_HOUR] ?: 9,
             morningReminderMinute = prefs[Keys.MORNING_MINUTE] ?: 0,
+            reminderSlots = decodeReminderSlots(prefs[Keys.REMINDER_SLOTS_JSON].orEmpty()),
+            reminderIncludeOverdue = prefs[Keys.REMINDER_INCLUDE_OVERDUE] ?: true,
+            reminderSkipSundays = prefs[Keys.REMINDER_SKIP_SUNDAYS] ?: false,
             themeMode = theme,
             callMonitorEnabled = prefs[Keys.CALL_MONITOR_ENABLED] ?: true,
             permissionsPromptCompleted = prefs[Keys.PERMISSIONS_PROMPT_COMPLETED] ?: false,
@@ -94,7 +110,13 @@ class AppPreferences(private val context: Context) {
             sim2Enabled = prefs[Keys.SIM2_ENABLED] ?: true,
             sim1Company = prefs[Keys.SIM1_COMPANY] ?: AppSettingsState.DEFAULT_SIM1_COMPANY,
             sim2Company = prefs[Keys.SIM2_COMPANY] ?: AppSettingsState.DEFAULT_SIM2_COMPANY,
-            shareBossCallLogs = prefs[Keys.SHARE_BOSS_CALL_LOGS] ?: true
+            shareBossCallLogs = prefs[Keys.SHARE_BOSS_CALL_LOGS] ?: true,
+            leadSources = decodeLeadSources(prefs[Keys.LEAD_SOURCES_JSON].orEmpty()),
+            recordingsFolderUri = prefs[Keys.RECORDINGS_FOLDER_URI].orEmpty(),
+            recordingNoticeAccepted = prefs[Keys.RECORDING_NOTICE_ACCEPTED] ?: false,
+            overlayPopupEnabled = prefs[Keys.OVERLAY_POPUP_ENABLED] ?: true,
+            dailyTargetLkr = prefs[Keys.DAILY_TARGET_LKR] ?: 2_000_000.0,
+            monthlyTargetLkr = prefs[Keys.MONTHLY_TARGET_LKR] ?: 50_000_000.0
         )
     }
 
@@ -196,6 +218,9 @@ class AppPreferences(private val context: Context) {
                 remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
                 morningReminderHour = prefs[Keys.MORNING_HOUR] ?: 9,
                 morningReminderMinute = prefs[Keys.MORNING_MINUTE] ?: 0,
+                reminderSlots = decodeReminderSlots(prefs[Keys.REMINDER_SLOTS_JSON].orEmpty()),
+                reminderIncludeOverdue = prefs[Keys.REMINDER_INCLUDE_OVERDUE] ?: true,
+                reminderSkipSundays = prefs[Keys.REMINDER_SKIP_SUNDAYS] ?: false,
                 themeMode = runCatching {
                     ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
                 }.getOrDefault(ThemeMode.SYSTEM),
@@ -210,7 +235,13 @@ class AppPreferences(private val context: Context) {
                 sim2Enabled = prefs[Keys.SIM2_ENABLED] ?: true,
                 sim1Company = prefs[Keys.SIM1_COMPANY] ?: AppSettingsState.DEFAULT_SIM1_COMPANY,
                 sim2Company = prefs[Keys.SIM2_COMPANY] ?: AppSettingsState.DEFAULT_SIM2_COMPANY,
-                shareBossCallLogs = prefs[Keys.SHARE_BOSS_CALL_LOGS] ?: true
+                shareBossCallLogs = prefs[Keys.SHARE_BOSS_CALL_LOGS] ?: true,
+                leadSources = decodeLeadSources(prefs[Keys.LEAD_SOURCES_JSON].orEmpty()),
+                recordingsFolderUri = prefs[Keys.RECORDINGS_FOLDER_URI].orEmpty(),
+                recordingNoticeAccepted = prefs[Keys.RECORDING_NOTICE_ACCEPTED] ?: false,
+                overlayPopupEnabled = prefs[Keys.OVERLAY_POPUP_ENABLED] ?: true,
+                dailyTargetLkr = prefs[Keys.DAILY_TARGET_LKR] ?: 2_000_000.0,
+                monthlyTargetLkr = prefs[Keys.MONTHLY_TARGET_LKR] ?: 50_000_000.0
             )
             val updated = transform(current)
             prefs[Keys.PROJECT_ID] = updated.projectId
@@ -219,6 +250,9 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.REMINDERS_ENABLED] = updated.remindersEnabled
             prefs[Keys.MORNING_HOUR] = updated.morningReminderHour
             prefs[Keys.MORNING_MINUTE] = updated.morningReminderMinute
+            prefs[Keys.REMINDER_SLOTS_JSON] = encodeReminderSlots(updated.reminderSlots)
+            prefs[Keys.REMINDER_INCLUDE_OVERDUE] = updated.reminderIncludeOverdue
+            prefs[Keys.REMINDER_SKIP_SUNDAYS] = updated.reminderSkipSundays
             prefs[Keys.THEME_MODE] = updated.themeMode.name
             prefs[Keys.CALL_MONITOR_ENABLED] = updated.callMonitorEnabled
             prefs[Keys.PERMISSIONS_PROMPT_COMPLETED] = updated.permissionsPromptCompleted
@@ -232,6 +266,12 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.SIM1_COMPANY] = updated.sim1Company
             prefs[Keys.SIM2_COMPANY] = updated.sim2Company
             prefs[Keys.SHARE_BOSS_CALL_LOGS] = updated.shareBossCallLogs
+            prefs[Keys.LEAD_SOURCES_JSON] = encodeLeadSources(updated.leadSources)
+            prefs[Keys.RECORDINGS_FOLDER_URI] = updated.recordingsFolderUri
+            prefs[Keys.RECORDING_NOTICE_ACCEPTED] = updated.recordingNoticeAccepted
+            prefs[Keys.OVERLAY_POPUP_ENABLED] = updated.overlayPopupEnabled
+            prefs[Keys.DAILY_TARGET_LKR] = updated.dailyTargetLkr
+            prefs[Keys.MONTHLY_TARGET_LKR] = updated.monthlyTargetLkr
         }
     }
 
@@ -585,5 +625,74 @@ class AppPreferences(private val context: Context) {
             )
         }
         return out
+    }
+
+    private fun encodeReminderSlots(slots: List<ReminderSlot>): String {
+        val arr = JSONArray()
+        for (slot in slots) {
+            arr.put(
+                JSONObject()
+                    .put("id", slot.id)
+                    .put("label", slot.label)
+                    .put("hour", slot.hour)
+                    .put("minute", slot.minute)
+                    .put("enabled", slot.enabled)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeReminderSlots(raw: String): List<ReminderSlot> {
+        if (raw.isBlank()) return AppSettingsState.DEFAULT_REMINDER_SLOTS
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return AppSettingsState.DEFAULT_REMINDER_SLOTS
+        val out = mutableListOf<ReminderSlot>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "slot_${i + 1}")
+            out.add(
+                ReminderSlot(
+                    id = id,
+                    label = obj.optString("label", "Reminder ${i + 1}"),
+                    hour = obj.optInt("hour", 9).coerceIn(0, 23),
+                    minute = obj.optInt("minute", 0).coerceIn(0, 59),
+                    enabled = obj.optBoolean("enabled", true)
+                )
+            )
+        }
+        return out.ifEmpty { AppSettingsState.DEFAULT_REMINDER_SLOTS }
+    }
+
+    private fun encodeLeadSources(list: List<LeadSourceItem>): String {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("label", item.label)
+                    .put("enabled", item.enabled)
+                    .put("order", item.order)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeLeadSources(raw: String): List<LeadSourceItem> {
+        if (raw.isBlank()) return DefaultLeadSources.defaultItems
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return DefaultLeadSources.defaultItems
+        val out = mutableListOf<LeadSourceItem>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val label = obj.optString("label", "").trim()
+            if (label.isEmpty()) continue
+            out.add(
+                LeadSourceItem(
+                    id = obj.optString("id", label.lowercase().replace(' ', '_')),
+                    label = label,
+                    enabled = obj.optBoolean("enabled", true),
+                    order = obj.optInt("order", i)
+                )
+            )
+        }
+        return out.sortedBy { it.order }.ifEmpty { DefaultLeadSources.defaultItems }
     }
 }

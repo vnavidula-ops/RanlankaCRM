@@ -128,7 +128,10 @@ import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonPrimary
+import com.example.callcrm.ui.components.LeadSourceReportCard
+import com.example.callcrm.ui.components.MultiCompanyReportDialog
 import com.example.callcrm.util.FormatUtils
+import com.example.callcrm.util.SummaryCsvExporter
 import com.example.callcrm.util.SummaryPdfExporter
 import com.example.callcrm.util.SummaryPeriod
 import com.example.callcrm.util.SummaryReportCalculator
@@ -174,6 +177,7 @@ fun SummaryScreen(
     var showMainDatePicker by remember { mutableStateOf(false) }
     var showMainRangePicker by remember { mutableStateOf(false) }
     var showRoleSwitcher by remember { mutableStateOf(false) }
+    var showMultiCompanyDialog by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
 
     val isDailyPeriod = selectedPeriod == SummaryPeriod.TODAY || selectedPeriod == SummaryPeriod.YESTERDAY
@@ -312,6 +316,35 @@ fun SummaryScreen(
                         totalCalls = categorizedTotal,
                         activeRole = activeRole,
                         onOpenRoleSwitcher = { showRoleSwitcher = true }
+                    )
+                }
+
+                // TOP CARD: "Where customers come from" (Lead Source Analytics)
+                StaggeredReveal(delayMillis = 40) {
+                    LeadSourceReportCard(
+                        records = roleScopedRecords,
+                        startDate = summary.startDate,
+                        endDate = summary.endDate,
+                        availableCompanies = visibleCompanyNames,
+                        onExportCsv = { analytics ->
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    SummaryCsvExporter.exportLeadSourceCsv(
+                                        context = context,
+                                        analytics = analytics,
+                                        startDate = summary.startDate,
+                                        endDate = summary.endDate
+                                    )
+                                }
+                                res.onSuccess { exp ->
+                                    onShowMessage("Saved ${exp.fileName}")
+                                    exp.shareUri?.let { SummaryCsvExporter.launchShareCsv(context, it, exp.fileName) }
+                                }.onFailure { err ->
+                                    onShowMessage("CSV export failed: ${err.message}")
+                                }
+                            }
+                        },
+                        onOpenMultiCompanyReport = { showMultiCompanyDialog = true }
                     )
                 }
 
@@ -1157,6 +1190,33 @@ fun SummaryScreen(
             onSignInAdmin = onSignInAdmin,
             onSignInAccount = onSignInAccount,
             onSignOut = onSignOutAccount
+        )
+    }
+
+    if (showMultiCompanyDialog) {
+        MultiCompanyReportDialog(
+            records = roleScopedRecords,
+            startDate = summary.startDate,
+            endDate = summary.endDate,
+            onDismiss = { showMultiCompanyDialog = false },
+            onExportCsv = { profiles ->
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        SummaryCsvExporter.exportMultiCompanyCsv(
+                            context = context,
+                            profiles = profiles,
+                            startDate = summary.startDate,
+                            endDate = summary.endDate
+                        )
+                    }
+                    res.onSuccess { exp ->
+                        onShowMessage("Saved ${exp.fileName}")
+                        exp.shareUri?.let { SummaryCsvExporter.launchShareCsv(context, it, exp.fileName) }
+                    }.onFailure { err ->
+                        onShowMessage("CSV export failed: ${err.message}")
+                    }
+                }
+            }
         )
     }
 }

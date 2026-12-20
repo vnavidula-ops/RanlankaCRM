@@ -385,6 +385,21 @@ data class MemberNumber(
     val phone: String
 )
 
+data class LeadSourceItem(
+    val id: String,
+    val label: String,
+    val enabled: Boolean = true,
+    val order: Int = 0
+)
+
+data class ReminderSlot(
+    val id: String,
+    val label: String,
+    val hour: Int,
+    val minute: Int,
+    val enabled: Boolean = true
+)
+
 data class AppSettingsState(
     val projectId: String = DEFAULT_PROJECT_ID,
     val apiKey: String = DEFAULT_API_KEY,
@@ -392,6 +407,9 @@ data class AppSettingsState(
     val remindersEnabled: Boolean = true,
     val morningReminderHour: Int = 9,
     val morningReminderMinute: Int = 0,
+    val reminderSlots: List<ReminderSlot> = DEFAULT_REMINDER_SLOTS,
+    val reminderIncludeOverdue: Boolean = true,
+    val reminderSkipSundays: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val callMonitorEnabled: Boolean = true,
     val permissionsPromptCompleted: Boolean = false,
@@ -404,7 +422,13 @@ data class AppSettingsState(
     val sim2Enabled: Boolean = true,
     val sim1Company: String = DEFAULT_SIM1_COMPANY,
     val sim2Company: String = DEFAULT_SIM2_COMPANY,
-    val shareBossCallLogs: Boolean = true
+    val shareBossCallLogs: Boolean = true,
+    val leadSources: List<LeadSourceItem> = emptyList(),
+    val recordingsFolderUri: String = "",
+    val recordingNoticeAccepted: Boolean = false,
+    val overlayPopupEnabled: Boolean = true,
+    val dailyTargetLkr: Double = 2_000_000.0,
+    val monthlyTargetLkr: Double = 50_000_000.0
 ) {
     companion object {
         const val DEFAULT_PROJECT_ID = "call-and-visit-crm"
@@ -412,6 +436,11 @@ data class AppSettingsState(
         const val DEFAULT_GITHUB_REPO = "vnavidula-ops/RanlankaCRM"
         const val DEFAULT_SIM1_COMPANY = "CMG"
         const val DEFAULT_SIM2_COMPANY = "JE"
+        val DEFAULT_REMINDER_SLOTS = listOf(
+            ReminderSlot("slot_1", "Morning", 9, 0, true),
+            ReminderSlot("slot_2", "Midday", 13, 0, true),
+            ReminderSlot("slot_3", "Afternoon", 14, 0, true)
+        )
     }
 }
 

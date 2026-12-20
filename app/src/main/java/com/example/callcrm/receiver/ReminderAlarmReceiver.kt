@@ -25,35 +25,49 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 val prefs = repo.preferences
                 val settings = prefs.getSettings()
 
-                // Reschedule next day's alarm right away
+                // Reschedule daily alarms right away so exact reminders never drop
                 ReminderScheduler.scheduleAll(context.applicationContext, settings)
 
                 if (!settings.remindersEnabled) return@launch
+                if (settings.reminderSkipSundays && ReminderScheduler.isSundayInColombo()) {
+                    return@launch
+                }
 
+                // Always re-check live list when firing
                 repo.syncNow()
                 val records = repo.sharedState.value.records
                 val today = FormatUtils.todayDate()
 
                 when (action) {
-                    ACTION_MORNING_SUMMARY -> {
-                        val dueToday = records.filter { CrmRepository.needsFollowUp(it, today) }
-                        val summaryKey = "morning_summary_$today"
-                        if (dueToday.isNotEmpty() && !prefs.isNotifiedKeyPresent(summaryKey)) {
-                            NotificationHelper.showMorningSummaryNotification(
-                                context.applicationContext,
-                                dueToday.size
-                            )
-                            prefs.markNotifiedKey(summaryKey, today)
+                    ACTION_DAILY_SLOT_REMINDER, ACTION_SNOOZED_SLOT_REMINDER, ACTION_MORNING_SUMMARY -> {
+                        val slotId = intent.getStringExtra(EXTRA_SLOT_ID).orEmpty().ifBlank { "morning" }
+                        val slotLabel = intent.getStringExtra(EXTRA_SLOT_LABEL).orEmpty().ifBlank { "Follow-Ups" }
+                        val dueList = records.filter { rec ->
+                            if (!CrmRepository.needsFollowUp(rec, today)) return@filter false
+                            if (!settings.reminderIncludeOverdue && CrmRepository.isPreviousDayFollowUp(rec, today)) {
+                                return@filter false
+                            }
+                            !prefs.isSnoozed(rec.id)
                         }
-                        for (rec in dueToday) {
-                            if (prefs.isSnoozed(rec.id)) continue
-                            val custKey = "cust_${rec.id}_$today"
-                            if (prefs.isNotifiedKeyPresent(custKey)) continue
-                            NotificationHelper.showCustomerFollowUpNotification(
-                                context.applicationContext,
-                                rec
-                            )
-                            prefs.markNotifiedKey(custKey, today)
+                        // Skip silently when 0 follow-ups are due
+                        if (dueList.isEmpty()) return@launch
+
+                        val isSnoozed = action == ACTION_SNOOZED_SLOT_REMINDER
+                        val slotKey = "slot_${slotId}_$today"
+                        if (!isSnoozed && prefs.isNotifiedKeyPresent(slotKey)) return@launch
+
+                        NotificationHelper.showDailySlotSummaryNotification(
+                            context = context.applicationContext,
+                            slotLabel = slotLabel,
+                            dueRecords = dueList
+                        )
+                        if (!isSnoozed) {
+                            prefs.markNotifiedKey(slotKey, today)
+                        }
+                        // Mark individual record notifications as merged for this minute/day
+                        // so 30-min-before alerts never double-notify alongside the daily summary
+                        for (rec in dueList) {
+                            prefs.markNotifiedKey("cust_${rec.id}_$today", today)
                         }
                     }
                     ACTION_EVENING_TOMORROW -> {
@@ -79,6 +93,10 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_MORNING_SUMMARY = "com.example.callcrm.ACTION_MORNING_SUMMARY"
+        const val ACTION_DAILY_SLOT_REMINDER = "com.example.callcrm.ACTION_DAILY_SLOT_REMINDER"
+        const val ACTION_SNOOZED_SLOT_REMINDER = "com.example.callcrm.ACTION_SNOOZED_SLOT_REMINDER"
         const val ACTION_EVENING_TOMORROW = "com.example.callcrm.ACTION_EVENING_TOMORROW"
+        const val EXTRA_SLOT_ID = "extra_slot_id"
+        const val EXTRA_SLOT_LABEL = "extra_slot_label"
     }
 }

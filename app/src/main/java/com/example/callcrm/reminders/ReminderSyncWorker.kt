@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.callcrm.CallCrmApplication
 import com.example.callcrm.data.CrmRepository
+import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.notifications.NotificationHelper
 import com.example.callcrm.util.FormatUtils
 import java.util.Calendar
@@ -23,18 +24,31 @@ class ReminderSyncWorker(
 
         val settings = prefs.getSettings()
         if (!settings.remindersEnabled) return Result.success()
+        if (settings.reminderSkipSundays && ReminderScheduler.isSundayInColombo()) {
+            return Result.success()
+        }
 
-        // Avoid firing follow-up notifications before the configured morning reminder time
-        val now = Calendar.getInstance()
+        // Avoid firing follow-up notifications before the earliest enabled reminder slot
+        val now = Calendar.getInstance(FormatUtils.COLOMBO_TIME_ZONE)
         val nowMins = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-        val morningMins = settings.morningReminderHour * 60 + settings.morningReminderMinute
-        if (nowMins < morningMins) {
+        val earliestMins = settings.reminderSlots
+            .ifEmpty { AppSettingsState.DEFAULT_REMINDER_SLOTS }
+            .filter { it.enabled }
+            .minOfOrNull { it.hour * 60 + it.minute }
+            ?: (settings.morningReminderHour * 60 + settings.morningReminderMinute)
+        if (nowMins < earliestMins) {
             return Result.success()
         }
 
         val today = FormatUtils.todayDate()
         val records = repo.sharedState.value.records
-        val dueFollowUps = records.filter { CrmRepository.needsFollowUp(it, today) }
+        val dueFollowUps = records.filter { rec ->
+            if (!CrmRepository.needsFollowUp(rec, today)) return@filter false
+            if (!settings.reminderIncludeOverdue && CrmRepository.isPreviousDayFollowUp(rec, today)) {
+                return@filter false
+            }
+            true
+        }
 
         for (rec in dueFollowUps) {
             if (prefs.isSnoozed(rec.id)) continue

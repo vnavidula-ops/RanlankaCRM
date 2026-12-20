@@ -322,7 +322,17 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 },
                 onOpenSignatureMismatchGuide = {
                     viewModel.openUpdateDialogIfReady()
-                }
+                },
+                allRecords = sharedState.records,
+                onUpdateReminderSlots = { viewModel.setReminderSlots(it) },
+                onToggleReminderIncludeOverdue = { viewModel.toggleReminderIncludeOverdue(it) },
+                onToggleReminderSkipSundays = { viewModel.toggleReminderSkipSundays(it) },
+                onToggleOverlayPopup = { viewModel.toggleOverlayPopup(it) },
+                onSetRecordingsFolderUri = { viewModel.setRecordingsFolderUri(it) },
+                onAcceptRecordingNotice = { viewModel.acceptRecordingNotice() },
+                onSaveLeadSources = { viewModel.saveLeadSources(it) },
+                onSaveTargets = { daily, monthly -> viewModel.saveTargets(daily, monthly) },
+                onMergeDuplicates = { groups -> viewModel.applyDuplicateMerge(groups) }
             )
         } else {
             val navTabs = remember {
@@ -487,6 +497,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             customFieldsConfig = sharedState.customFieldsConfig,
                             accessControl = sharedState.accessControl,
                             authSession = authSession,
+                            leadSources = settings.leadSources,
                             selectedMode = addScreenMode,
                             onSelectMode = { viewModel.selectAddMode(it) },
                             photoState = photoClosedState,
@@ -592,6 +603,12 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             allRecentCalls = recentCalls,
             webSettings = sharedState.settings,
             customFieldsConfig = sharedState.customFieldsConfig,
+            leadSources = settings.leadSources,
+            recordingsFolderUri = settings.recordingsFolderUri,
+            onDismissUnlabelled = {
+                viewModel.saveUnlabelledCall(activeCall)
+                viewModel.dismissQuickCapture()
+            },
             onDismiss = { viewModel.dismissQuickCapture() },
             onSave = { name, phone, company, callType, status, location, branch, apptDate, apptTime, duration, note, detailsShared, customVals ->
                 viewModel.saveCapturedOrManualCall(

@@ -6,6 +6,7 @@ import com.example.callcrm.CallCrmApplication
 import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.model.CapturedCall
 import com.example.callcrm.notifications.NotificationHelper
+import com.example.callcrm.util.CustomerIntelligence
 import com.example.callcrm.util.FormatUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,11 +59,43 @@ object CallEndHandler {
         newState: Int,
         fallbackNumber: String = ""
     ) {
+        val appForOverlay = context.applicationContext as? CallCrmApplication
         if (newState == TelephonyManager.CALL_STATE_RINGING || newState == TelephonyManager.CALL_STATE_OFFHOOK) {
             if (fallbackNumber.isNotBlank()) {
                 CallerIdTracker.recordActivePhone(fallbackNumber)
             }
             CallerIdNotificationListener.refreshFromActiveNotifications()
+            if (appForOverlay != null) {
+                val cfg = appForOverlay.repository.preferences.getSettings()
+                if (cfg.overlayPopupEnabled && IncomingCallOverlayManager.canDrawOverlays(context)) {
+                    val records = appForOverlay.repository.sharedState.value.records
+                    val profile = if (fallbackNumber.isNotBlank()) {
+                        CustomerIntelligence.findProfileByPhone(fallbackNumber, records)
+                    } else null
+                    val contactName = if (fallbackNumber.isNotBlank()) {
+                        FormatUtils.capitalizeWordsStart(
+                            DeviceCallLogReader.lookupContactName(context, fallbackNumber)
+                        )
+                    } else ""
+                    val displayName = profile?.primaryName.orEmpty().ifBlank { contactName }
+                    if (newState == TelephonyManager.CALL_STATE_RINGING) {
+                        IncomingCallOverlayManager.showRingingCard(
+                            context = context.applicationContext,
+                            phone = fallbackNumber,
+                            displayName = displayName,
+                            profile = profile
+                        )
+                    } else {
+                        IncomingCallOverlayManager.showLiveCallBar(
+                            context = context.applicationContext,
+                            phone = fallbackNumber,
+                            displayName = displayName
+                        )
+                    }
+                }
+            }
+        } else if (newState == TelephonyManager.CALL_STATE_IDLE) {
+            IncomingCallOverlayManager.dismiss()
         }
 
         stateMutex.withLock {

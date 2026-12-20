@@ -93,6 +93,7 @@ import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldConfig
 import com.example.callcrm.model.CustomFieldTarget
 import com.example.callcrm.model.DeviceCallLogEntry
+import com.example.callcrm.model.LeadSourceItem
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonPrimary
@@ -100,6 +101,9 @@ import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
+import com.example.callcrm.util.CustomerIntelligence
+import com.example.callcrm.util.CustomerMetaKeys
+import com.example.callcrm.util.DefaultLeadSources
 import com.example.callcrm.util.FormatUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +122,9 @@ fun QuickCallEntryBottomSheet(
     allRecentCalls: List<DeviceCallLogEntry> = emptyList(),
     webSettings: CrmWebSettings,
     customFieldsConfig: List<CustomFieldConfig>,
+    leadSources: List<LeadSourceItem> = DefaultLeadSources.defaultItems,
+    recordingsFolderUri: String = "",
+    onDismissUnlabelled: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (
         customerName: String,
@@ -170,8 +177,20 @@ fun QuickCallEntryBottomSheet(
     var duration by remember(capturedCall) { mutableStateOf(capturedCall.callDuration.ifBlank { "0s" }) }
     var note by remember { mutableStateOf("") }
     var detailsShared by remember { mutableStateOf(false) }
+    var leadSource by remember(capturedCall) { mutableStateOf("") }
+    var leadSourceOther by remember(capturedCall) { mutableStateOf("") }
+    var referredBy by remember(capturedCall) { mutableStateOf("") }
     val customValues = remember(capturedCall) { mutableStateMapOf<String, String>() }
     var isSaving by remember(capturedCall) { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableStateOf(1f) }
+
+    val existingProfile = remember(phone, records) {
+        if (phone.count { it.isDigit() } >= 9) CustomerIntelligence.findProfileByPhone(phone, records)
+        else null
+    }
+    val knownLeadSource = existingProfile?.firstSource
+        ?.takeIf { it.isNotBlank() && !it.equals(DefaultLeadSources.UNKNOWN, true) }
+        .orEmpty()
 
     // Inline Voice Recording Player state (listen while filling out the form)
     var hasAudioPermission by remember {
@@ -188,8 +207,32 @@ fun QuickCallEntryBottomSheet(
         hasAudioPermission = granted
     }
 
-    LaunchedEffect(capturedCall, hasAudioPermission, allRecentCalls, records) {
-        if (hasAudioPermission) {
+    val manualAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val manualRec = CallRecordingFile(
+                uriString = uri.toString(),
+                filePath = null,
+                displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected recording",
+                dateAddedMillis = System.currentTimeMillis(),
+                durationMillis = 0L
+            )
+            recordings = listOf(manualRec) + recordings.filterNot { it.uriString == manualRec.uriString }
+            selectedRecIndex = 0
+            customValues[CustomerMetaKeys.RECORDING_URI] = manualRec.uriString
+            customValues[CustomerMetaKeys.RECORDING_NAME] = manualRec.displayName
+        }
+    }
+
+    LaunchedEffect(capturedCall, hasAudioPermission, allRecentCalls, records, recordingsFolderUri) {
+        if (hasAudioPermission || recordingsFolderUri.isNotBlank()) {
             scanningRecordings = true
             recordings = withContext(Dispatchers.IO) {
                 val targetName = capturedCall.customerName.trim()
@@ -207,7 +250,8 @@ fun QuickCallEntryBottomSheet(
                     customerName = capturedCall.customerName,
                     calls = capturedCall.calls,
                     allRecentCalls = allRecentCalls,
-                    duplicateNameExists = dupNameInCalls || dupNameInCrm
+                    duplicateNameExists = dupNameInCalls || dupNameInCrm,
+                    safTreeUri = recordingsFolderUri
                 )
             }
             selectedRecIndex = 0
@@ -278,6 +322,9 @@ fun QuickCallEntryBottomSheet(
                 positionMs = 0
             }
             mp.start()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                runCatching { mp.playbackParams = mp.playbackParams.setSpeed(playbackSpeed) }
+            }
             mediaPlayer = mp
             playingUri = rec.uriString
             totalDurationMs = mp.duration.coerceAtLeast(1)
@@ -508,7 +555,36 @@ fun QuickCallEntryBottomSheet(
                                 valueRange = 0f..totalDurationMs.toFloat(),
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(1f to "1x", 1.5f to "1.5x", 2f to "2x").forEach { (spd, lbl) ->
+                                    FilterChip(
+                                        selected = playbackSpeed == spd,
+                                        onClick = {
+                                            playbackSpeed = spd
+                                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                                                runCatching {
+                                                    mediaPlayer?.let { mp ->
+                                                        mp.playbackParams = mp.playbackParams.setSpeed(spd)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
                         }
+                    }
+                    OutlinedButton(
+                        onClick = { manualAudioPicker.launch(arrayOf("audio/*")) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Pick recording manually", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -620,6 +696,35 @@ fun QuickCallEntryBottomSheet(
                 records = records,
                 targetDate = capturedCall.callDate.ifBlank { FormatUtils.todayDate() },
                 pendingRecordIds = pendingRecordIds
+            )
+
+            ExistingCustomerCheckBanner(
+                phone = phone,
+                customerName = customerName,
+                records = records,
+                targetDate = effectiveCallDate,
+                onAutoFillExisting = { profile ->
+                    if (profile.primaryName.isNotBlank()) customerName = profile.primaryName
+                    if (leadSource.isBlank() &&
+                        profile.firstSource.isNotBlank() &&
+                        !profile.firstSource.equals(DefaultLeadSources.UNKNOWN, true)
+                    ) {
+                        leadSource = profile.firstSource
+                    }
+                }
+            )
+
+            LeadSourceChipPicker(
+                selectedSource = leadSource,
+                knownSource = knownLeadSource,
+                otherText = leadSourceOther,
+                referredByText = referredBy,
+                leadSources = leadSources,
+                allRecords = records,
+                collapseWhenKnown = true,
+                onSelectSource = { leadSource = it },
+                onOtherTextChange = { leadSourceOther = it },
+                onReferredByChange = { referredBy = it }
             )
 
             DropdownSelector(
@@ -832,11 +937,17 @@ fun QuickCallEntryBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        if (onDismissUnlabelled != null && existingTodayRecord == null) {
+                            onDismissUnlabelled()
+                        } else {
+                            onDismiss()
+                        }
+                    },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Skip")
+                    Text(if (onDismissUnlabelled != null && existingTodayRecord == null) "Later" else "Skip")
                 }
                 Button(
                     enabled = !isSaving,
@@ -848,6 +959,30 @@ fun QuickCallEntryBottomSheet(
                             finalCustomValues["manualFollowUp"] = "true"
                         } else {
                             finalCustomValues.remove("manualFollowUp")
+                        }
+                        val resolvedSource = leadSource.ifBlank { knownLeadSource }
+                        if (resolvedSource.isNotBlank()) {
+                            finalCustomValues[CustomerMetaKeys.LEAD_SOURCE] = resolvedSource
+                            finalCustomValues[CustomerMetaKeys.LAST_LEAD_SOURCE] = resolvedSource
+                            finalCustomValues[CustomerMetaKeys.FIRST_LEAD_SOURCE] =
+                                knownLeadSource.ifBlank { resolvedSource }
+                        }
+                        if (leadSourceOther.isNotBlank()) {
+                            finalCustomValues[CustomerMetaKeys.LEAD_SOURCE_OTHER] = leadSourceOther.trim()
+                        }
+                        if (referredBy.isNotBlank()) {
+                            finalCustomValues[CustomerMetaKeys.REFERRED_BY] = referredBy.trim()
+                        }
+                        val phoneKey = FormatUtils.normalizePhoneKey(phone)
+                        if (phoneKey.length >= 9) {
+                            finalCustomValues[CustomerMetaKeys.CUSTOMER_KEY] = phoneKey
+                        }
+                        recordings.getOrNull(selectedRecIndex)?.let { rec ->
+                            finalCustomValues[CustomerMetaKeys.RECORDING_URI] = rec.uriString
+                            finalCustomValues[CustomerMetaKeys.RECORDING_NAME] = rec.displayName
+                            if (rec.durationMillis > 0L) {
+                                finalCustomValues[CustomerMetaKeys.RECORDING_DURATION_MS] = rec.durationMillis.toString()
+                            }
                         }
                         onSave(
                             customerName,
@@ -862,7 +997,7 @@ fun QuickCallEntryBottomSheet(
                             duration,
                             if (isAppointmentType) "" else note,
                             if (isAppointmentType) false else detailsShared,
-                            if (isAppointmentType) emptyMap() else finalCustomValues.toMap()
+                            if (isAppointmentType) finalCustomValues.toMap() else finalCustomValues.toMap()
                         )
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -872,7 +1007,7 @@ fun QuickCallEntryBottomSheet(
                 ) {
                     Icon(Icons.Rounded.CheckCircle, contentDescription = null)
                     Spacer(Modifier.padding(4.dp))
-                    Text(if (existingTodayRecord != null) "Update Today's CRM" else "Save to CRM")
+                    Text(if (existingTodayRecord != null) "Update Today's CRM" else "Quick Save")
                 }
             }
         }

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.example.callcrm.model.CallAttempt
@@ -100,10 +101,17 @@ object CallRecordingScanner {
         customerName: String,
         calls: List<CallAttempt>,
         allRecentCalls: List<DeviceCallLogEntry> = emptyList(),
-        duplicateNameExists: Boolean = false
+        duplicateNameExists: Boolean = false,
+        safTreeUri: String = ""
     ): List<CallRecordingFile> {
-        if (!hasAudioPermission(context)) return emptyList()
-        val allAudio = collectCandidateRecordings(context)
+        val safCandidates = if (safTreeUri.isNotBlank()) {
+            collectSafRecordings(context, safTreeUri)
+        } else emptyList()
+        val mediaCandidates = if (hasAudioPermission(context)) {
+            collectCandidateRecordings(context)
+        } else emptyList()
+        val allAudio = (safCandidates + mediaCandidates).distinctBy { it.uriString }
+        if (allAudio.isEmpty()) return emptyList()
         return filterRecordingsForCustomer(
             candidates = allAudio,
             phone = phone,
@@ -293,8 +301,8 @@ object CallRecordingScanner {
         val end = start + attempt.durationSeconds * 1000L
         val recTime = file.dateAddedMillis
 
-        // Recording timestamp must be near [start - 20s, end + 45s]
-        if (recTime < start - 20_000L || recTime > end + 45_000L) {
+        // Recording timestamp must be near [start - 2min, end + 2min]
+        if (recTime < start - 120_000L || recTime > end + 120_000L) {
             return null
         }
 
@@ -412,5 +420,48 @@ object CallRecordingScanner {
         }
 
         return result
+    }
+
+    private fun collectSafRecordings(context: Context, treeUriString: String): List<CallRecordingFile> {
+        val out = mutableListOf<CallRecordingFile>()
+        runCatching {
+            val treeUri = Uri.parse(treeUriString)
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            )
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val modIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                val mimeIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                var count = 0
+                while (cursor.moveToNext() && count < 600) {
+                    count++
+                    val docId = cursor.getString(idIdx).orEmpty()
+                    val name = cursor.getString(nameIdx).orEmpty()
+                    val lastMod = cursor.getLong(modIdx)
+                    val mime = cursor.getString(mimeIdx).orEmpty()
+                    val ext = name.substringAfterLast('.', "").lowercase()
+                    val isAudio = mime.startsWith("audio/") || ext in audioExtensions
+                    if (!isAudio || docId.isBlank()) continue
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    out.add(
+                        CallRecordingFile(
+                            uriString = docUri.toString(),
+                            filePath = null,
+                            displayName = name.ifBlank { "Recording" },
+                            dateAddedMillis = lastMod,
+                            durationMillis = 0L
+                        )
+                    )
+                }
+            }
+        }
+        return out
     }
 }
