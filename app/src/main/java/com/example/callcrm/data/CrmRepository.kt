@@ -1010,6 +1010,50 @@ class CrmRepository(private val context: Context) {
             }
         }
 
+    suspend fun deleteRecordsByIds(recordIds: Set<String>): Result<Int> = syncMutex.withLock {
+        val session = authSessionFlow.first()
+        if (!session.isAdmin) {
+            return@withLock Result.failure(SecurityException("Only Admin can delete CRM records."))
+        }
+        val cleanIds = recordIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (cleanIds.isEmpty()) {
+            return@withLock Result.success(0)
+        }
+        val settings = preferences.getSettings()
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(
+                IOException("Internet connection required so deleted records are removed from both Android & Web CRM.")
+            )
+        }
+        return@withLock runCatching {
+            // Drop any locally queued mutations targeting these exact deleted IDs
+            val queuedIdsToDrop = preferences.getPendingQueue()
+                .filter { mutation ->
+                    when (mutation) {
+                        is PendingMutation.AddRecord -> mutation.record.id.trim() in cleanIds
+                        is PendingMutation.OverlayRecord -> mutation.recordId.trim() in cleanIds
+                    }
+                }
+                .map { it.mutationId }
+                .toSet()
+            if (queuedIdsToDrop.isNotEmpty()) {
+                preferences.removeMutationsByIds(queuedIdsToDrop)
+            }
+            val (updatedRaw, removedCount) = restClient.deleteRecordsSafely(
+                projectId = settings.projectId,
+                apiKey = settings.apiKey,
+                recordIds = cleanIds
+            )
+            preferences.saveCachedDocumentJson(updatedRaw)
+            _syncStatus.value = _syncStatus.value.copy(
+                type = SyncStatusType.LIVE_SYNCED,
+                lastSyncedAt = FormatUtils.currentTimeHm(),
+                errorMessage = null
+            )
+            removedCount
+        }
+    }
+
     suspend fun uploadBossCallLogs(
         calls: List<DeviceCallLogEntry>,
         force: Boolean = false

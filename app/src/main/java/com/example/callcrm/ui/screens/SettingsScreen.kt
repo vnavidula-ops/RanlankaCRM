@@ -97,6 +97,7 @@ import com.example.callcrm.model.LeadSourceItem
 import com.example.callcrm.model.ReminderSlot
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.components.AdminCompanyAndRoleConfigCard
+import com.example.callcrm.ui.components.AdminDeleteRecordsCard
 import com.example.callcrm.ui.components.AdminPasswordManagementCard
 import com.example.callcrm.ui.components.AdminTeamAccountsCard
 import com.example.callcrm.ui.components.CallRecordingsSafCard
@@ -191,7 +192,8 @@ fun SettingsScreen(
     onAcceptRecordingNotice: () -> Unit = {},
     onSaveLeadSources: (List<LeadSourceItem>) -> Unit = {},
     onSaveTargets: (Double, Double) -> Unit = { _, _ -> },
-    onMergeDuplicates: (List<DuplicateGroup>) -> Unit = {}
+    onMergeDuplicates: (List<DuplicateGroup>) -> Unit = {},
+    onDeleteRecords: (Set<String>, (Result<Int>) -> Unit) -> Unit = { _, cb -> cb(Result.success(0)) }
 ) {
     BackHandler { onBack() }
 
@@ -384,6 +386,11 @@ fun SettingsScreen(
                 AdminCompanyAndRoleConfigCard(
                     accessControl = accessControl,
                     onSaveConfig = onSaveAccessControlConfig
+                )
+
+                AdminDeleteRecordsCard(
+                    allRecords = allRecords,
+                    onDeleteRecords = onDeleteRecords
                 )
             }
 

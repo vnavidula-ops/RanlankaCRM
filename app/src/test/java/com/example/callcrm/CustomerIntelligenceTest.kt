@@ -303,4 +303,22 @@ class CustomerIntelligenceTest {
         assertTrue(CustomerIntelligence.isUnlabelled(byStatus))
         assertFalse(CustomerIntelligence.isUnlabelled(normal))
     }
+
+    @Test
+    fun legacyTestRecordDetectorFlagsOnlyTestEntries() {
+        val byPrefix = record(id = "demo_rec_1", name = "A", phone = "0771112222")
+        val bySource = record(id = "r_web_1", name = "B", phone = "0771113333")
+            .copy(source = "demo_showcase")
+        val byPhone = record(id = "r_web_2", name = "C", phone = "+94 70 000 1004")
+        val byRaw = record(id = "r_web_3", name = "D", phone = "0712223333")
+            .copy(rawFieldsJson = """{"isDemoData":{"booleanValue":true}}""")
+        val realRecord = record(id = "rec_real_1", name = "Nadeesha", phone = "0775556666")
+            .copy(source = "android_call_crm")
+
+        assertTrue(com.example.callcrm.ui.components.isLikelyLegacyTestRecord(byPrefix))
+        assertTrue(com.example.callcrm.ui.components.isLikelyLegacyTestRecord(bySource))
+        assertTrue(com.example.callcrm.ui.components.isLikelyLegacyTestRecord(byPhone))
+        assertTrue(com.example.callcrm.ui.components.isLikelyLegacyTestRecord(byRaw))
+        assertFalse(com.example.callcrm.ui.components.isLikelyLegacyTestRecord(realRecord))
+    }
 }

@@ -206,6 +206,89 @@ class FirestoreRestClient {
         }
     }
 
+    /**
+     * Admin-only permanent deletion of specific record IDs from the shared Firestore document.
+     * Uses optimistic concurrency (`currentDocument.updateTime`) and preserves every other
+     * record's raw Firestore fields verbatim. Returns (updatedRawJson, removedCount).
+     */
+    suspend fun deleteRecordsSafely(
+        projectId: String,
+        apiKey: String,
+        recordIds: Set<String>
+    ): Pair<String, Int> = withContext(Dispatchers.IO) {
+        val cleanIds = recordIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (cleanIds.isEmpty()) {
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey)
+            return@withContext currentDocRaw to 0
+        }
+
+        val maxAttempts = 6
+        var lastError: Throwable? = null
+        var totalRemoved = 0
+
+        for (attempt in 1..maxAttempts) {
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey)
+            val (updateTime, serverValuesArray) = FirestoreRestCodec.extractRawRecordsValuesArray(currentDocRaw)
+            val filteredArray = JSONArray()
+            var removedThisAttempt = 0
+            for (i in 0 until serverValuesArray.length()) {
+                val item = serverValuesArray.optJSONObject(i) ?: continue
+                val idVal = item.optJSONObject("mapValue")
+                    ?.optJSONObject("fields")
+                    ?.optJSONObject("id")
+                val idStr = FirestoreRestCodec.readString(idVal).trim()
+                if (idStr.isNotEmpty() && idStr in cleanIds) {
+                    removedThisAttempt++
+                } else {
+                    filteredArray.put(item)
+                }
+            }
+            if (removedThisAttempt == 0) {
+                return@withContext currentDocRaw to totalRemoved
+            }
+
+            val patchJson = FirestoreRestCodec.buildRecordsPatchBody(filteredArray)
+            val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
+            val urlBuilder = StringBuilder(baseDocUrl(projectId))
+                .append("?updateMask.fieldPaths=records")
+                .append("&key=").append(encodedKey)
+            if (updateTime.isNotBlank()) {
+                urlBuilder.append("&currentDocument.updateTime=")
+                    .append(URLEncoder.encode(updateTime, "UTF-8"))
+            }
+
+            val request = Request.Builder()
+                .url(urlBuilder.toString())
+                .patch(patchJson.toRequestBody(jsonMediaType))
+                .build()
+
+            val result = client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    totalRemoved += removedThisAttempt
+                    return@withContext body to totalRemoved
+                }
+                val isConflict = response.code == 409 ||
+                    response.code == 412 ||
+                    body.contains("FAILED_PRECONDITION", ignoreCase = true) ||
+                    body.contains("ABORTED", ignoreCase = true)
+                FirestoreRestException(
+                    code = response.code,
+                    message = parseFirestoreError(body, response.code),
+                    isPreconditionConflict = isConflict
+                )
+            }
+
+            lastError = result
+            if (!result.isPreconditionConflict || attempt == maxAttempts) {
+                throw result
+            }
+            delay((250L * attempt).coerceAtMost(1200L))
+        }
+
+        throw lastError ?: FirestoreRestException(500, "Failed to delete selected records")
+    }
+
     private fun mergeMutationsOntoArray(
         serverValues: JSONArray,
         mutations: List<PendingMutation>

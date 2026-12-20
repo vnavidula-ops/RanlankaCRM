@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -1944,6 +1945,8 @@ fun RecordEditDialog(
     onViewSlipPhoto: () -> Unit = {},
     onDismiss: () -> Unit,
     onOpenCloseDeal: () -> Unit,
+    canDelete: Boolean = false,
+    onDelete: () -> Unit = {},
     onSave: (
         customerName: String,
         phone: String,
@@ -1961,6 +1964,7 @@ fun RecordEditDialog(
         manualRegular: Boolean
     ) -> Unit
 ) {
+    var showDeleteConfirm by remember(record) { mutableStateOf(false) }
     var customerName by remember(record) { mutableStateOf(FormatUtils.capitalizeWordsStart(record.customerName)) }
     var phone by remember(record) { mutableStateOf(record.phone) }
     var company by remember(record) { mutableStateOf(record.company) }
@@ -2143,6 +2147,30 @@ fun RecordEditDialog(
                 ) {
                     Text("💰 Closed Business (Close Deal Form)")
                 }
+
+                if (canDelete) {
+                    OutlinedButton(
+                        onClick = { showDeleteConfirm = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_dialog_delete_record_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Delete record from CRM",
+                            tint = StatusRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = "Delete Record from CRM (Admin)",
+                            color = StatusRed,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -2175,4 +2203,33 @@ fun RecordEditDialog(
             }
         }
     )
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Record Permanently?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remove \"${record.customerName.ifBlank { record.phone }}\" (${record.phone}) from BOTH Android and Web CRM? This cannot be undone."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                    modifier = Modifier.testTag("confirm_edit_dialog_delete_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }

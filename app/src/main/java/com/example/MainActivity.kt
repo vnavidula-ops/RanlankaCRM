@@ -324,7 +324,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 onAcceptRecordingNotice = { viewModel.acceptRecordingNotice() },
                 onSaveLeadSources = { viewModel.saveLeadSources(it) },
                 onSaveTargets = { daily, monthly -> viewModel.saveTargets(daily, monthly) },
-                onMergeDuplicates = { groups -> viewModel.applyDuplicateMerge(groups) }
+                onMergeDuplicates = { groups -> viewModel.applyDuplicateMerge(groups) },
+                onDeleteRecords = { ids, cb -> viewModel.deleteRecords(ids, cb) }
             )
         } else {
             val navTabs = remember {
@@ -731,6 +732,11 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             onOpenCloseDeal = {
                 viewModel.dismissEditRecord()
                 viewModel.openCloseDeal(editingRecord)
+            },
+            canDelete = authSession.isAdmin,
+            onDelete = {
+                viewModel.dismissEditRecord()
+                viewModel.deleteRecord(editingRecord)
             },
             onSave = { name, phone, company, location, callType, status, branch, apptDate, apptTime, note, detailsShared, followUpDone, customVals, manualRegular ->
                 viewModel.submitRecordEdit(

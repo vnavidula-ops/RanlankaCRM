@@ -1489,6 +1489,34 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun deleteRecords(
+        recordIds: Set<String>,
+        onResult: (Result<Int>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.deleteRecordsByIds(recordIds)
+            if (res.isSuccess) {
+                val count = res.getOrDefault(0)
+                val msg = if (count > 0) {
+                    "Deleted $count record(s) from Android & Web CRM"
+                } else {
+                    "Selected record(s) were already removed from Web CRM"
+                }
+                _snackbarEvents.tryEmit(msg)
+            } else {
+                _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "Failed to delete records")
+            }
+            onResult(res)
+        }
+    }
+
+    fun deleteRecord(
+        record: CrmRecord,
+        onResult: (Result<Int>) -> Unit = {}
+    ) {
+        deleteRecords(setOf(record.id), onResult)
+    }
+
     fun prepareCameraCaptureUri(): Uri {
         val dir = java.io.File(app.cacheDir, "camera_captures").apply { mkdirs() }
         val file = java.io.File(dir, "slip_${System.currentTimeMillis()}.jpg")
