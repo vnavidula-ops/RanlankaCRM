@@ -177,6 +177,35 @@ class FirestoreRestClient {
         throw lastError ?: FirestoreRestException(500, "Failed to update accessControl")
     }
 
+    suspend fun patchBossCallLogsSafely(
+        projectId: String,
+        apiKey: String,
+        payload: com.example.callcrm.model.BossCallLogPayload
+    ): String = withContext(Dispatchers.IO) {
+        val patchJson = FirestoreRestCodec.buildBossCallLogsPatchBody(payload)
+        val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
+        val url = StringBuilder(baseDocUrl(projectId))
+            .append("?updateMask.fieldPaths=bossCallLogs")
+            .append("&key=").append(encodedKey)
+            .toString()
+
+        val request = Request.Builder()
+            .url(url)
+            .patch(patchJson.toRequestBody(jsonMediaType))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw FirestoreRestException(
+                    code = response.code,
+                    message = parseFirestoreError(body, response.code)
+                )
+            }
+            body
+        }
+    }
+
     /**
      * Atomically replaces/adds ONLY demo records (`demo_rec_*`) on the shared Firestore document
      * while preserving every real record untouched. Returns (updatedRawJson, addedDemoCount).
@@ -246,13 +275,14 @@ class FirestoreRestClient {
     ): Pair<String, Int> = withContext(Dispatchers.IO) {
         val maxAttempts = 6
         var lastError: Throwable? = null
+        var totalRemoved = 0
 
         for (attempt in 1..maxAttempts) {
             val currentDocRaw = fetchSharedStateRaw(projectId, apiKey)
             val (updateTime, serverValuesArray) = FirestoreRestCodec.extractRawRecordsValuesArray(currentDocRaw)
             val (filteredArray, removedCount) = DemoDataProvider.filterOutDemoValues(serverValuesArray)
             if (removedCount == 0) {
-                return@withContext currentDocRaw to 0
+                return@withContext currentDocRaw to totalRemoved
             }
             val patchJson = FirestoreRestCodec.buildRecordsPatchBody(filteredArray)
 
@@ -273,17 +303,28 @@ class FirestoreRestClient {
             val result = client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (response.isSuccessful) {
-                    return@withContext body to removedCount
+                    totalRemoved += removedCount
+                    val (_, afterValues) = FirestoreRestCodec.extractRawRecordsValuesArray(body)
+                    val (_, remainingDemo) = DemoDataProvider.filterOutDemoValues(afterValues)
+                    if (remainingDemo == 0 || attempt == maxAttempts) {
+                        return@withContext body to totalRemoved
+                    }
+                    FirestoreRestException(
+                        code = 409,
+                        message = "Demo records re-appeared during cleanup; retrying.",
+                        isPreconditionConflict = true
+                    )
+                } else {
+                    val isConflict = response.code == 409 ||
+                        response.code == 412 ||
+                        body.contains("FAILED_PRECONDITION", ignoreCase = true) ||
+                        body.contains("ABORTED", ignoreCase = true)
+                    FirestoreRestException(
+                        code = response.code,
+                        message = parseFirestoreError(body, response.code),
+                        isPreconditionConflict = isConflict
+                    )
                 }
-                val isConflict = response.code == 409 ||
-                    response.code == 412 ||
-                    body.contains("FAILED_PRECONDITION", ignoreCase = true) ||
-                    body.contains("ABORTED", ignoreCase = true)
-                FirestoreRestException(
-                    code = response.code,
-                    message = parseFirestoreError(body, response.code),
-                    isPreconditionConflict = isConflict
-                )
             }
 
             lastError = result

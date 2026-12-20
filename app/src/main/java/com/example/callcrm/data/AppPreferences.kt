@@ -69,6 +69,7 @@ class AppPreferences(private val context: Context) {
         val SIM2_ENABLED = booleanPreferencesKey("sim2_enabled")
         val SIM1_COMPANY = stringPreferencesKey("sim1_company")
         val SIM2_COMPANY = stringPreferencesKey("sim2_company")
+        val SHARE_BOSS_CALL_LOGS = booleanPreferencesKey("share_boss_call_logs")
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.callCrmDataStore.data.map { prefs ->
@@ -92,7 +93,8 @@ class AppPreferences(private val context: Context) {
             sim1Enabled = prefs[Keys.SIM1_ENABLED] ?: true,
             sim2Enabled = prefs[Keys.SIM2_ENABLED] ?: true,
             sim1Company = prefs[Keys.SIM1_COMPANY] ?: AppSettingsState.DEFAULT_SIM1_COMPANY,
-            sim2Company = prefs[Keys.SIM2_COMPANY] ?: AppSettingsState.DEFAULT_SIM2_COMPANY
+            sim2Company = prefs[Keys.SIM2_COMPANY] ?: AppSettingsState.DEFAULT_SIM2_COMPANY,
+            shareBossCallLogs = prefs[Keys.SHARE_BOSS_CALL_LOGS] ?: true
         )
     }
 
@@ -207,7 +209,8 @@ class AppPreferences(private val context: Context) {
                 sim1Enabled = prefs[Keys.SIM1_ENABLED] ?: true,
                 sim2Enabled = prefs[Keys.SIM2_ENABLED] ?: true,
                 sim1Company = prefs[Keys.SIM1_COMPANY] ?: AppSettingsState.DEFAULT_SIM1_COMPANY,
-                sim2Company = prefs[Keys.SIM2_COMPANY] ?: AppSettingsState.DEFAULT_SIM2_COMPANY
+                sim2Company = prefs[Keys.SIM2_COMPANY] ?: AppSettingsState.DEFAULT_SIM2_COMPANY,
+                shareBossCallLogs = prefs[Keys.SHARE_BOSS_CALL_LOGS] ?: true
             )
             val updated = transform(current)
             prefs[Keys.PROJECT_ID] = updated.projectId
@@ -228,6 +231,7 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.SIM2_ENABLED] = updated.sim2Enabled
             prefs[Keys.SIM1_COMPANY] = updated.sim1Company
             prefs[Keys.SIM2_COMPANY] = updated.sim2Company
+            prefs[Keys.SHARE_BOSS_CALL_LOGS] = updated.shareBossCallLogs
         }
     }
 

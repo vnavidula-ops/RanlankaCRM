@@ -149,6 +149,9 @@ fun SettingsScreen(
     onViewAllCallLogs: () -> Unit,
     onToggleShowAllCallLogs: (Boolean) -> Unit,
     onUpdateSimSettings: (slot: Int, enabled: Boolean?, company: String?) -> Unit = { _, _, _ -> },
+    onToggleShareBossCallLogs: (Boolean) -> Unit = {},
+    bossSyncedCallsCount: Int = 0,
+    bossLastSyncedAt: String = "",
     onAddMemberNumber: (name: String, phone: String) -> Unit,
     onRemoveMemberNumber: (phone: String) -> Unit,
     onSaveConnection: (String, String) -> Unit,
@@ -363,6 +366,41 @@ fun SettingsScreen(
                     checked = settings.showAllCallLogs,
                     onCheckedChange = onToggleShowAllCallLogs
                 )
+
+                if (activeRole == CrmUserRole.BOSS) {
+                    SettingsToggleRow(
+                        title = "Share Boss Call Log with Admin",
+                        subtitle = if (settings.shareBossCallLogs) {
+                            if (bossLastSyncedAt.isNotBlank()) {
+                                "Active • $bossSyncedCallsCount calls synced ($bossLastSyncedAt)"
+                            } else {
+                                "Active • Syncs automatically to Admin"
+                            }
+                        } else {
+                            "Paused • Admin will not receive new call updates"
+                        },
+                        checked = settings.shareBossCallLogs,
+                        onCheckedChange = onToggleShareBossCallLogs
+                    )
+                } else if (isAdmin) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = GoldAccent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (bossLastSyncedAt.isNotBlank()) {
+                                "💎 Boss Call Log: $bossSyncedCallsCount calls synced ($bossLastSyncedAt). View & save to Web CRM in Calls → Boss Calls."
+                            } else {
+                                "💎 Boss Call Log: Waiting for Boss phone to sync. Open Calls → Boss Calls once synced."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
 
                 OutlinedButton(
                     onClick = { CallerIdNotificationListener.openNotificationAccessSettings(context) },
@@ -1025,6 +1063,7 @@ private fun AdminDemoDataCard(
     val isActive = demoRecordsCount > 0
     var isWorking by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
     var showRemoveConfirm by remember { mutableStateOf(false) }
 
     SettingsCard(title = "🎬 Video Demo Data (Admin)") {
@@ -1060,6 +1099,7 @@ private fun AdminDemoDataCard(
                     checked = isActive,
                     onCheckedChange = { wantOn ->
                         errorMsg = null
+                        statusMsg = null
                         if (wantOn) {
                             isWorking = true
                             onEnableDemoData { res ->
@@ -1080,6 +1120,15 @@ private fun AdminDemoDataCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        if (!statusMsg.isNullOrBlank()) {
+            Text(
+                text = statusMsg.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = StatusGreen,
+                fontWeight = FontWeight.Medium
+            )
+        }
 
         if (!errorMsg.isNullOrBlank()) {
             Text(
@@ -1112,6 +1161,41 @@ private fun AdminDemoDataCard(
                     fontWeight = FontWeight.Bold
                 )
             }
+        } else {
+            OutlinedButton(
+                onClick = {
+                    errorMsg = null
+                    statusMsg = null
+                    isWorking = true
+                    onRemoveDemoData { res ->
+                        isWorking = false
+                        res.onSuccess { removed ->
+                            statusMsg = if (removed > 0) {
+                                "Removed $removed leftover demo records from Web & Android CRM."
+                            } else {
+                                "Live Web CRM checked: 0 demo records remain in database. Refresh your Web CRM browser tab if cached."
+                            }
+                        }.onFailure {
+                            errorMsg = it.message ?: "Failed to scan Web CRM"
+                        }
+                    }
+                },
+                enabled = !isWorking,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_scan_clean_demo_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Scan and clean demo data on Web CRM"
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Scan & Clean Web CRM",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 
@@ -1129,10 +1213,17 @@ private fun AdminDemoDataCard(
                     onClick = {
                         showRemoveConfirm = false
                         errorMsg = null
+                        statusMsg = null
                         isWorking = true
                         onRemoveDemoData { res ->
                             isWorking = false
-                            res.onFailure { errorMsg = it.message ?: "Failed to remove demo data" }
+                            res.onSuccess { removed ->
+                                statusMsg = if (removed > 0) {
+                                    "Removed $removed demo records from Web & Android CRM."
+                                } else {
+                                    "Live Web CRM checked: 0 demo records remain in database. Refresh your Web CRM tab if cached."
+                                }
+                            }.onFailure { errorMsg = it.message ?: "Failed to remove demo data" }
                         }
                     },
                     modifier = Modifier.testTag("confirm_remove_demo_button")

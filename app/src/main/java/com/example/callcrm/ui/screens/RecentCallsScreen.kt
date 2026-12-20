@@ -54,6 +54,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -79,6 +82,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.callcrm.call.CallerIdNotificationListener
 import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.DeviceCallLogReader
+import com.example.callcrm.model.BossCallLogPayload
 import com.example.callcrm.model.CallRecordingFile
 import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.ui.components.InfoChip
@@ -116,11 +120,16 @@ fun RecentCallsScreen(
     onOpenCallForm: (DeviceCallLogEntry) -> Unit,
     onOpenSettings: () -> Unit,
     onToggleShowTodayOnly: () -> Unit,
-    onRequestPermissions: () -> Unit
+    onRequestPermissions: () -> Unit,
+    isAdmin: Boolean = false,
+    bossCalls: List<DeviceCallLogEntry> = emptyList(),
+    bossCallMeta: BossCallLogPayload = BossCallLogPayload()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val hasPermission = remember(calls) { DeviceCallLogReader.hasCallLogPermission(context) }
+    var viewingBossCalls by remember(isAdmin) { mutableStateOf(false) }
+    val activeCalls = if (isAdmin && viewingBossCalls) bossCalls else calls
 
     var isTruecallerInstalled by remember {
         mutableStateOf(CallerIdNotificationListener.isTruecallerInstalled(context))
@@ -145,15 +154,15 @@ fun RecentCallsScreen(
     var filter by remember { mutableStateOf(CallLogFilter.ALL) }
     var selectedCustomerEntry by remember { mutableStateOf<DeviceCallLogEntry?>(null) }
 
-    val filtered = remember(calls, search, filter) {
+    val filtered = remember(activeCalls, search, filter) {
         val base = when (filter) {
-            CallLogFilter.ALL -> calls
-            CallLogFilter.NOT_SAVED -> calls.filter { !it.isSavedOnCallDate }
-            CallLogFilter.SAVED -> calls.filter { it.isSavedOnCallDate }
-            CallLogFilter.REGULAR_CUSTOMERS -> calls.filter { it.isRegularCustomer }
-            CallLogFilter.NEW_CUSTOMERS -> calls.filter { it.isNewCustomer }
-            CallLogFilter.REGULAR_CALLERS -> calls.filter { it.isRegularCaller }
-            CallLogFilter.NEW_CALLERS -> calls.filter { !it.isRegularCustomer && !it.isNewCustomer && !it.isRegularCaller }
+            CallLogFilter.ALL -> activeCalls
+            CallLogFilter.NOT_SAVED -> activeCalls.filter { !it.isSavedOnCallDate }
+            CallLogFilter.SAVED -> activeCalls.filter { it.isSavedOnCallDate }
+            CallLogFilter.REGULAR_CUSTOMERS -> activeCalls.filter { it.isRegularCustomer }
+            CallLogFilter.NEW_CUSTOMERS -> activeCalls.filter { it.isNewCustomer }
+            CallLogFilter.REGULAR_CALLERS -> activeCalls.filter { it.isRegularCaller }
+            CallLogFilter.NEW_CALLERS -> activeCalls.filter { !it.isRegularCustomer && !it.isNewCustomer && !it.isRegularCaller }
         }
         if (search.isBlank()) base else {
             val q = search.trim()
@@ -185,15 +194,26 @@ fun RecentCallsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (showAllCallLogs) "📲 All Call Log" else "📲 Today's Call Log",
+                        text = when {
+                            isAdmin && viewingBossCalls -> "💎 Boss Call Log"
+                            showAllCallLogs -> "📲 All Call Log"
+                            else -> "📲 Today's Call Log"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (showAllCallLogs) {
-                            "Showing all call history • Tap Settings to filter or hide members"
-                        } else {
-                            "Showing today's calls only • Open Settings for All Call Log"
+                        text = when {
+                            isAdmin && viewingBossCalls ->
+                                if (bossCallMeta.lastSyncedAt.isNotBlank()) {
+                                    "${bossCallMeta.ownerName.ifBlank { "Boss" }} • Synced ${bossCallMeta.lastSyncedAt} • Tap + to save to Web"
+                                } else {
+                                    "Waiting for Boss phone to sync calls"
+                                }
+                            showAllCallLogs ->
+                                "Showing all call history • Tap Settings to filter or hide members"
+                            else ->
+                                "Showing today's calls only • Open Settings for All Call Log"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -214,7 +234,29 @@ fun RecentCallsScreen(
                 }
             }
 
-            if (showAllCallLogs) {
+            if (isAdmin) {
+                Spacer(Modifier.height(8.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = !viewingBossCalls,
+                        onClick = { viewingBossCalls = false },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        modifier = Modifier.testTag("calls_tab_my")
+                    ) {
+                        Text("My Calls (${calls.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
+                        selected = viewingBossCalls,
+                        onClick = { viewingBossCalls = true },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        modifier = Modifier.testTag("calls_tab_boss")
+                    ) {
+                        Text("Boss Calls (${bossCalls.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            if (!(isAdmin && viewingBossCalls) && showAllCallLogs) {
                 Spacer(Modifier.height(4.dp))
                 Surface(
                     onClick = onToggleShowTodayOnly,
@@ -286,7 +328,7 @@ fun RecentCallsScreen(
                 }
             }
 
-            if (!hasPermission) {
+            if (!hasPermission && !(isAdmin && viewingBossCalls)) {
                 Spacer(Modifier.height(16.dp))
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -350,10 +392,15 @@ fun RecentCallsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (showAllCallLogs) {
-                                "No matching calls found on this device."
-                            } else {
-                                "No calls recorded for today yet. Tap Settings above to view All Call Log."
+                            text = when {
+                                isAdmin && viewingBossCalls && bossCalls.isEmpty() ->
+                                    "No Boss call logs synced yet. Once Boss signs in on their phone with internet, their calls will appear here automatically."
+                                isAdmin && viewingBossCalls ->
+                                    "No matching Boss calls for this filter."
+                                showAllCallLogs ->
+                                    "No matching calls found on this device."
+                                else ->
+                                    "No calls recorded for today yet. Tap Settings above to view All Call Log."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -383,7 +430,8 @@ fun RecentCallsScreen(
         androidx.compose.runtime.key("${detailEntry.phone}_${detailEntry.id}") {
             CallCustomerDetailSheet(
                 entry = detailEntry,
-                allRecentCalls = calls,
+                allRecentCalls = activeCalls,
+                allowLocalRecordings = !(isAdmin && viewingBossCalls),
                 onDismiss = { selectedCustomerEntry = null },
                 onOpenCallForm = {
                     selectedCustomerEntry = null
@@ -541,6 +589,7 @@ private fun RecentCallCard(
 private fun CallCustomerDetailSheet(
     entry: DeviceCallLogEntry,
     allRecentCalls: List<DeviceCallLogEntry>,
+    allowLocalRecordings: Boolean = true,
     onDismiss: () -> Unit,
     onOpenCallForm: () -> Unit
 ) {
@@ -559,8 +608,8 @@ private fun CallCustomerDetailSheet(
         hasAudioPermission = granted
     }
 
-    LaunchedEffect(entry, hasAudioPermission, allRecentCalls) {
-        if (hasAudioPermission) {
+    LaunchedEffect(entry, hasAudioPermission, allRecentCalls, allowLocalRecordings) {
+        if (allowLocalRecordings && hasAudioPermission) {
             scanningRecordings = true
             recordings = withContext(Dispatchers.IO) {
                 val dupName = entry.name.trim().isNotBlank() && allRecentCalls.any { other ->
@@ -750,7 +799,8 @@ private fun CallCustomerDetailSheet(
                 }
             }
 
-            // Call Recording Playback section
+            // Call Recording Playback section (local device calls only — remote Boss calls do not carry audio files)
+            if (allowLocalRecordings) {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
@@ -880,6 +930,7 @@ private fun CallCustomerDetailSheet(
                         }
                     }
                 }
+            }
             }
 
             // Recent call attempts for this customer

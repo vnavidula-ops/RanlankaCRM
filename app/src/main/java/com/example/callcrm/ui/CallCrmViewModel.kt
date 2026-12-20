@@ -113,6 +113,20 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private val _recentCalls = MutableStateFlow<List<DeviceCallLogEntry>>(emptyList())
     val recentCalls: StateFlow<List<DeviceCallLogEntry>> = _recentCalls.asStateFlow()
 
+    val bossCallsForAdmin: StateFlow<List<DeviceCallLogEntry>> = sharedState
+        .combine(authSession) { state, session ->
+            if (session.isAdmin) {
+                CrmRepository.enrichBossCallsWithCrm(
+                    rawCalls = state.bossCallLogs.calls,
+                    records = state.records,
+                    pendingRecordIds = state.pendingRecordIds
+                )
+            } else {
+                emptyList()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
@@ -349,6 +363,14 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             _recentCalls.value = entries
+            if (authSession.value.effectiveRole == CrmUserRole.BOSS &&
+                settings.value.shareBossCallLogs &&
+                entries.isNotEmpty()
+            ) {
+                launch(Dispatchers.IO) {
+                    repository.uploadBossCallLogs(entries)
+                }
+            }
         }
     }
 
@@ -1137,6 +1159,22 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setShareBossCallLogs(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(shareBossCallLogs = enabled) }
+            if (enabled && authSession.value.effectiveRole == CrmUserRole.BOSS) {
+                val res = repository.uploadBossCallLogs(_recentCalls.value, force = true)
+                res.onSuccess { count ->
+                    _snackbarEvents.tryEmit("Boss call log sharing ON • Synced $count calls to Admin")
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.message ?: "Enabled — will sync when online")
+                }
+            } else if (!enabled) {
+                _snackbarEvents.tryEmit("Boss call log sharing paused on this phone")
+            }
+        }
+    }
+
     fun setCallMonitorEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.updateSettings { it.copy(callMonitorEnabled = enabled) }
@@ -1467,7 +1505,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             val res = repository.removeDemoData()
             if (res.isSuccess) {
                 val count = res.getOrDefault(0)
-                _snackbarEvents.tryEmit("Demo Mode OFF • Removed $count demo records (real data untouched)")
+                val msg = if (count > 0) {
+                    "Demo Mode OFF • Removed $count demo records from Android & Web CRM (real data untouched)"
+                } else {
+                    "Live Web CRM checked • 0 demo records left in database. Refresh your Web CRM tab if cached."
+                }
+                _snackbarEvents.tryEmit(msg)
             } else {
                 _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "Failed to remove demo data")
             }

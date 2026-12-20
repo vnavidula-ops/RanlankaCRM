@@ -360,11 +360,21 @@ data class AuthSessionState(
     }
 }
 
+data class BossCallLogPayload(
+    val ownerName: String = "",
+    val ownerEmail: String = "",
+    val ownerUid: String = "",
+    val lastSyncedAt: String = "",
+    val lastSyncedMillis: Long = 0L,
+    val calls: List<DeviceCallLogEntry> = emptyList()
+)
+
 data class CrmSharedState(
     val records: List<CrmRecord> = emptyList(),
     val settings: CrmWebSettings = CrmWebSettings(),
     val accessControl: CrmAccessControlConfig = CrmAccessControlConfig(),
     val customFieldsConfig: List<CustomFieldConfig> = emptyList(),
+    val bossCallLogs: BossCallLogPayload = BossCallLogPayload(),
     val updateTime: String = "",
     val pendingRecordIds: Set<String> = emptySet()
 )
@@ -392,7 +402,8 @@ data class AppSettingsState(
     val sim1Enabled: Boolean = true,
     val sim2Enabled: Boolean = true,
     val sim1Company: String = DEFAULT_SIM1_COMPANY,
-    val sim2Company: String = DEFAULT_SIM2_COMPANY
+    val sim2Company: String = DEFAULT_SIM2_COMPANY,
+    val shareBossCallLogs: Boolean = true
 ) {
     companion object {
         const val DEFAULT_PROJECT_ID = "call-and-visit-crm"

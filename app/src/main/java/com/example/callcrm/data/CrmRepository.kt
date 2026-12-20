@@ -7,12 +7,14 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.example.callcrm.model.AppSettingsState
 import com.example.callcrm.model.AuthSessionState
+import com.example.callcrm.model.BossCallLogPayload
 import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmSharedState
 import com.example.callcrm.model.CrmUserAccount
 import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.CustomerHistoryTag
+import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.model.PendingMutation
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.model.SyncStatusType
@@ -64,6 +66,11 @@ class CrmRepository(private val context: Context) {
 
     private val _isOnline = MutableStateFlow(checkCurrentlyOnline())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    @Volatile
+    private var lastUploadedBossCallFingerprint: String = ""
+    @Volatile
+    private var lastUploadedBossCallAtMillis: Long = 0L
 
     init {
         scope.launch {
@@ -1042,7 +1049,8 @@ class CrmRepository(private val context: Context) {
                 .filter { mutation ->
                     when (mutation) {
                         is PendingMutation.AddRecord -> DemoDataProvider.isDemoRecord(mutation.record)
-                        is PendingMutation.OverlayRecord -> mutation.recordId.startsWith(DemoDataProvider.DEMO_ID_PREFIX)
+                        is PendingMutation.OverlayRecord ->
+                            mutation.recordId.trim().startsWith(DemoDataProvider.DEMO_ID_PREFIX, ignoreCase = true)
                     }
                 }
                 .map { it.mutationId }
@@ -1061,6 +1069,56 @@ class CrmRepository(private val context: Context) {
                 errorMessage = null
             )
             removedCount
+        }
+    }
+
+    suspend fun uploadBossCallLogs(
+        calls: List<DeviceCallLogEntry>,
+        force: Boolean = false
+    ): Result<Int> = syncMutex.withLock {
+        val session = authSessionFlow.first()
+        if (session.effectiveRole != CrmUserRole.BOSS) {
+            return@withLock Result.success(0)
+        }
+        val settings = preferences.getSettings()
+        if (!settings.shareBossCallLogs) {
+            return@withLock Result.success(0)
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(IOException("Offline — Boss call logs will sync when online."))
+        }
+        val trimmed = calls
+            .sortedByDescending { it.timestampMillis }
+            .take(120)
+        val ownerUid = session.effectiveUid()
+        val fingerprint = buildString {
+            append(ownerUid).append('|').append(trimmed.size).append('|')
+            trimmed.take(5).forEach {
+                append(it.id).append(':').append(it.timestampMillis).append(':').append(it.durationSeconds).append(';')
+            }
+        }
+        val now = System.currentTimeMillis()
+        if (!force && fingerprint == lastUploadedBossCallFingerprint && (now - lastUploadedBossCallAtMillis) < 120_000L) {
+            return@withLock Result.success(trimmed.size)
+        }
+        return@withLock runCatching {
+            val payload = BossCallLogPayload(
+                ownerName = session.effectiveDisplayName.ifBlank { "Boss" },
+                ownerEmail = session.displayEmail,
+                ownerUid = ownerUid,
+                lastSyncedAt = "${FormatUtils.todayDate()} ${FormatUtils.currentTimeHm()}",
+                lastSyncedMillis = now,
+                calls = trimmed
+            )
+            val updatedRaw = restClient.patchBossCallLogsSafely(
+                projectId = settings.projectId,
+                apiKey = settings.apiKey,
+                payload = payload
+            )
+            preferences.saveCachedDocumentJson(updatedRaw)
+            lastUploadedBossCallFingerprint = fingerprint
+            lastUploadedBossCallAtMillis = now
+            trimmed.size
         }
     }
 
@@ -1135,6 +1193,74 @@ class CrmRepository(private val context: Context) {
     }
 
     companion object {
+        /**
+         * Enriches remotely synced Boss call log entries against the latest shared CRM records
+         * so Admin always sees live Saved / Not Saved / Regular Customer / New Customer badges.
+         */
+        fun enrichBossCallsWithCrm(
+            rawCalls: List<DeviceCallLogEntry>,
+            records: List<CrmRecord>,
+            pendingRecordIds: Set<String> = emptySet()
+        ): List<DeviceCallLogEntry> {
+            if (rawCalls.isEmpty()) return emptyList()
+            val distinctRecords = records
+                .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            val regularKeys = regularPhoneKeys(distinctRecords)
+            val newCustKeys = newCustomerPhoneKeys(distinctRecords)
+            val crmByPhoneAndDate = mutableSetOf<String>()
+            val crmNamesByPhone = mutableMapOf<String, String>()
+            for (rec in distinctRecords) {
+                val pKey = FormatUtils.normalizePhoneKey(rec.phone)
+                if (pKey.length >= 7) {
+                    val recIso = recordCallDateIso(rec)
+                    if (recIso.length == 10) crmByPhoneAndDate.add("$pKey|$recIso")
+                    if (rec.customerName.isNotBlank() && pKey !in crmNamesByPhone) {
+                        crmNamesByPhone[pKey] = rec.customerName
+                    }
+                }
+            }
+            return rawCalls.map { entry ->
+                val phoneKey = FormatUtils.normalizePhoneKey(entry.phone)
+                val callDateIso = FormatUtils.normalizeIsoDate(entry.callDate)
+                val isRegularCustomer = phoneKey.length >= 7 && phoneKey in regularKeys
+                val isNewCustomer = phoneKey.length >= 7 && phoneKey in newCustKeys
+                val isClosed = isRegularCustomer || isNewCustomer
+                val matchingCrm = if (phoneKey.length >= 7) {
+                    distinctRecords.filter { FormatUtils.normalizePhoneKey(it.phone) == phoneKey }
+                } else if (entry.name.isNotBlank()) {
+                    distinctRecords.filter { it.customerName.equals(entry.name, ignoreCase = true) }
+                } else emptyList()
+                val sameDayMatching = if (callDateIso.length == 10) {
+                    matchingCrm.filter { recordCallDateIso(it) == callDateIso }
+                } else emptyList()
+                val savedOnCallDate = if (phoneKey.length >= 7) {
+                    callDateIso.length == 10 && "$phoneKey|$callDateIso" in crmByPhoneAndDate
+                } else {
+                    sameDayMatching.isNotEmpty()
+                }
+                val isPendingSync = savedOnCallDate && sameDayMatching.any { it.id in pendingRecordIds }
+                val matchingDates = if (phoneKey.length >= 7) {
+                    matchingCrm.mapNotNull { recordCallDateIso(it).takeIf { d -> d.length == 10 } }.distinct()
+                } else emptyList()
+                val hasPrior = (callDateIso.length == 10 && matchingDates.any { it < callDateIso }) ||
+                    matchingDates.size >= 2
+                val resolvedName = entry.name.ifBlank {
+                    if (phoneKey.isNotEmpty()) crmNamesByPhone[phoneKey].orEmpty() else ""
+                }
+                entry.copy(
+                    name = resolvedName,
+                    nameSource = if (entry.name.isBlank() && resolvedName.isNotBlank()) "CRM" else entry.nameSource,
+                    isInCrm = savedOnCallDate,
+                    isSavedOnCallDate = savedOnCallDate,
+                    isPendingSync = isPendingSync,
+                    isClosedCustomer = isClosed,
+                    isNewCustomer = isNewCustomer,
+                    isRegularCustomer = isRegularCustomer,
+                    isRegularCaller = !isClosed && hasPrior
+                )
+            }
+        }
+
         data class CustomerHistoryInfo(
             val tag: CustomerHistoryTag = CustomerHistoryTag.NONE,
             val priorRecordCount: Int = 0,

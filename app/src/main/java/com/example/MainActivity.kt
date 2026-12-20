@@ -156,6 +156,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
     val recentCalls by viewModel.recentCalls.collectAsStateWithLifecycle()
+    val bossCalls by viewModel.bossCallsForAdmin.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val pendingCapturedCall by viewModel.pendingCapturedCall.collectAsStateWithLifecycle()
     val requestedTab by viewModel.requestedTab.collectAsStateWithLifecycle()
@@ -277,6 +278,9 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             onViewAllCallLogs = { viewModel.setShowAllCallLogs(showAll = true, navigateToCalls = true) },
             onToggleShowAllCallLogs = { viewModel.setShowAllCallLogs(showAll = it) },
             onUpdateSimSettings = { slot, enabled, company -> viewModel.updateSimSettings(slot, enabled, company) },
+            onToggleShareBossCallLogs = { viewModel.setShareBossCallLogs(it) },
+            bossSyncedCallsCount = sharedState.bossCallLogs.calls.size,
+            bossLastSyncedAt = sharedState.bossCallLogs.lastSyncedAt,
             onAddMemberNumber = { name, phone -> viewModel.addMemberNumber(name, phone) },
             onRemoveMemberNumber = { phone -> viewModel.removeMemberNumber(phone) },
             onSaveConnection = { projectId, apiKey ->
@@ -502,7 +506,10 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             onToggleShowTodayOnly = { viewModel.setShowAllCallLogs(showAll = false) },
                             onRequestPermissions = {
                                 permissionLauncher.launch(requiredRuntimePermissions())
-                            }
+                            },
+                            isAdmin = authSession.isAdmin,
+                            bossCalls = bossCalls,
+                            bossCallMeta = sharedState.bossCallLogs
                         )
                         MainTab.SUMMARY -> SummaryScreen(
                             records = sharedState.records,

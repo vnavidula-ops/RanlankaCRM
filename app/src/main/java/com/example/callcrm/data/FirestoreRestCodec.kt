@@ -1,11 +1,14 @@
 package com.example.callcrm.data
 
+import com.example.callcrm.model.BossCallLogPayload
+import com.example.callcrm.model.CallAttempt
 import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmSharedState
 import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.CustomFieldConfig
 import com.example.callcrm.model.CustomFieldTarget
+import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.util.FormatUtils
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,12 +28,14 @@ object FirestoreRestCodec {
         val settings = parseSettings(fields.optJSONObject("settings"), respectSavedCompanies = respectSavedCompanies)
         val accessControl = parseAccessControl(fields.optJSONObject("accessControl"), settings)
         val customFields = parseCustomFieldsConfig(fields.optJSONObject("customFieldsConfig"))
+        val bossCallLogs = parseBossCallLogs(fields.optJSONObject("bossCallLogs"))
 
         return CrmSharedState(
             records = records,
             settings = settings,
             accessControl = accessControl,
             customFieldsConfig = customFields,
+            bossCallLogs = bossCallLogs,
             updateTime = updateTime
         )
     }
@@ -596,5 +601,136 @@ object FirestoreRestCodec {
                 put("fields", fields)
             })
         }
+    }
+
+    private fun parseBossCallLogs(bossField: JSONObject?): BossCallLogPayload {
+        val fields = bossField?.optJSONObject("mapValue")?.optJSONObject("fields")
+            ?: return BossCallLogPayload()
+        val callValues = fields.optJSONObject("calls")
+            ?.optJSONObject("arrayValue")
+            ?.optJSONArray("values")
+            ?: JSONArray()
+        val calls = ArrayList<DeviceCallLogEntry>(callValues.length())
+        for (i in 0 until callValues.length()) {
+            val itemFields = callValues.optJSONObject(i)
+                ?.optJSONObject("mapValue")
+                ?.optJSONObject("fields") ?: continue
+            val attemptsArr = itemFields.optJSONObject("attempts")
+                ?.optJSONObject("arrayValue")
+                ?.optJSONArray("values")
+            val attempts = mutableListOf<CallAttempt>()
+            if (attemptsArr != null) {
+                for (j in 0 until attemptsArr.length()) {
+                    val af = attemptsArr.optJSONObject(j)
+                        ?.optJSONObject("mapValue")
+                        ?.optJSONObject("fields") ?: continue
+                    attempts.add(
+                        CallAttempt(
+                            id = readString(af.optJSONObject("id")),
+                            direction = readString(af.optJSONObject("direction")).ifBlank { "Incoming" },
+                            durationText = readString(af.optJSONObject("durationText")).ifBlank { "0s" },
+                            durationSeconds = readDouble(af.optJSONObject("durationSeconds")).toLong(),
+                            timestampMillis = readDouble(af.optJSONObject("timestampMillis")).toLong(),
+                            callDate = readString(af.optJSONObject("callDate")),
+                            time = readString(af.optJSONObject("time")),
+                            simSlot = readDouble(af.optJSONObject("simSlot")).toInt(),
+                            simCompanyHint = readString(af.optJSONObject("simCompanyHint")),
+                            callSource = readString(af.optJSONObject("callSource"))
+                        )
+                    )
+                }
+            }
+            calls.add(
+                DeviceCallLogEntry(
+                    id = readString(itemFields.optJSONObject("id")),
+                    name = readString(itemFields.optJSONObject("name")),
+                    phone = readString(itemFields.optJSONObject("phone")),
+                    direction = readString(itemFields.optJSONObject("direction")).ifBlank { "Incoming" },
+                    durationText = readString(itemFields.optJSONObject("durationText")).ifBlank { "0s" },
+                    durationSeconds = readDouble(itemFields.optJSONObject("durationSeconds")).toLong(),
+                    timestampMillis = readDouble(itemFields.optJSONObject("timestampMillis")).toLong(),
+                    callDate = readString(itemFields.optJSONObject("callDate")),
+                    time = readString(itemFields.optJSONObject("time")),
+                    callCount = readDouble(itemFields.optJSONObject("callCount")).toInt().coerceAtLeast(1),
+                    calls = attempts,
+                    simSlot = itemFields.optJSONObject("simSlot")?.let { readDouble(it).toInt() } ?: -1,
+                    simCompanyHint = readString(itemFields.optJSONObject("simCompanyHint")),
+                    nameSource = readString(itemFields.optJSONObject("nameSource")),
+                    callSource = readString(itemFields.optJSONObject("callSource"))
+                )
+            )
+        }
+        return BossCallLogPayload(
+            ownerName = readString(fields.optJSONObject("ownerName")),
+            ownerEmail = readString(fields.optJSONObject("ownerEmail")),
+            ownerUid = readString(fields.optJSONObject("ownerUid")),
+            lastSyncedAt = readString(fields.optJSONObject("lastSyncedAt")),
+            lastSyncedMillis = readDouble(fields.optJSONObject("lastSyncedMillis")).toLong(),
+            calls = calls
+        )
+    }
+
+    fun buildBossCallLogsPatchBody(payload: BossCallLogPayload): String {
+        val callsArray = JSONArray()
+        for (entry in payload.calls.take(120)) {
+            val attemptsArr = JSONArray()
+            for (attempt in entry.calls.take(8)) {
+                val af = JSONObject().apply {
+                    put("id", stringVal(attempt.id))
+                    put("direction", stringVal(attempt.direction))
+                    put("durationText", stringVal(attempt.durationText))
+                    put("durationSeconds", numberVal(attempt.durationSeconds.toDouble()))
+                    put("timestampMillis", numberVal(attempt.timestampMillis.toDouble()))
+                    put("callDate", stringVal(attempt.callDate))
+                    put("time", stringVal(attempt.time))
+                    put("simSlot", numberVal(attempt.simSlot.toDouble()))
+                    put("simCompanyHint", stringVal(attempt.simCompanyHint))
+                    put("callSource", stringVal(attempt.callSource))
+                }
+                attemptsArr.put(JSONObject().apply {
+                    put("mapValue", JSONObject().apply { put("fields", af) })
+                })
+            }
+            val itemFields = JSONObject().apply {
+                put("id", stringVal(entry.id))
+                put("name", stringVal(entry.name))
+                put("phone", stringVal(entry.phone))
+                put("direction", stringVal(entry.direction))
+                put("durationText", stringVal(entry.durationText))
+                put("durationSeconds", numberVal(entry.durationSeconds.toDouble()))
+                put("timestampMillis", numberVal(entry.timestampMillis.toDouble()))
+                put("callDate", stringVal(entry.callDate))
+                put("time", stringVal(entry.time))
+                put("callCount", numberVal(entry.callCount.coerceAtLeast(1).toDouble()))
+                put("simSlot", numberVal(entry.simSlot.toDouble()))
+                put("simCompanyHint", stringVal(entry.simCompanyHint))
+                put("nameSource", stringVal(entry.nameSource))
+                put("callSource", stringVal(entry.callSource))
+                put("attempts", JSONObject().apply {
+                    put("arrayValue", JSONObject().apply { put("values", attemptsArr) })
+                })
+            }
+            callsArray.put(JSONObject().apply {
+                put("mapValue", JSONObject().apply { put("fields", itemFields) })
+            })
+        }
+
+        val bossFields = JSONObject().apply {
+            put("ownerName", stringVal(payload.ownerName))
+            put("ownerEmail", stringVal(payload.ownerEmail))
+            put("ownerUid", stringVal(payload.ownerUid))
+            put("lastSyncedAt", stringVal(payload.lastSyncedAt))
+            put("lastSyncedMillis", numberVal(payload.lastSyncedMillis.toDouble()))
+            put("calls", JSONObject().apply {
+                put("arrayValue", JSONObject().apply { put("values", callsArray) })
+            })
+        }
+
+        val fields = JSONObject().apply {
+            put("bossCallLogs", JSONObject().apply {
+                put("mapValue", JSONObject().apply { put("fields", bossFields) })
+            })
+        }
+        return JSONObject().apply { put("fields", fields) }.toString()
     }
 }

@@ -1159,4 +1159,124 @@ class FirestoreRestCodecTest {
         assertEquals(1, demoSummary.closedRegularCallerCount)
         assertEquals(2, demoSummary.closedNewCustomerCount)
     }
+
+    @Test
+    fun `enrichBossCallsWithCrm marks saved, pending sync, regular customer, and new caller accurately`() {
+        val bossCalls = listOf(
+            DeviceCallLogEntry(
+                id = "b1",
+                name = "Ruwan Silva",
+                phone = "0771112222",
+                direction = "Incoming",
+                durationText = "2m 10s",
+                durationSeconds = 130L,
+                timestampMillis = 1_765_700_000_000L,
+                callDate = "2026-12-19",
+                time = "10:15",
+                simSlot = 0,
+                simCompanyHint = "CMG"
+            ),
+            DeviceCallLogEntry(
+                id = "b2",
+                name = "",
+                phone = "+94 71 333 4444",
+                direction = "Outgoing",
+                durationText = "1m 05s",
+                durationSeconds = 65L,
+                timestampMillis = 1_765_700_100_000L,
+                callDate = "2026-12-19",
+                time = "10:20",
+                simSlot = 1,
+                simCompanyHint = "JE"
+            )
+        )
+        val records = listOf(
+            CrmRecord(
+                id = "r_old_closed",
+                customerName = "Ruwan Silva",
+                phone = "0771112222",
+                callDate = "2026-12-10",
+                status = "Business Closed"
+            ),
+            CrmRecord(
+                id = "r_today_saved",
+                customerName = "Ruwan Silva",
+                phone = "+94 77 111 2222",
+                callDate = "2026-12-19",
+                status = "Business Closed"
+            ),
+            CrmRecord(
+                id = "r_prev_name",
+                customerName = "Hashini Perera",
+                phone = "0713334444",
+                callDate = "2026-12-15",
+                status = "Price asking"
+            )
+        )
+        val enriched = CrmRepository.enrichBossCallsWithCrm(
+            rawCalls = bossCalls,
+            records = records,
+            pendingRecordIds = setOf("r_today_saved")
+        )
+        assertEquals(2, enriched.size)
+
+        val ruwan = enriched[0]
+        assertTrue(ruwan.isSavedOnCallDate)
+        assertTrue(ruwan.isPendingSync)
+        assertTrue(ruwan.isRegularCustomer)
+
+        val hashini = enriched[1]
+        assertEquals("Hashini Perera", hashini.name)
+        assertEquals("CRM", hashini.nameSource)
+        assertFalse(hashini.isSavedOnCallDate)
+        assertTrue(hashini.isRegularCaller)
+    }
+
+    @Test
+    fun `isDemoRecord catches rewritten demo records while protecting real customers`() {
+        val rewrittenByCreator = CrmRecord(
+            id = "web_12345",
+            customerName = "Edited Name",
+            phone = "0779998888",
+            source = "web",
+            createdById = "demo_nawala",
+            createdByName = "Staff"
+        )
+        val rewrittenByCreatorName = CrmRecord(
+            id = "web_12346",
+            customerName = "Edited Name",
+            phone = "0779998889",
+            source = "web",
+            createdByName = "Demo • Mount Lavinia"
+        )
+        val rewrittenBySignature = CrmRecord(
+            id = "web_12347",
+            customerName = "Nadeesha Perera",
+            phone = "+94 70 000 1001",
+            source = "web",
+            createdById = "u_admin",
+            createdByName = "Admin"
+        )
+        val realSameNameDifferentPhone = CrmRecord(
+            id = "real_1",
+            customerName = "Nadeesha Perera",
+            phone = "0771234567",
+            source = "android_call_crm",
+            createdById = "u_staff_1",
+            createdByName = "Nimal"
+        )
+        val realDifferentNameSameFakePhone = CrmRecord(
+            id = "real_2",
+            customerName = "Real Customer",
+            phone = "0700001001",
+            source = "web",
+            createdById = "u_staff_1",
+            createdByName = "Nimal"
+        )
+        assertTrue(com.example.callcrm.data.DemoDataProvider.isDemoRecord(rewrittenByCreator))
+        assertTrue(com.example.callcrm.data.DemoDataProvider.isDemoRecord(rewrittenByCreatorName))
+        assertTrue(com.example.callcrm.data.DemoDataProvider.isDemoRecord(rewrittenBySignature))
+        assertFalse(com.example.callcrm.data.DemoDataProvider.isDemoRecord(realSameNameDifferentPhone))
+        assertFalse(com.example.callcrm.data.DemoDataProvider.isDemoRecord(realDifferentNameSameFakePhone))
+    }
 }
