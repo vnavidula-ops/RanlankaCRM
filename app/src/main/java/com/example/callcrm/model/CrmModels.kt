@@ -31,6 +31,7 @@ data class CrmRecord(
     val createdById: String = "android_app",
     val createdByName: String = "Android App",
     val source: String = "android",
+    val createdAtMs: Long = 0L,
     val customValues: Map<String, String> = emptyMap(),
     /** Raw Firestore mapValue.fields JSON string preserved from server so extra web fields are never lost. */
     val rawFieldsJson: String? = null

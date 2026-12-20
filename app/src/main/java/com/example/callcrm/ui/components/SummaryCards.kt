@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -284,6 +285,18 @@ fun RanLankaSummaryHeroHeader(
                     style = Stroke(width = 1.dp.toPx())
                 )
             }
+
+            Image(
+                painter = painterResource(id = R.drawable.ranlanka_certified_stamp),
+                contentDescription = "Ran Lanka Certified Stamp",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 10.dp)
+                    .size(64.dp)
+                    .rotate(-8f)
+                    .alpha(0.24f)
+            )
 
             Column(
                 modifier = Modifier

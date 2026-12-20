@@ -100,6 +100,7 @@ object FirestoreRestCodec {
             createdById = readString(fields.optJSONObject("createdById")),
             createdByName = readString(fields.optJSONObject("createdByName")),
             source = readString(fields.optJSONObject("source")),
+            createdAtMs = readDouble(fields.optJSONObject("createdAtMs")).toLong(),
             customValues = customMap,
             rawFieldsJson = fields.toString()
         )
@@ -142,6 +143,9 @@ object FirestoreRestCodec {
         fields.put("createdById", stringVal(record.createdById))
         fields.put("createdByName", stringVal(record.createdByName))
         fields.put("source", stringVal(record.source))
+        if (record.createdAtMs > 0L) {
+            fields.put("createdAtMs", JSONObject().put("integerValue", record.createdAtMs.toString()))
+        }
         fields.put("customValues", customValuesMapVal(record.customValues))
 
         return JSONObject().apply {

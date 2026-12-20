@@ -250,10 +250,15 @@ class CrmRepository(private val context: Context) {
     }
 
     suspend fun addRecord(record: CrmRecord): SaveOutcome = withContext(scope.coroutineContext) {
+        val stampedRecord = if (record.createdAtMs > 0L) {
+            record
+        } else {
+            record.copy(createdAtMs = System.currentTimeMillis())
+        }
         val mutation = PendingMutation.AddRecord(
             mutationId = UUID.randomUUID().toString(),
-            createdAtMillis = System.currentTimeMillis(),
-            record = record
+            createdAtMillis = stampedRecord.createdAtMs,
+            record = stampedRecord
         )
         preferences.enqueueMutation(mutation)
         if (!checkCurrentlyOnline()) {
@@ -959,6 +964,7 @@ class CrmRepository(private val context: Context) {
             createdById = createdByUid,
             createdByName = createdByName,
             source = "android_photo_closed",
+            createdAtMs = System.currentTimeMillis(),
             customValues = customValues,
             rawFieldsJson = extraRawJson
         )

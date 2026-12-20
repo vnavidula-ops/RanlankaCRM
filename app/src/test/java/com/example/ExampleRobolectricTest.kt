@@ -570,4 +570,34 @@ class ExampleRobolectricTest {
     )
     assertEquals("real_web_99", keptId)
   }
+
+  @Test
+  fun `createdAtMs serializes as Firestore integerValue and preserves rawFieldsJson web fields`() {
+    val ts = 1_766_199_155_432L
+    val rawWebFields = org.json.JSONObject()
+      .put("invoiceNo", org.json.JSONObject().put("stringValue", "INV-2026-009"))
+      .put("customWebMeta", org.json.JSONObject().put("stringValue", "keep-me"))
+      .toString()
+    val rec = com.example.callcrm.model.CrmRecord(
+      id = "rec_ts_1",
+      callDate = "2026-12-19",
+      time = "19:30",
+      company = "Cash My Gold (CMG)",
+      customerName = "Amal Perera",
+      phone = "0771234567",
+      status = "Business Closed",
+      dealValue = 250000.0,
+      createdAtMs = ts,
+      rawFieldsJson = rawWebFields
+    )
+    val mapVal = FirestoreRestCodec.recordToFirestoreMapValue(rec)
+    val fields = mapVal.getJSONObject("mapValue").getJSONObject("fields")
+    assertEquals(ts.toString(), fields.getJSONObject("createdAtMs").getString("integerValue"))
+    assertEquals("INV-2026-009", fields.getJSONObject("invoiceNo").getString("stringValue"))
+    assertEquals("keep-me", fields.getJSONObject("customWebMeta").getString("stringValue"))
+
+    val parsed = FirestoreRestCodec.parseRecordFromFields(fields)
+    assertEquals(ts, parsed.createdAtMs)
+    assertTrue(parsed.rawFieldsJson.orEmpty().contains("INV-2026-009"))
+  }
 }

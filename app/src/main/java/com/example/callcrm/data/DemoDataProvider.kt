@@ -588,6 +588,11 @@ object DemoDataProvider {
                 ),
                 rawFieldsJson = demoRawJson(extra = mapOf("outcomeDate" to today))
             )
-        )
+        ).let { list ->
+            val baseMs = System.currentTimeMillis()
+            list.mapIndexed { idx, rec ->
+                if (rec.createdAtMs > 0L) rec else rec.copy(createdAtMs = baseMs + idx * 1_000L)
+            }
+        }
     }
 }

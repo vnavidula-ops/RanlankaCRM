@@ -893,6 +893,9 @@ object SummaryPdfExporter {
             val watermarkBitmap = runCatching {
                 BitmapFactory.decodeResource(context.resources, R.drawable.ranlanka_watermark)
             }.getOrNull()
+            val certifiedStampBitmap = runCatching {
+                BitmapFactory.decodeResource(context.resources, R.drawable.ranlanka_certified_stamp)
+            }.getOrNull()
 
             val effectiveSnapshot = overallSnapshot ?: SummaryReportCalculator.calculateOverallSnapshot(
                 records = summary.dayRecords,
@@ -907,6 +910,7 @@ object SummaryPdfExporter {
                 customHeader = customHeader,
                 logoBitmap = logoBitmap,
                 watermarkBitmap = watermarkBitmap,
+                certifiedStampBitmap = certifiedStampBitmap,
                 hideZeros = hideZeros
             )
             try {
@@ -966,6 +970,7 @@ object SummaryPdfExporter {
                 runCatching { document.close() }
                 runCatching { logoBitmap?.recycle() }
                 runCatching { watermarkBitmap?.recycle() }
+                runCatching { certifiedStampBitmap?.recycle() }
             }
         }
     }
@@ -990,6 +995,7 @@ object SummaryPdfExporter {
         customHeader: String,
         logoBitmap: Bitmap?,
         watermarkBitmap: Bitmap?,
+        certifiedStampBitmap: Bitmap? = null,
         hideZeros: Boolean = true
     ): PdfDocument {
         val doc = PdfDocument()
@@ -1389,6 +1395,37 @@ object SummaryPdfExporter {
                 canvas.drawLine(margin, y + 16.5f, pageWidth - margin, y + 16.5f, strokePaint)
                 y += 18f
             }
+        }
+
+        if (certifiedStampBitmap != null && certifiedStampBitmap.width > 0 && certifiedStampBitmap.height > 0) {
+            val stampSize = 68f
+            if (y > pageHeight - stampSize - 42f) {
+                drawFooter(canvas, pageNum)
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                canvas = page.canvas
+                paintLightBackdrop(canvas)
+                y = margin + 12f
+            }
+            val stampLeft = pageWidth - margin - stampSize - 6f
+            val stampTop = pageHeight - 36f - stampSize
+            val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = 220 }
+            canvas.save()
+            canvas.rotate(-7f, stampLeft + stampSize / 2f, stampTop + stampSize / 2f)
+            canvas.drawBitmap(
+                certifiedStampBitmap,
+                Rect(0, 0, certifiedStampBitmap.width, certifiedStampBitmap.height),
+                RectF(stampLeft, stampTop, stampLeft + stampSize, stampTop + stampSize),
+                stampPaint
+            )
+            canvas.restore()
+            canvas.drawText(
+                "Officially Certified • Ran Lanka Gem & Jewellery (Pvt) Ltd.",
+                margin,
+                pageHeight - 38f,
+                footerPaint
+            )
         }
 
         drawFooter(canvas, pageNum)

@@ -539,6 +539,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     createdById = authSession.value.effectiveUid(),
                     createdByName = authSession.value.effectiveDisplayName,
                     source = source,
+                    createdAtMs = now,
                     customValues = cleanCustom + mapOf(
                         "createdByRole" to authSession.value.effectiveRole.displayName
                     )
@@ -585,6 +586,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 createdById = authSession.value.effectiveUid(),
                 createdByName = authSession.value.effectiveDisplayName,
                 source = "android",
+                createdAtMs = System.currentTimeMillis(),
                 customValues = mapOf(
                     "createdByRole" to authSession.value.effectiveRole.displayName
                 )
