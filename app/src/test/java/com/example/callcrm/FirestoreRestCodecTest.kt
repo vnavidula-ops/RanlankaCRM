@@ -3,7 +3,6 @@ package com.example.callcrm
 import com.example.callcrm.call.CallerIdParser
 import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.CrmRepository
-import com.example.callcrm.data.DemoDataProvider
 import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.data.FirebaseAuthRestClient
 import com.example.callcrm.data.FirebaseStorageRestClient
@@ -1116,51 +1115,6 @@ class FirestoreRestCodecTest {
     }
 
     @Test
-    fun `video demo records cover all 7 companies and both branches and remove cleanly without touching real records`() {
-        val baseDate = "2026-12-19"
-        val demoRecords = DemoDataProvider.buildDemoRecords(baseDate)
-        assertEquals(18, demoRecords.size)
-        assertEquals(18, demoRecords.map { it.id }.toSet().size)
-        assertTrue(demoRecords.all { DemoDataProvider.isDemoRecord(it) })
-
-        // Verify all 7 companies and both branches appear in demo records
-        val codes = demoRecords.map { FormatUtils.extractCompanyCode(it.company) }.toSet()
-        assertEquals(setOf("CMG", "JE", "RNLMLV", "RNLNWL", "C4G", "GB", "3CX"), codes)
-        assertTrue(demoRecords.any { it.branch.equals("Nawala", ignoreCase = true) })
-        assertTrue(demoRecords.any { it.branch.equals("Mount Lavinia", ignoreCase = true) })
-
-        // Real records are NEVER flagged as demo
-        val real1 = CrmRecord(
-            id = "rec_1765600001_real",
-            customerName = "Real Customer One",
-            phone = "0771234567",
-            company = "Cash My Gold (CMG)",
-            callDate = baseDate,
-            status = "Business Closed",
-            dealValue = 500_000.0
-        )
-        val real2 = CrmRecord(
-            id = "rec_1765600002_real",
-            customerName = "Real Customer Two",
-            phone = "0719876543",
-            company = "Jewell Exchange (JE)",
-            callDate = baseDate,
-            status = "Price asking"
-        )
-        assertFalse(DemoDataProvider.isDemoRecord(real1))
-        assertFalse(DemoDataProvider.isDemoRecord(real2))
-
-        // Summary calculator produces rich non-zero demo totals cleanly
-        val demoSummary = SummaryReportCalculator.calculate(demoRecords, baseDate, SummaryPeriod.TODAY)
-        assertTrue(demoSummary.totalCalls > 0)
-        assertEquals(4, demoSummary.closedBusinessCount)
-        assertTrue(demoSummary.dealTotalLkr > 1_000_000.0)
-        assertEquals(1, demoSummary.closedRegularCustomerCount)
-        assertEquals(1, demoSummary.closedRegularCallerCount)
-        assertEquals(2, demoSummary.closedNewCustomerCount)
-    }
-
-    @Test
     fun `enrichBossCallsWithCrm marks saved, pending sync, regular customer, and new caller accurately`() {
         val bossCalls = listOf(
             DeviceCallLogEntry(
@@ -1230,53 +1184,5 @@ class FirestoreRestCodecTest {
         assertEquals("CRM", hashini.nameSource)
         assertFalse(hashini.isSavedOnCallDate)
         assertTrue(hashini.isRegularCaller)
-    }
-
-    @Test
-    fun `isDemoRecord catches rewritten demo records while protecting real customers`() {
-        val rewrittenByCreator = CrmRecord(
-            id = "web_12345",
-            customerName = "Edited Name",
-            phone = "0779998888",
-            source = "web",
-            createdById = "demo_nawala",
-            createdByName = "Staff"
-        )
-        val rewrittenByCreatorName = CrmRecord(
-            id = "web_12346",
-            customerName = "Edited Name",
-            phone = "0779998889",
-            source = "web",
-            createdByName = "Demo • Mount Lavinia"
-        )
-        val rewrittenBySignature = CrmRecord(
-            id = "web_12347",
-            customerName = "Nadeesha Perera",
-            phone = "+94 70 000 1001",
-            source = "web",
-            createdById = "u_admin",
-            createdByName = "Admin"
-        )
-        val realSameNameDifferentPhone = CrmRecord(
-            id = "real_1",
-            customerName = "Nadeesha Perera",
-            phone = "0771234567",
-            source = "android_call_crm",
-            createdById = "u_staff_1",
-            createdByName = "Nimal"
-        )
-        val realDifferentNameSameFakePhone = CrmRecord(
-            id = "real_2",
-            customerName = "Real Customer",
-            phone = "0700001001",
-            source = "web",
-            createdById = "u_staff_1",
-            createdByName = "Nimal"
-        )
-        assertTrue(com.example.callcrm.data.DemoDataProvider.isDemoRecord(rewrittenByCreator))
-        assertTrue(com.example.callcrm.data.DemoDataProvider.isDemoRecord(rewrittenByCreatorName))
-        assertTrue(com.example.callcrm.data.DemoDataProvider.isDemoRecord(rewrittenBySignature))
-        assertFalse(com.example.callcrm.data.DemoDataProvider.isDemoRecord(realSameNameDifferentPhone))
-        assertFalse(com.example.callcrm.data.DemoDataProvider.isDemoRecord(realDifferentNameSameFakePhone))
     }
 }

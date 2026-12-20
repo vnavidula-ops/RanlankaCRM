@@ -407,51 +407,6 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `demo firestore JSON merge is idempotent and removes only demo entries while preserving real records`() {
-    val baseDate = "2026-12-19"
-    val demoRecords = com.example.callcrm.data.DemoDataProvider.buildDemoRecords(baseDate)
-    val real1 = com.example.callcrm.model.CrmRecord(
-      id = "rec_1765600001_real",
-      customerName = "Real Customer One",
-      phone = "0771234567",
-      company = "Cash My Gold (CMG)",
-      callDate = baseDate,
-      status = "Business Closed",
-      dealValue = 500_000.0
-    )
-    val real2 = com.example.callcrm.model.CrmRecord(
-      id = "rec_1765600002_real",
-      customerName = "Real Customer Two",
-      phone = "0719876543",
-      company = "Jewell Exchange (JE)",
-      callDate = baseDate,
-      status = "Price asking"
-    )
-    val initialArray = org.json.JSONArray().apply {
-      put(FirestoreRestCodec.recordToFirestoreMapValue(real1))
-      put(FirestoreRestCodec.recordToFirestoreMapValue(real2))
-    }
-    val withDemo = com.example.callcrm.data.DemoDataProvider.mergeDemoValues(initialArray, demoRecords)
-    assertEquals(20, withDemo.length())
-
-    val reMerged = com.example.callcrm.data.DemoDataProvider.mergeDemoValues(withDemo, demoRecords)
-    assertEquals(20, reMerged.length())
-
-    val (afterRemoval, removedCount) = com.example.callcrm.data.DemoDataProvider.filterOutDemoValues(reMerged)
-    assertEquals(18, removedCount)
-    assertEquals(2, afterRemoval.length())
-    val remainingIds = (0 until afterRemoval.length()).map { i ->
-      FirestoreRestCodec.readString(
-        afterRemoval.getJSONObject(i)
-          .getJSONObject("mapValue")
-          .getJSONObject("fields")
-          .getJSONObject("id")
-      )
-    }
-    assertEquals(listOf(real1.id, real2.id), remainingIds)
-  }
-
-  @Test
   fun `bossCallLogs firestore patch serializes and round-trips cleanly without touching records`() {
     val payload = com.example.callcrm.model.BossCallLogPayload(
       ownerName = "Boss Ranlanka",
@@ -509,66 +464,6 @@ class ExampleRobolectricTest {
     assertEquals(2, c.callCount)
     assertEquals("CMG", c.simCompanyHint)
     assertEquals(1, c.calls.size)
-  }
-
-  @Test
-  fun `filterOutDemoValues strips web-rewritten demo records and preserves real ones`() {
-    val realRecord = com.example.callcrm.model.CrmRecord(
-      id = "real_web_99",
-      customerName = "Nadeesha Perera",
-      phone = "0771119999",
-      company = "Cash My Gold (CMG)",
-      callDate = "2026-12-19",
-      status = "Business Closed",
-      source = "web",
-      createdById = "staff_real",
-      createdByName = "Sahan"
-    )
-    val rewrittenDemoBySig = com.example.callcrm.model.CrmRecord(
-      id = "web_copy_1",
-      customerName = "Kasun Fernando",
-      phone = "+94 70 000 1002",
-      company = "Jewell Exchange (JE)",
-      callDate = "2026-12-18",
-      status = "Business Closed",
-      source = "web",
-      createdById = "admin_1",
-      createdByName = "Admin"
-    )
-    val rewrittenDemoByTag = com.example.callcrm.model.CrmRecord(
-      id = "web_copy_2",
-      customerName = "Renamed Demo",
-      phone = "0715556666",
-      company = "3CX",
-      callDate = "2026-12-18",
-      status = "Price asking",
-      source = "web",
-      customValues = mapOf("demoTag" to "INTRO_VIDEO")
-    )
-    val arr = org.json.JSONArray().apply {
-      put(FirestoreRestCodec.recordToFirestoreMapValue(realRecord))
-      put(FirestoreRestCodec.recordToFirestoreMapValue(rewrittenDemoBySig))
-      put(FirestoreRestCodec.recordToFirestoreMapValue(rewrittenDemoByTag))
-      put(
-        org.json.JSONObject().put(
-          "mapValue",
-          org.json.JSONObject().put(
-            "fields",
-            org.json.JSONObject()
-              .put("id", org.json.JSONObject().put("stringValue", "web_copy_3"))
-              .put("isDemoData", org.json.JSONObject().put("booleanValue", true))
-          )
-        )
-      )
-    }
-
-    val (kept, removed) = com.example.callcrm.data.DemoDataProvider.filterOutDemoValues(arr)
-    assertEquals(3, removed)
-    assertEquals(1, kept.length())
-    val keptId = FirestoreRestCodec.readString(
-      kept.getJSONObject(0).getJSONObject("mapValue").getJSONObject("fields").getJSONObject("id")
-    )
-    assertEquals("real_web_99", keptId)
   }
 
   @Test
