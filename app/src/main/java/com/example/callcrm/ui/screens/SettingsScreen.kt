@@ -72,8 +72,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -91,9 +97,13 @@ import com.example.callcrm.ui.components.AdminCompanyAndRoleConfigCard
 import com.example.callcrm.ui.components.AdminPasswordManagementCard
 import com.example.callcrm.ui.components.AdminTeamAccountsCard
 import com.example.callcrm.ui.components.DropdownSelector
+import com.example.callcrm.ui.components.GoldBorderCard
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
 import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.MaroonDark
+import com.example.callcrm.ui.theme.MaroonHeaderEnd
 import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusGreen
@@ -214,17 +224,47 @@ fun SettingsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("⚙️ Settings", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back"
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(MaroonDark, MaroonPrimary, MaroonHeaderEnd)
                         )
+                    )
+            ) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = GoldBright
+                    ),
+                    title = { Text("Settings", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = GoldBright
+                            )
+                        }
                     }
-                }
-            )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.5.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    GoldAccent.copy(alpha = 0.35f),
+                                    GoldBright,
+                                    GoldAccent.copy(alpha = 0.35f)
+                                )
+                            )
+                        )
+                )
+            }
         }
     ) { innerPadding ->
         Column(
@@ -866,20 +906,19 @@ private fun SettingsCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
+    GoldBorderCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(18.dp),
+        cornerRadius = 20.dp
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             content()
         }

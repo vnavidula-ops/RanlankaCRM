@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.callcrm.ui.motion.rememberReduceMotion
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonPrimary
@@ -74,16 +75,21 @@ import kotlin.math.sin
 // Subtle breathing light-luxury gold & blush silk ambient background
 @Composable
 fun GoldAmbientAuraBackground(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "silkAura")
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "auraDrift"
-    )
+    val reduceMotion = rememberReduceMotion()
+    val drift = if (reduceMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "silkAura")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 12000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "auraDrift"
+        ).value
+    }
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -134,6 +140,11 @@ fun StaggeredReveal(
     delayMillis: Int,
     content: @Composable () -> Unit
 ) {
+    val reduceMotion = rememberReduceMotion()
+    if (reduceMotion) {
+        content()
+        return
+    }
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (delayMillis > 0) delay(delayMillis.toLong())
@@ -161,10 +172,11 @@ fun AnimatedConversionGauge(
     accentColor: Color = LuxuryEmerald,
     size: Dp = 74.dp
 ) {
+    val reduceMotion = rememberReduceMotion()
     val clamped = percent.coerceIn(0f, 100f)
     val animatedPct by animateFloatAsState(
         targetValue = clamped,
-        animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 750, easing = FastOutSlowInEasing),
         label = "gaugePct"
     )
     Box(
@@ -226,38 +238,43 @@ fun SummaryCallMixDonutCard(
     visitsCount: Int,
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = rememberReduceMotion()
     val categorizedTotal = (positiveCalls + enquiriesCalls + negativeCalls).coerceAtLeast(1)
     val animatedTotal by animateIntAsState(
         targetValue = totalCalls,
-        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 700, easing = FastOutSlowInEasing),
         label = "donutTotal"
     )
     val posSweep by animateFloatAsState(
         targetValue = if (positiveCalls > 0) 360f * positiveCalls / categorizedTotal else 0f,
-        animationSpec = tween(durationMillis = 780, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 760, easing = FastOutSlowInEasing),
         label = "posSweep"
     )
     val enqSweep by animateFloatAsState(
         targetValue = if (enquiriesCalls > 0) 360f * enquiriesCalls / categorizedTotal else 0f,
-        animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 800, easing = FastOutSlowInEasing),
         label = "enqSweep"
     )
     val negSweep by animateFloatAsState(
         targetValue = if (negativeCalls > 0) 360f * negativeCalls / categorizedTotal else 0f,
-        animationSpec = tween(durationMillis = 860, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 840, easing = FastOutSlowInEasing),
         label = "negSweep"
     )
 
-    val subtleBreath = rememberInfiniteTransition(label = "donutBreath")
-    val ringGlow by subtleBreath.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.22f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ringGlow"
-    )
+    val ringGlow = if (reduceMotion) {
+        0.14f
+    } else {
+        val subtleBreath = rememberInfiniteTransition(label = "donutBreath")
+        subtleBreath.animateFloat(
+            initialValue = 0.08f,
+            targetValue = 0.22f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ringGlow"
+        ).value
+    }
 
     Surface(
         shape = RoundedCornerShape(22.dp),

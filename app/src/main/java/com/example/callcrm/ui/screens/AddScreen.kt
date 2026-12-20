@@ -2,10 +2,16 @@ package com.example.callcrm.ui.screens
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,11 +28,12 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -34,13 +41,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -58,11 +68,22 @@ import com.example.callcrm.ui.components.CustomFieldsSection
 import com.example.callcrm.ui.components.CustomerHistoryBanner
 import com.example.callcrm.ui.components.DatePickerField
 import com.example.callcrm.ui.components.DropdownSelector
+import com.example.callcrm.ui.components.GoldBorderCard
+import com.example.callcrm.ui.components.GoldTextField
 import com.example.callcrm.ui.components.PhotoClosedBusinessPane
+import com.example.callcrm.ui.components.PrimaryButton
+import com.example.callcrm.ui.components.PrimaryButtonState
 import com.example.callcrm.ui.components.SearchableLocationField
+import com.example.callcrm.ui.components.SectionHeader
 import com.example.callcrm.ui.components.TimePickerField
+import com.example.callcrm.ui.motion.RanLankaMotion
+import com.example.callcrm.ui.motion.rememberReduceMotion
+import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.util.FormatUtils
+import kotlinx.coroutines.delay
 
 @Composable
 fun AddScreen(
@@ -125,23 +146,33 @@ fun AddScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = when (selectedMode) {
-                1 -> "🚶 Direct Walk-In"
-                2 -> "📸 Photo to Closed Business"
-                else -> "➕ Add New Call"
+        Spacer(Modifier.height(10.dp))
+        SectionHeader(
+            title = when (selectedMode) {
+                1 -> "Direct Walk-In"
+                2 -> "Photo to Closed Business"
+                else -> "Add New Call"
             },
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
+            subtitle = "Saves instantly with live CRM sync",
+            badgeText = "Syncs live",
+            badgeColor = GoldAccent
         )
         Spacer(Modifier.height(10.dp))
+
+        val reduceMotion = rememberReduceMotion()
+        val segColors = SegmentedButtonDefaults.colors(
+            activeContainerColor = MaroonPrimary,
+            activeContentColor = Color.White,
+            activeBorderColor = GoldAccent.copy(alpha = 0.7f),
+            inactiveBorderColor = MaterialTheme.colorScheme.outline
+        )
 
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             SegmentedButton(
                 selected = selectedMode == 0,
                 onClick = { onSelectMode(0) },
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                colors = segColors,
                 icon = { Icon(Icons.Rounded.AddIcCall, contentDescription = null) },
                 modifier = Modifier.testTag("mode_new_call")
             ) {
@@ -151,6 +182,7 @@ fun AddScreen(
                 selected = selectedMode == 1,
                 onClick = { onSelectMode(1) },
                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                colors = segColors,
                 icon = { Icon(Icons.Rounded.DirectionsWalk, contentDescription = null) },
                 modifier = Modifier.testTag("mode_walk_in")
             ) {
@@ -160,6 +192,7 @@ fun AddScreen(
                 selected = selectedMode == 2,
                 onClick = { onSelectMode(2) },
                 shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                colors = segColors,
                 icon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
                 modifier = Modifier.testTag("mode_photo_close")
             ) {
@@ -169,7 +202,19 @@ fun AddScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        AnimatedContent(targetState = selectedMode, label = "addFormSwitch") { mode ->
+        AnimatedContent(
+            targetState = selectedMode,
+            transitionSpec = {
+                if (reduceMotion) {
+                    fadeIn(RanLankaMotion.defaultTween(0)) togetherWith fadeOut(RanLankaMotion.defaultTween(0))
+                } else {
+                    val forward = targetState >= initialState
+                    (slideInHorizontally(RanLankaMotion.defaultTween()) { if (forward) it / 8 else -it / 8 } + fadeIn(RanLankaMotion.defaultTween())) togetherWith
+                        (slideOutHorizontally(RanLankaMotion.defaultTween()) { if (forward) -it / 10 else it / 10 } + fadeOut(RanLankaMotion.defaultTween(180)))
+                }
+            },
+            label = "addFormSwitch"
+        ) { mode ->
             when (mode) {
                 0 -> ManualCallForm(
                     records = records,
@@ -256,6 +301,16 @@ private fun ManualCallForm(
     var note by remember { mutableStateOf("") }
     var detailsShared by remember { mutableStateOf(false) }
     val customValues = remember { mutableStateMapOf<String, String>() }
+    var phoneError by remember { mutableStateOf<String?>(null) }
+    var phoneShakeKey by remember { mutableIntStateOf(0) }
+    var saveBtnState by remember { mutableStateOf(PrimaryButtonState.IDLE) }
+
+    LaunchedEffect(saveBtnState) {
+        if (saveBtnState == PrimaryButtonState.SUCCESS) {
+            delay(950L)
+            saveBtnState = PrimaryButtonState.IDLE
+        }
+    }
 
     val isPositivePriceType = callType.equals("Positive / Price asking", ignoreCase = true)
     val isAppointmentType = callType.equals("Appointment", ignoreCase = true) ||
@@ -279,34 +334,36 @@ private fun ManualCallForm(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        OutlinedTextField(
-            value = customerName,
-            onValueChange = { customerName = FormatUtils.capitalizeWordsStart(it) },
-            label = { Text("Customer Name") },
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
+        GoldBorderCard(contentPadding = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                GoldTextField(
+                    value = customerName,
+                    onValueChange = { customerName = FormatUtils.capitalizeWordsStart(it) },
+                    label = "Customer Name",
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
+                )
 
-        OutlinedTextField(
-            value = phone,
-            onValueChange = { phone = it },
-            label = { Text("Phone Number *") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMono),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
+                GoldTextField(
+                    value = phone,
+                    onValueChange = {
+                        phone = it
+                        if (phoneError != null) phoneError = null
+                    },
+                    label = "Phone Number *",
+                    errorText = phoneError,
+                    errorShakeKey = phoneShakeKey,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                )
 
-        CustomerHistoryBanner(
-            phone = phone,
-            records = records,
-            pendingRecordIds = pendingRecordIds
-        )
+                CustomerHistoryBanner(
+                    phone = phone,
+                    records = records,
+                    pendingRecordIds = pendingRecordIds
+                )
+            }
+        }
 
         DropdownSelector(
             label = "Company Name",
@@ -507,8 +564,18 @@ private fun ManualCallForm(
             )
         }
 
-        Button(
+        PrimaryButton(
+            text = "Save Call to CRM",
+            icon = Icons.Rounded.CheckCircle,
+            state = saveBtnState,
+            enabled = phone.isNotBlank() || customerName.isNotBlank(),
             onClick = {
+                val digits = phone.filter { it.isDigit() }
+                if (phone.isNotBlank() && digits.length < 9) {
+                    phoneError = "Enter a valid phone number (at least 9 digits)"
+                    phoneShakeKey++
+                    return@PrimaryButton
+                }
                 val finalCustomValues = customValues.toMutableMap()
                 if (markForFollowUp && !isAppointmentType) {
                     finalCustomValues["manualFollowUp"] = "true"
@@ -530,8 +597,10 @@ private fun ManualCallForm(
                     if (isAppointmentType) false else detailsShared,
                     finalCustomValues.toMap()
                 ) {
+                    saveBtnState = PrimaryButtonState.SUCCESS
                     customerName = ""
                     phone = ""
+                    phoneError = null
                     bookAppointment = false
                     appointmentMode = "Appointment"
                     markForFollowUp = false
@@ -542,18 +611,13 @@ private fun ManualCallForm(
                     customValues.clear()
                 }
             },
-            enabled = phone.isNotBlank() || customerName.isNotBlank(),
-            shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(54.dp)
                 .testTag("save_manual_call_button")
-        ) {
-            Icon(Icons.Rounded.CheckCircle, contentDescription = null)
-            Text("  Save Call to CRM", fontWeight = FontWeight.Bold)
-        }
+        )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(96.dp))
     }
 }
 
@@ -574,103 +638,115 @@ private fun DirectWalkInForm(
     }
     var customerName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var phoneError by remember { mutableStateOf<String?>(null) }
+    var phoneShakeKey by remember { mutableIntStateOf(0) }
+    var saveBtnState by remember { mutableStateOf(PrimaryButtonState.IDLE) }
+
+    LaunchedEffect(saveBtnState) {
+        if (saveBtnState == PrimaryButtonState.SUCCESS) {
+            delay(950L)
+            saveBtnState = PrimaryButtonState.IDLE
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Company Name locked ONLY to Ranlanka for Direct Walk-In
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        GoldBorderCard(contentPadding = PaddingValues(16.dp)) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Storefront,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = GoldAccent
                 )
                 Column {
                     Text(
                         text = "Company Name",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = "Ranlanka",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
         }
 
-        DropdownSelector(
-            label = "Branch / Location",
-            selected = branch,
-            options = webSettings.branches,
-            onSelect = { branch = it }
-        )
+        GoldBorderCard(contentPadding = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DropdownSelector(
+                    label = "Branch / Location",
+                    selected = branch,
+                    options = webSettings.branches,
+                    onSelect = { branch = it }
+                )
 
-        OutlinedTextField(
-            value = customerName,
-            onValueChange = { customerName = FormatUtils.capitalizeWordsStart(it) },
-            label = { Text("Customer Name *") },
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
+                GoldTextField(
+                    value = customerName,
+                    onValueChange = { customerName = FormatUtils.capitalizeWordsStart(it) },
+                    label = "Customer Name *",
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
+                )
 
-        OutlinedTextField(
-            value = phone,
-            onValueChange = { phone = it },
-            label = { Text("Phone Number") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetBrainsMono),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
+                GoldTextField(
+                    value = phone,
+                    onValueChange = {
+                        phone = it
+                        if (phoneError != null) phoneError = null
+                    },
+                    label = "Phone Number",
+                    errorText = phoneError,
+                    errorShakeKey = phoneShakeKey,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                )
 
-        CustomerHistoryBanner(
-            phone = phone,
-            records = records,
-            pendingRecordIds = pendingRecordIds
-        )
+                CustomerHistoryBanner(
+                    phone = phone,
+                    records = records,
+                    pendingRecordIds = pendingRecordIds
+                )
+            }
+        }
 
-        Button(
+        PrimaryButton(
+            text = "Save Walk-In to Queue",
+            icon = Icons.Rounded.DirectionsWalk,
+            state = saveBtnState,
+            enabled = customerName.isNotBlank() || phone.isNotBlank(),
             onClick = {
+                val digits = phone.filter { it.isDigit() }
+                if (phone.isNotBlank() && digits.length < 9) {
+                    phoneError = "Enter a valid phone number (at least 9 digits)"
+                    phoneShakeKey++
+                    return@PrimaryButton
+                }
                 onSaveWalkIn(
                     customerName,
                     phone,
                     branch
                 ) {
+                    saveBtnState = PrimaryButtonState.SUCCESS
                     customerName = ""
                     phone = ""
+                    phoneError = null
                 }
             },
-            enabled = customerName.isNotBlank() || phone.isNotBlank(),
-            shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(54.dp)
                 .testTag("save_walkin_button")
-        ) {
-            Icon(Icons.Rounded.DirectionsWalk, contentDescription = null)
-            Text(
-                text = "  Save Walk-In to Queue",
-                fontWeight = FontWeight.Bold
-            )
-        }
+        )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(96.dp))
     }
 }

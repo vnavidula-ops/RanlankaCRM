@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -71,6 +73,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -85,11 +90,22 @@ import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.model.BossCallLogPayload
 import com.example.callcrm.model.CallRecordingFile
 import com.example.callcrm.model.DeviceCallLogEntry
+import com.example.callcrm.ui.components.EmptyState
 import com.example.callcrm.ui.components.InfoChip
 import com.example.callcrm.ui.components.SearchBarField
 import com.example.callcrm.ui.components.dialPhoneNumber
+import com.example.callcrm.ui.motion.pressScale
+import com.example.callcrm.ui.motion.staggeredEntrance
 import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.GoldBorderBottomDark
+import com.example.callcrm.ui.theme.GoldBorderBottomLight
+import com.example.callcrm.ui.theme.GoldBorderTopDark
+import com.example.callcrm.ui.theme.GoldBorderTopLight
+import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.LocalIsDarkTheme
+import com.example.callcrm.ui.theme.MaroonPrimary
+import com.example.callcrm.ui.theme.MaroonShadowTint
 import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
@@ -195,12 +211,12 @@ fun RecentCallsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when {
-                            isAdmin && viewingBossCalls -> "💎 Boss Call Log"
-                            showAllCallLogs -> "📲 All Call Log"
-                            else -> "📲 Today's Call Log"
+                            isAdmin && viewingBossCalls -> "Boss Call Log"
+                            showAllCallLogs -> "All Call Log"
+                            else -> "Today's Call Log"
                         },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = when {
@@ -377,7 +393,13 @@ fun RecentCallsScreen(
                         FilterChip(
                             selected = filter == item,
                             onClick = { filter = item },
-                            label = { Text(item.label) }
+                            label = { Text(item.label, fontWeight = if (filter == item) FontWeight.SemiBold else FontWeight.Normal) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaroonPrimary,
+                                selectedLabelColor = Color.White,
+                                selectedLeadingIconColor = GoldBright
+                            )
                         )
                     }
                 }
@@ -386,15 +408,14 @@ fun RecentCallsScreen(
 
                 if (filtered.isEmpty()) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
+                        modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = when {
+                        EmptyState(
+                            title = if (isAdmin && viewingBossCalls) "No Boss calls yet" else "No matching calls",
+                            subtitle = when {
                                 isAdmin && viewingBossCalls && bossCalls.isEmpty() ->
-                                    "No Boss call logs synced yet. Once Boss signs in on their phone with internet, their calls will appear here automatically."
+                                    "Once Boss signs in on their phone with internet, their calls will appear here automatically."
                                 isAdmin && viewingBossCalls ->
                                     "No matching Boss calls for this filter."
                                 showAllCallLogs ->
@@ -402,21 +423,26 @@ fun RecentCallsScreen(
                                 else ->
                                     "No calls recorded for today yet. Tap Settings above to view All Call Log."
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            icon = Icons.Rounded.Call
                         )
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(filtered, key = { "${it.id}_${it.timestampMillis}" }) { entry ->
+                        itemsIndexed(
+                            items = filtered,
+                            key = { _, it -> "${it.id}_${it.timestampMillis}" }
+                        ) { index, entry ->
                             RecentCallCard(
                                 entry = entry,
                                 onCardClick = { selectedCustomerEntry = entry },
-                                onPlusClick = { onOpenCallForm(entry) }
+                                onPlusClick = { onOpenCallForm(entry) },
+                                modifier = Modifier
+                                    .animateItem()
+                                    .staggeredEntrance(index)
                             )
                         }
                     }
@@ -447,25 +473,41 @@ fun RecentCallsScreen(
 private fun RecentCallCard(
     entry: DeviceCallLogEntry,
     onCardClick: () -> Unit,
-    onPlusClick: () -> Unit
+    onPlusClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val cardShape = RoundedCornerShape(20.dp)
+    val borderBrush = if (isDark) {
+        Brush.verticalGradient(listOf(GoldBorderTopDark, GoldBorderBottomDark))
+    } else {
+        Brush.verticalGradient(listOf(GoldBorderTopLight, GoldBorderBottomLight))
+    }
     val (dirIcon, dirColor) = when (entry.direction) {
         "Incoming" -> Icons.AutoMirrored.Rounded.CallReceived to StatusGreen
         "Outgoing" -> Icons.AutoMirrored.Rounded.CallMade to StatusBlue
         else -> Icons.AutoMirrored.Rounded.CallMissed to StatusRed
     }
 
-    Card(
+    Surface(
         onClick = onCardClick,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, borderBrush),
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (isDark) 5.dp else 3.dp,
+                shape = cardShape,
+                ambientColor = MaroonShadowTint,
+                spotColor = MaroonShadowTint
+            )
+            .pressScale()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -566,16 +608,18 @@ private fun RecentCallCard(
             Surface(
                 onClick = onPlusClick,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaroonPrimary,
+                border = BorderStroke(1.dp, GoldBright.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .size(48.dp)
+                    .pressScale()
                     .testTag("call_log_plus_${entry.id}")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Open Call Form for ${entry.name.ifBlank { entry.phone }}",
-                        tint = MaterialTheme.colorScheme.onPrimary,
+                        tint = GoldBright,
                         modifier = Modifier.size(24.dp)
                     )
                 }

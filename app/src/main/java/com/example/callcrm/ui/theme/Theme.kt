@@ -1,12 +1,18 @@
 package com.example.callcrm.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -19,7 +25,7 @@ private val CallCrmLightColorScheme = lightColorScheme(
     onSecondary = Color(0xFF281D00),
     secondaryContainer = GoldContainerLight,
     onSecondaryContainer = OnGoldContainerLight,
-    tertiary = MaroonLight,
+    tertiary = MaroonHeaderEnd,
     onTertiary = Color.White,
     background = IvoryBackground,
     onBackground = TextPrimaryLight,
@@ -63,12 +69,37 @@ private val CallCrmDarkColorScheme = darkColorScheme(
 val CallCrmShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+val LocalIsDarkTheme = compositionLocalOf { false }
+
 enum class ThemeMode {
     SYSTEM, LIGHT, DARK
+}
+
+@Composable
+private fun animateColorScheme(target: ColorScheme): ColorScheme {
+    val spec = tween<Color>(durationMillis = 280, easing = FastOutSlowInEasing)
+    return target.copy(
+        primary = animateColorAsState(target.primary, spec, label = "theme_primary").value,
+        onPrimary = animateColorAsState(target.onPrimary, spec, label = "theme_onPrimary").value,
+        primaryContainer = animateColorAsState(target.primaryContainer, spec, label = "theme_primaryContainer").value,
+        onPrimaryContainer = animateColorAsState(target.onPrimaryContainer, spec, label = "theme_onPrimaryContainer").value,
+        secondary = animateColorAsState(target.secondary, spec, label = "theme_secondary").value,
+        onSecondary = animateColorAsState(target.onSecondary, spec, label = "theme_onSecondary").value,
+        secondaryContainer = animateColorAsState(target.secondaryContainer, spec, label = "theme_secondaryContainer").value,
+        onSecondaryContainer = animateColorAsState(target.onSecondaryContainer, spec, label = "theme_onSecondaryContainer").value,
+        background = animateColorAsState(target.background, spec, label = "theme_background").value,
+        onBackground = animateColorAsState(target.onBackground, spec, label = "theme_onBackground").value,
+        surface = animateColorAsState(target.surface, spec, label = "theme_surface").value,
+        onSurface = animateColorAsState(target.onSurface, spec, label = "theme_onSurface").value,
+        surfaceVariant = animateColorAsState(target.surfaceVariant, spec, label = "theme_surfaceVariant").value,
+        onSurfaceVariant = animateColorAsState(target.onSurfaceVariant, spec, label = "theme_onSurfaceVariant").value,
+        outline = animateColorAsState(target.outline, spec, label = "theme_outline").value,
+        outlineVariant = animateColorAsState(target.outlineVariant, spec, label = "theme_outlineVariant").value
+    )
 }
 
 @Composable
@@ -82,10 +113,21 @@ fun CallCrmTheme(
         ThemeMode.DARK -> true
     }
 
-    MaterialTheme(
-        colorScheme = if (darkTheme) CallCrmDarkColorScheme else CallCrmLightColorScheme,
-        typography = CallCrmTypography,
-        shapes = CallCrmShapes,
-        content = content
-    )
+    val targetScheme = if (darkTheme) CallCrmDarkColorScheme else CallCrmLightColorScheme
+    val animatedScheme = animateColorScheme(targetScheme)
+
+    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = animatedScheme,
+            typography = CallCrmTypography,
+            shapes = CallCrmShapes,
+            content = content
+        )
+    }
 }
+
+@Composable
+fun RanLankaTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    content: @Composable () -> Unit
+) = CallCrmTheme(themeMode = themeMode, content = content)

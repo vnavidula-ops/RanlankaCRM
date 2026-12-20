@@ -1,5 +1,7 @@
 package com.example.callcrm.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,12 +16,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneDisabled
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Storefront
@@ -29,20 +35,28 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,7 +64,16 @@ import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.ui.components.CrmRecordCard
+import com.example.callcrm.ui.components.EmptyState
 import com.example.callcrm.ui.components.SearchBarField
+import com.example.callcrm.ui.components.SectionHeader
+import com.example.callcrm.ui.components.StatCard
+import com.example.callcrm.ui.motion.pressScale
+import com.example.callcrm.ui.motion.staggeredEntrance
+import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.GoldBright
+import com.example.callcrm.ui.theme.MaroonDark
+import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
@@ -145,6 +168,21 @@ fun TodayScreen(
     val previousDayCount = remember(deduplicatedFollowUps, today) {
         deduplicatedFollowUps.count { CrmRepository.isPreviousDayFollowUp(it, today) }
     }
+    val callsTodayCount = remember(records, today) {
+        records
+            .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            .count { it.callDate.take(10) == today }
+    }
+    val closedTodayCount = remember(records, today) {
+        records
+            .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+            .count {
+                val closeDay = it.customValues["outcomeDate"].orEmpty().take(10)
+                    .ifBlank { it.apptDate.take(10) }
+                    .ifBlank { it.callDate.take(10) }
+                it.isClosedBusiness() && closeDay == today
+            }
+    }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -156,33 +194,42 @@ fun TodayScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
         ) {
+            Spacer(Modifier.height(10.dp))
+            SectionHeader(
+                title = "Today & Follow-Ups",
+                subtitle = if (previousDayCount > 0) "$previousDayCount from previous days" else "Swipe left to close • right for outcome",
+                badgeText = "$followUpPendingCount due",
+                badgeColor = if (previousDayCount > 0) StatusRed else GoldAccent
+            )
+
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "📞 Today & Follow-Ups",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                StatCard(
+                    label = "Due",
+                    value = followUpPendingCount,
+                    icon = Icons.Rounded.NotificationsActive,
+                    accentColor = if (previousDayCount > 0) StatusRed else GoldAccent,
+                    onClick = { filter = TodayFilter.FOLLOW_UPS },
+                    modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Text(
-                        text = if (previousDayCount > 0) {
-                            "$followUpPendingCount due ($previousDayCount past)"
-                        } else {
-                            "$followUpPendingCount due"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                StatCard(
+                    label = "Today",
+                    value = callsTodayCount,
+                    icon = Icons.Rounded.Call,
+                    accentColor = MaroonPrimary,
+                    onClick = { filter = TodayFilter.CALLS_TODAY },
+                    modifier = Modifier.weight(1f)
+                )
+                StatCard(
+                    label = "Closed",
+                    value = closedTodayCount,
+                    icon = Icons.Rounded.CheckCircle,
+                    accentColor = StatusGreen,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             Spacer(Modifier.height(10.dp))
@@ -203,7 +250,13 @@ fun TodayScreen(
                     FilterChip(
                         selected = filter == item,
                         onClick = { filter = item },
-                        label = { Text(label) }
+                        label = { Text(label, fontWeight = if (filter == item) FontWeight.SemiBold else FontWeight.Normal) },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaroonPrimary,
+                            selectedLabelColor = Color.White,
+                            selectedLeadingIconColor = GoldBright
+                        )
                     )
                 }
             }
@@ -212,40 +265,25 @@ fun TodayScreen(
 
             if (todayItems.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.EventAvailable,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                            modifier = Modifier.size(56.dp)
-                        )
-                        Text(
-                            text = "No matching calls or follow-ups",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Today's and previous days' uncompleted Positive, Appointment, Will Come, and manually marked follow-ups appear here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    EmptyState(
+                        title = "No matching calls or follow-ups",
+                        subtitle = "Today's and previous days' uncompleted Positive, Appointment, Will Come, and manually marked follow-ups appear here.",
+                        icon = Icons.Rounded.EventAvailable
+                    )
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(todayItems, key = { it.id.ifBlank { "${it.phone}_${it.time}" } }) { record ->
+                    itemsIndexed(
+                        items = todayItems,
+                        key = { _, it -> it.id.ifBlank { "${it.phone}_${it.time}" } }
+                    ) { index, record ->
                         val history = remember(record, records, today) {
                             CrmRepository.customerHistoryInfo(
                                 phone = record.phone,
@@ -264,8 +302,35 @@ fun TodayScreen(
                         val isApptOrWillCome = CrmRepository.isAppointmentOrWillCome(record)
                         var menuExpanded by remember(record.id) { mutableStateOf(false) }
 
-                        CrmRecordCard(
-                            record = record,
+                        val currentRecord by rememberUpdatedState(record)
+                        val currentIsAppt by rememberUpdatedState(isApptOrWillCome)
+                        val currentOnClose by rememberUpdatedState(onOpenCloseDeal)
+                        val currentOnReschedule by rememberUpdatedState(onOpenReschedule)
+                        val currentOnDone by rememberUpdatedState(onOpenFollowUpDone)
+
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                when (value) {
+                                    SwipeToDismissBoxValue.EndToStart -> {
+                                        currentOnClose(currentRecord)
+                                        false
+                                    }
+                                    SwipeToDismissBoxValue.StartToEnd -> {
+                                        if (currentIsAppt) {
+                                            currentOnReschedule(currentRecord)
+                                        } else {
+                                            currentOnDone(currentRecord)
+                                        }
+                                        false
+                                    }
+                                    SwipeToDismissBoxValue.Settled -> false
+                                }
+                            }
+                        )
+
+                        val cardBody: @Composable () -> Unit = {
+                            CrmRecordCard(
+                                record = record,
                             isRegular = isRegular,
                             isNewCustomer = isNewCustomer,
                             isRegularCaller = isRegularCaller,
@@ -432,11 +497,12 @@ fun TodayScreen(
                                 } else {
                                     Button(
                                         onClick = { onOpenFollowUpDone(record) },
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = StatusGreen),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .pressScale()
                                             .testTag("followup_done_button_${record.id}")
                                     ) {
                                         Icon(
@@ -447,6 +513,90 @@ fun TodayScreen(
                                         Text("  Follow-Up Done", style = MaterialTheme.typography.labelLarge)
                                     }
                                 }
+                            }
+                            }
+                        }
+
+                        if (!record.isClosedBusiness() && !record.isCancelledStatus()) {
+                            SwipeToDismissBox(
+                                state = dismissState,
+                                modifier = Modifier
+                                    .animateItem()
+                                    .staggeredEntrance(index),
+                                backgroundContent = {
+                                    val direction = dismissState.dismissDirection
+                                    val isCloseSwipe = direction == SwipeToDismissBoxValue.EndToStart
+                                    val isFollowSwipe = direction == SwipeToDismissBoxValue.StartToEnd
+                                    val progress = dismissState.progress.coerceIn(0f, 1f)
+                                    val iconScale = 0.8f + (progress * 0.35f)
+                                    val bgColor by animateColorAsState(
+                                        targetValue = when {
+                                            isCloseSwipe -> StatusGreen
+                                            isFollowSwipe -> MaroonPrimary
+                                            else -> Color.Transparent
+                                        },
+                                        label = "todaySwipeBg"
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(
+                                                if (isCloseSwipe) {
+                                                    Brush.horizontalGradient(listOf(StatusGreen, GoldAccent))
+                                                } else if (isFollowSwipe) {
+                                                    Brush.horizontalGradient(listOf(MaroonDark, MaroonPrimary))
+                                                } else {
+                                                    Brush.horizontalGradient(listOf(bgColor, bgColor))
+                                                }
+                                            )
+                                            .padding(horizontal = 20.dp),
+                                        contentAlignment = if (isCloseSwipe) Alignment.CenterEnd else Alignment.CenterStart
+                                    ) {
+                                        if (isCloseSwipe || isFollowSwipe) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isCloseSwipe) {
+                                                        Icons.Rounded.CheckCircleOutline
+                                                    } else if (isApptOrWillCome) {
+                                                        Icons.Rounded.Schedule
+                                                    } else {
+                                                        Icons.Rounded.CheckCircle
+                                                    },
+                                                    contentDescription = if (isCloseSwipe) "Close Business" else "Follow-Up",
+                                                    tint = GoldBright
+                                                )
+                                                Text(
+                                                    text = when {
+                                                        isCloseSwipe -> "Close Business"
+                                                        isApptOrWillCome -> "Reschedule"
+                                                        else -> "Follow-Up Done"
+                                                    },
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                content = { cardBody() }
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .animateItem()
+                                    .staggeredEntrance(index)
+                            ) {
+                                cardBody()
                             }
                         }
                     }

@@ -74,7 +74,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +83,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -102,10 +103,19 @@ import com.example.callcrm.model.CustomFieldTarget
 import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.model.SyncStatusType
+import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.theme.GoldAccent
+import com.example.callcrm.ui.theme.GoldBorderBottomDark
+import com.example.callcrm.ui.theme.GoldBorderBottomLight
+import com.example.callcrm.ui.theme.GoldBorderTopDark
+import com.example.callcrm.ui.theme.GoldBorderTopLight
 import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.LocalIsDarkTheme
+import com.example.callcrm.ui.theme.MaroonDark
+import com.example.callcrm.ui.theme.MaroonHeaderEnd
 import com.example.callcrm.ui.theme.MaroonPrimary
+import com.example.callcrm.ui.theme.MaroonShadowTint
 import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
@@ -130,7 +140,9 @@ fun CallCrmTopBar(
     syncStatus: SyncStatusState,
     onSyncNow: () -> Unit,
     onOpenSettings: () -> Unit,
-    onSyncBadgeClick: () -> Unit
+    onSyncBadgeClick: () -> Unit,
+    dueFollowUpCount: Int = 0,
+    onBellClick: (() -> Unit)? = null
 ) {
     val isSyncing = syncStatus.type == SyncStatusType.SYNCING
     val syncTransition = rememberInfiniteTransition(label = "topBarSyncSpin")
@@ -144,115 +156,152 @@ fun CallCrmTopBar(
         label = "syncSpinAngle"
     )
 
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ranlanka_logo),
-                    contentDescription = "Ran Lanka Gem & Jewellery Logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .border(1.3.dp, GoldBright, CircleShape)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(MaroonDark, MaroonPrimary, MaroonHeaderEnd)
                 )
-                Column {
-                    Text(
-                        text = "Ran Lanka CRM",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            )
+    ) {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                titleContentColor = Color.White,
+                actionIconContentColor = GoldBright
+            ),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ranlanka_logo),
+                        contentDescription = "Ran Lanka Gem & Jewellery Logo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .border(1.5.dp, GoldBright, CircleShape)
                     )
-                    SyncStatusPill(
-                        syncStatus = syncStatus,
-                        onClick = onSyncBadgeClick
+                    Column {
+                        Text(
+                            text = "Ran Lanka CRM",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        SyncStatusPill(
+                            syncStatus = syncStatus,
+                            onClick = onSyncBadgeClick,
+                            onDarkHeader = true
+                        )
+                    }
+                }
+            },
+            actions = {
+                if (onBellClick != null) {
+                    PulsingBellButton(
+                        dueCount = dueFollowUpCount,
+                        onClick = onBellClick,
+                        tint = GoldBright
                     )
                 }
-            }
-        },
-        actions = {
-            Surface(
-                onClick = onSyncNow,
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(0.8.dp, GoldAccent.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .padding(end = 4.dp)
-                    .testTag("sync_now_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    onClick = onSyncNow,
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White.copy(alpha = 0.14f),
+                    border = BorderStroke(0.9.dp, GoldBright.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .pressScale()
+                        .padding(end = 2.dp)
+                        .testTag("sync_now_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Sync now",
+                            tint = GoldBright,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .rotate(if (isSyncing) syncAngle else 0f)
+                        )
+                        Text(
+                            text = if (isSyncing) "Syncing" else "Sync",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("settings_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Sync now",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .rotate(if (isSyncing) syncAngle else 0f)
-                    )
-                    Text(
-                        text = if (isSyncing) "Syncing" else "Sync",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        tint = GoldBright
                     )
                 }
             }
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("settings_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                    tint = MaterialTheme.colorScheme.onSurface
+        )
+        // Thin metallic gold hairline underneath header
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.5.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            GoldAccent.copy(alpha = 0.35f),
+                            GoldBright,
+                            GoldAccent.copy(alpha = 0.35f)
+                        )
+                    )
                 )
-            }
-        }
-    )
+        )
+    }
 }
 
 @Composable
 fun SyncStatusPill(
     syncStatus: SyncStatusState,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDarkHeader: Boolean = false
 ) {
     val (label, color, icon) = when (syncStatus.type) {
         SyncStatusType.LIVE_SYNCED -> Triple(
             if (syncStatus.lastSyncedAt.isNotBlank()) "Live synced • ${syncStatus.lastSyncedAt}" else "Live synced",
-            StatusGreen,
+            if (onDarkHeader) Color(0xFF86EFAC) else StatusGreen,
             Icons.Rounded.CloudDone
         )
         SyncStatusType.SYNCING -> Triple(
             "Syncing...",
-            GoldAccent,
+            if (onDarkHeader) GoldBright else GoldAccent,
             Icons.Rounded.CloudSync
         )
         SyncStatusType.OFFLINE_QUEUED -> Triple(
             if (syncStatus.pendingQueueCount > 0) "Offline - will sync (${syncStatus.pendingQueueCount})" else "Offline - will sync",
-            StatusAmber,
+            if (onDarkHeader) Color(0xFFFDE68A) else StatusAmber,
             Icons.Rounded.CloudOff
         )
         SyncStatusType.ERROR -> Triple(
             syncStatus.errorMessage?.take(32) ?: "Sync error",
-            StatusRed,
+            if (onDarkHeader) Color(0xFFFCA5A5) else StatusRed,
             Icons.Rounded.ErrorOutline
         )
         SyncStatusType.IDLE -> Triple(
             if (syncStatus.pendingQueueCount > 0) "Queued (${syncStatus.pendingQueueCount})" else "Ready",
-            MaterialTheme.colorScheme.onSurfaceVariant,
+            if (onDarkHeader) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
             Icons.Rounded.CloudDone
         )
     }
@@ -271,7 +320,7 @@ fun SyncStatusPill(
             imageVector = icon,
             contentDescription = null,
             tint = animatedColor,
-            modifier = Modifier.size(13.dp)
+            modifier = Modifier.size(12.dp)
         )
         Text(
             text = label,
@@ -293,17 +342,29 @@ fun SearchBarField(
     OutlinedTextField(
         value = query,
         onValueChange = { onQueryChange(FormatUtils.capitalizeFirst(it)) },
-        placeholder = { Text(placeholder) },
+        placeholder = {
+            Text(
+                text = placeholder,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = GoldAccent
             )
         },
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = GoldAccent,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            cursorColor = MaroonPrimary
+        ),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = modifier.fillMaxWidth()
     )
 }
@@ -732,26 +793,49 @@ fun CrmRecordCard(
     val isOverdue = !record.isCancelledStatus() && !record.followUpDone && !record.isClosedBusiness() &&
         effectiveDueDate.isNotBlank() && FormatUtils.isDateOverdue(effectiveDueDate, today)
 
-    Card(
+    val isDark = LocalIsDarkTheme.current
+    val cardShape = RoundedCornerShape(20.dp)
+    val borderBrush = if (isOverdue) {
+        Brush.verticalGradient(
+            listOf(StatusRed.copy(alpha = 0.65f), StatusRed.copy(alpha = 0.30f))
+        )
+    } else if (isDark) {
+        Brush.verticalGradient(listOf(GoldBorderTopDark, GoldBorderBottomDark))
+    } else {
+        Brush.verticalGradient(listOf(GoldBorderTopLight, GoldBorderBottomLight))
+    }
+    val initials = remember(record.customerName) {
+        record.customerName.trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "?" }
+    }
+
+    Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isOverdue) StatusRed.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth()
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(width = 1.dp, brush = borderBrush),
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (isDark) 6.dp else 4.dp,
+                shape = cardShape,
+                ambientColor = MaroonShadowTint,
+                spotColor = MaroonShadowTint
+            )
+            .pressScale()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (showFollowUpCheckbox && onToggleFollowUp != null) {
                     Checkbox(
@@ -759,10 +843,33 @@ fun CrmRecordCard(
                         onCheckedChange = onToggleFollowUp,
                         colors = CheckboxDefaults.colors(
                             checkedColor = StatusGreen,
-                            uncheckedColor = MaterialTheme.colorScheme.primary
+                            uncheckedColor = GoldAccent
                         ),
                         modifier = Modifier.size(48.dp)
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaroonPrimary.copy(alpha = if (isDark) 0.45f else 0.12f),
+                                        GoldAccent.copy(alpha = if (isDark) 0.30f else 0.16f)
+                                    )
+                                )
+                            )
+                            .border(1.dp, GoldAccent.copy(alpha = 0.5f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDark) GoldBright else MaroonPrimary
+                        )
+                    }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
@@ -871,14 +978,17 @@ fun CrmRecordCard(
                     Surface(
                         onClick = { dialPhoneNumber(context, record.phone) },
                         shape = CircleShape,
-                        color = StatusGreen.copy(alpha = 0.14f),
-                        modifier = Modifier.size(48.dp)
+                        color = MaroonPrimary,
+                        border = BorderStroke(1.dp, GoldBright.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .pressScale()
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Call,
                                 contentDescription = "Call ${record.customerName}",
-                                tint = StatusGreen,
+                                tint = GoldBright,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -896,7 +1006,7 @@ fun CrmRecordCard(
             ) {
                 StatusBadgeChip(status = record.status)
                 if (isPendingSync) {
-                    InfoChip(text = "⏳ Pending Sync", tint = StatusAmber)
+                    InfoChip(text = "Pending Sync", tint = StatusAmber)
                 }
                 if (record.isClosedBusiness()) {
                     InfoChip(text = "Closed", tint = StatusGreen)
@@ -985,16 +1095,21 @@ fun StatusBadgeChip(status: String) {
 
 @Composable
 fun InfoChip(text: String, tint: Color) {
+    val isDark = LocalIsDarkTheme.current
+    val resolvedTextColor = if (isDark && tint == MaroonPrimary) GoldBright else tint
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = tint.copy(alpha = 0.13f)
+        shape = RoundedCornerShape(999.dp),
+        color = tint.copy(alpha = if (isDark) 0.22f else 0.12f),
+        border = BorderStroke(0.6.dp, tint.copy(alpha = 0.26f))
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = tint,
+            color = resolvedTextColor,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
         )
     }
 }

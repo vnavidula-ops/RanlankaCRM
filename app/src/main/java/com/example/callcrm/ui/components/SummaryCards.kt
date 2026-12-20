@@ -70,6 +70,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.callcrm.model.CrmUserRole
+import com.example.callcrm.ui.motion.pressScale
+import com.example.callcrm.ui.motion.rememberReduceMotion
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonDark
@@ -103,6 +105,8 @@ val LuxuryRoseRed = Color(0xFFAE2F43)
 
 @Composable
 fun rememberAnimatedGoldGlowAlpha(): Float {
+    val reduceMotion = rememberReduceMotion()
+    if (reduceMotion) return 0.65f
     val transition = rememberInfiniteTransition(label = "goldGlow")
     val alpha by transition.animateFloat(
         initialValue = 0.42f,
@@ -121,37 +125,47 @@ fun LivePulseDot(
     color: Color = LuxuryEmerald,
     modifier: Modifier = Modifier
 ) {
-    val pulse = rememberInfiniteTransition(label = "livePulse")
-    val scale by pulse.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.75f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "livePulseScale"
-    )
-    val ringAlpha by pulse.animateFloat(
-        initialValue = 0.60f,
-        targetValue = 0.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "livePulseAlpha"
-    )
+    val reduceMotion = rememberReduceMotion()
+    val scale: Float
+    val ringAlpha: Float
+    if (reduceMotion) {
+        scale = 1f
+        ringAlpha = 0f
+    } else {
+        val pulse = rememberInfiniteTransition(label = "livePulse")
+        scale = pulse.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 1.75f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "livePulseScale"
+        ).value
+        ringAlpha = pulse.animateFloat(
+            initialValue = 0.60f,
+            targetValue = 0.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "livePulseAlpha"
+        ).value
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.size(14.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(9.dp)
-                .scale(scale)
-                .alpha(ringAlpha)
-                .clip(CircleShape)
-                .background(color)
-        )
+        if (ringAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .scale(scale)
+                    .alpha(ringAlpha)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+        }
         Box(
             modifier = Modifier
                 .size(6.5.dp)
@@ -173,40 +187,48 @@ fun RanLankaSummaryHeroHeader(
     activeRole: CrmUserRole,
     onOpenRoleSwitcher: () -> Unit
 ) {
+    val reduceMotion = rememberReduceMotion()
     val glowAlpha = rememberAnimatedGoldGlowAlpha()
-    val heroAnim = rememberInfiniteTransition(label = "heroShimmer")
-    val shimmerOffset by heroAnim.animateFloat(
-        initialValue = -320f,
-        targetValue = 1280f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "heroShimmerOffset"
-    )
-    val twinklePhase by heroAnim.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "twinklePhase"
-    )
+    val shimmerOffset: Float
+    val twinklePhase: Float
+    if (reduceMotion) {
+        shimmerOffset = -9999f
+        twinklePhase = 0f
+    } else {
+        val heroAnim = rememberInfiniteTransition(label = "heroShimmer")
+        shimmerOffset = heroAnim.animateFloat(
+            initialValue = -320f,
+            targetValue = 1280f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "heroShimmerOffset"
+        ).value
+        twinklePhase = heroAnim.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 6000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "twinklePhase"
+        ).value
+    }
 
     val animatedDealTotal by animateFloatAsState(
         targetValue = dealTotalLkr.toFloat(),
-        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 700, easing = FastOutSlowInEasing),
         label = "heroDealTotal"
     )
     val animatedDealsCount by animateIntAsState(
         targetValue = closedDealsCount,
-        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 700, easing = FastOutSlowInEasing),
         label = "heroDealsCount"
     )
     val animatedWeight by animateFloatAsState(
         targetValue = totalWeightGrams.toFloat(),
-        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 700, easing = FastOutSlowInEasing),
         label = "heroWeight"
     )
 
@@ -382,6 +404,7 @@ fun RanLankaSummaryHeroHeader(
                         border = BorderStroke(1.dp, MaroonPrimary.copy(alpha = 0.22f)),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
+                            .pressScale()
                             .testTag("summary_role_switcher_button")
                     ) {
                         Row(

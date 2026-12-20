@@ -30,14 +30,12 @@ import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -52,10 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -63,22 +58,32 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.callcrm.ai.configureAppCheck
 import com.example.callcrm.call.CallCaptureBus
+import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CapturedCall
 import com.example.callcrm.notifications.NotificationHelper
 import com.example.callcrm.service.CallMonitorService
 import com.example.callcrm.ui.CallCrmViewModel
 import com.example.callcrm.ui.MainTab
+import com.example.callcrm.ui.components.AnimatedBackgroundWatermark
 import com.example.callcrm.ui.components.AppUpdateDialog
 import com.example.callcrm.ui.components.CallCrmTopBar
 import com.example.callcrm.ui.components.CancelAppointmentDialog
+import com.example.callcrm.ui.components.CelebrationOverlay
 import com.example.callcrm.ui.components.CloseDealDialog
 import com.example.callcrm.ui.components.FollowUpOutcomeDialog
+import com.example.callcrm.ui.components.LuxuryBottomNavBar
+import com.example.callcrm.ui.components.LuxuryNavTab
+import com.example.callcrm.ui.components.LuxurySplashOverlay
 import com.example.callcrm.ui.components.NotVisitedNoAnswerDialog
 import com.example.callcrm.ui.components.QuickCallEntryBottomSheet
 import com.example.callcrm.ui.components.RecordEditDialog
 import com.example.callcrm.ui.components.RecordSlipPhotoDialog
 import com.example.callcrm.ui.components.RescheduleFollowUpDialog
+import com.example.callcrm.ui.components.SpeedDialFab
+import com.example.callcrm.ui.components.SpeedDialItem
 import com.example.callcrm.ui.components.VisitedOnlyReasonDialog
+import com.example.callcrm.ui.motion.RanLankaMotion
+import com.example.callcrm.ui.motion.rememberReduceMotion
 import com.example.callcrm.ui.screens.AddScreen
 import com.example.callcrm.ui.screens.BatteryOptimizationPromptDialog
 import com.example.callcrm.ui.screens.OnboardingPermissionsScreen
@@ -90,6 +95,7 @@ import com.example.callcrm.ui.screens.TodayScreen
 import com.example.callcrm.ui.screens.requiredRuntimePermissions
 import com.example.callcrm.ui.theme.CallCrmTheme
 import com.example.callcrm.update.AppUpdateManager
+import com.example.callcrm.util.FormatUtils
 import com.example.callcrm.util.SummaryReportCalculator
 
 class MainActivity : ComponentActivity() {
@@ -176,6 +182,12 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showSyncErrorDetail by remember { mutableStateOf(false) }
     var forceOnboarding by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
+    var fabExpanded by remember { mutableStateOf(false) }
+    var celebrationCustomer by remember { mutableStateOf<String?>(null) }
+    var celebrationAmount by remember { mutableStateOf("") }
+    val reduceMotion = rememberReduceMotion()
+    val slideDistancePx = with(LocalDensity.current) { 24.dp.toPx().toInt() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -246,149 +258,190 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         )
     }
 
-    if (showSettings) {
-        SettingsScreen(
-            settings = settings,
-            updateState = updateState,
-            authSession = authSession,
-            accessControl = sharedState.accessControl,
-            onSelectNonAdminRole = { viewModel.selectNonAdminRole(it) },
-            onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) },
-            onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
-            onSignOutAccount = { viewModel.signOutAccount() },
-            onCreateTeamAccount = { name, email, pw, role, companies, cb ->
-                viewModel.createTeamAccount(name, email, pw, role, companies, cb)
-            },
-            onUpdateTeamAccount = { acc, cb -> viewModel.updateTeamAccount(acc, cb) },
-            onDeleteTeamAccount = { id, cb -> viewModel.removeTeamAccount(id, cb) },
-            onSendPasswordReset = { email, cb -> viewModel.sendAccountPasswordReset(email, cb) },
-            onChangeAdminPassword = { email, cur, next, cb ->
-                viewModel.changeAdminPassword(email, cur, next, cb)
-            },
-            onSaveAccessControlConfig = { cfg, cb -> viewModel.saveAccessControlConfig(cfg, cb) },
-            demoRecordsCount = remember(sharedState.records) {
-                sharedState.records.count { com.example.callcrm.data.DemoDataProvider.isDemoRecord(it) }
-            },
-            realRecordsCount = remember(sharedState.records) {
-                sharedState.records.count { !com.example.callcrm.data.DemoDataProvider.isDemoRecord(it) }
-            },
-            onEnableDemoData = { cb -> viewModel.enableDemoData(cb) },
-            onRemoveDemoData = { cb -> viewModel.removeDemoData(cb) },
-            onBack = { viewModel.closeSettings() },
-            onViewAllCallLogs = { viewModel.setShowAllCallLogs(showAll = true, navigateToCalls = true) },
-            onToggleShowAllCallLogs = { viewModel.setShowAllCallLogs(showAll = it) },
-            onUpdateSimSettings = { slot, enabled, company -> viewModel.updateSimSettings(slot, enabled, company) },
-            onToggleShareBossCallLogs = { viewModel.setShareBossCallLogs(it) },
-            bossSyncedCallsCount = sharedState.bossCallLogs.calls.size,
-            bossLastSyncedAt = sharedState.bossCallLogs.lastSyncedAt,
-            onAddMemberNumber = { name, phone -> viewModel.addMemberNumber(name, phone) },
-            onRemoveMemberNumber = { phone -> viewModel.removeMemberNumber(phone) },
-            onSaveConnection = { projectId, apiKey ->
-                viewModel.updateConnectionSettings(projectId, apiKey)
-            },
-            onToggleAutoSync = { viewModel.setAutoSync(it) },
-            onToggleReminders = { viewModel.setRemindersEnabled(it) },
-            onSetMorningTime = { h, m -> viewModel.setMorningReminderTime(h, m) },
-            onSetThemeMode = { viewModel.setThemeMode(it) },
-            onToggleCallMonitor = { viewModel.setCallMonitorEnabled(it) },
-            onOpenPermissionsSetup = { forceOnboarding = true },
-            onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
-            onSaveGithubRepo = { viewModel.updateGithubRepo(it) },
-            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
-            onDownloadUpdate = { release ->
-                viewModel.downloadAndInstallUpdate(release)
-                viewModel.openUpdateDialogIfReady()
-            },
-            onInstallReadyApk = { release, apkPath ->
-                viewModel.installDownloadedUpdate(release, apkPath)
-            },
-            onOpenSignatureMismatchGuide = {
-                viewModel.openUpdateDialogIfReady()
-            }
-        )
-    } else {
-        Scaffold(
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            topBar = {
-                CallCrmTopBar(
-                    syncStatus = syncStatus,
-                    onSyncNow = { viewModel.syncNow(showToast = true) },
-                    onOpenSettings = { viewModel.openSettings() },
-                    onSyncBadgeClick = {
-                        if (!syncStatus.errorMessage.isNullOrBlank()) {
-                            showSyncErrorDetail = true
-                        } else {
-                            viewModel.syncNow(showToast = true)
-                        }
+    val dueFollowUpCount = remember(roleFilteredRecords) {
+        val today = FormatUtils.todayDate()
+        roleFilteredRecords.count { CrmRepository.needsFollowUp(it, today) }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (showSettings) {
+            SettingsScreen(
+                settings = settings,
+                updateState = updateState,
+                authSession = authSession,
+                accessControl = sharedState.accessControl,
+                onSelectNonAdminRole = { viewModel.selectNonAdminRole(it) },
+                onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) },
+                onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
+                onSignOutAccount = { viewModel.signOutAccount() },
+                onCreateTeamAccount = { name, email, pw, role, companies, cb ->
+                    viewModel.createTeamAccount(name, email, pw, role, companies, cb)
+                },
+                onUpdateTeamAccount = { acc, cb -> viewModel.updateTeamAccount(acc, cb) },
+                onDeleteTeamAccount = { id, cb -> viewModel.removeTeamAccount(id, cb) },
+                onSendPasswordReset = { email, cb -> viewModel.sendAccountPasswordReset(email, cb) },
+                onChangeAdminPassword = { email, cur, next, cb ->
+                    viewModel.changeAdminPassword(email, cur, next, cb)
+                },
+                onSaveAccessControlConfig = { cfg, cb -> viewModel.saveAccessControlConfig(cfg, cb) },
+                demoRecordsCount = remember(sharedState.records) {
+                    sharedState.records.count { com.example.callcrm.data.DemoDataProvider.isDemoRecord(it) }
+                },
+                realRecordsCount = remember(sharedState.records) {
+                    sharedState.records.count { !com.example.callcrm.data.DemoDataProvider.isDemoRecord(it) }
+                },
+                onEnableDemoData = { cb -> viewModel.enableDemoData(cb) },
+                onRemoveDemoData = { cb -> viewModel.removeDemoData(cb) },
+                onBack = { viewModel.closeSettings() },
+                onViewAllCallLogs = { viewModel.setShowAllCallLogs(showAll = true, navigateToCalls = true) },
+                onToggleShowAllCallLogs = { viewModel.setShowAllCallLogs(showAll = it) },
+                onUpdateSimSettings = { slot, enabled, company -> viewModel.updateSimSettings(slot, enabled, company) },
+                onToggleShareBossCallLogs = { viewModel.setShareBossCallLogs(it) },
+                bossSyncedCallsCount = sharedState.bossCallLogs.calls.size,
+                bossLastSyncedAt = sharedState.bossCallLogs.lastSyncedAt,
+                onAddMemberNumber = { name, phone -> viewModel.addMemberNumber(name, phone) },
+                onRemoveMemberNumber = { phone -> viewModel.removeMemberNumber(phone) },
+                onSaveConnection = { projectId, apiKey ->
+                    viewModel.updateConnectionSettings(projectId, apiKey)
+                },
+                onToggleAutoSync = { viewModel.setAutoSync(it) },
+                onToggleReminders = { viewModel.setRemindersEnabled(it) },
+                onSetMorningTime = { h, m -> viewModel.setMorningReminderTime(h, m) },
+                onSetThemeMode = { viewModel.setThemeMode(it) },
+                onToggleCallMonitor = { viewModel.setCallMonitorEnabled(it) },
+                onOpenPermissionsSetup = { forceOnboarding = true },
+                onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
+                onSaveGithubRepo = { viewModel.updateGithubRepo(it) },
+                onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                onDownloadUpdate = { release ->
+                    viewModel.downloadAndInstallUpdate(release)
+                    viewModel.openUpdateDialogIfReady()
+                },
+                onInstallReadyApk = { release, apkPath ->
+                    viewModel.installDownloadedUpdate(release, apkPath)
+                },
+                onOpenSignatureMismatchGuide = {
+                    viewModel.openUpdateDialogIfReady()
+                }
+            )
+        } else {
+            val navTabs = remember {
+                MainTab.entries.map { tab ->
+                    val (selectedIcon, unselectedIcon) = when (tab) {
+                        MainTab.TODAY -> Icons.Rounded.Today to Icons.Outlined.Today
+                        MainTab.QUEUE -> Icons.Rounded.Diamond to Icons.Outlined.Diamond
+                        MainTab.ADD -> Icons.Rounded.AddCircle to Icons.Outlined.AddCircleOutline
+                        MainTab.CALLS -> Icons.Rounded.Call to Icons.Outlined.Call
+                        MainTab.SUMMARY -> Icons.Rounded.Analytics to Icons.Outlined.Analytics
                     }
-                )
-            },
-            bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ) {
-                    MainTab.entries.forEach { tab ->
-                        val isSelected = selectedTab == tab
-                        val (selectedIcon, unselectedIcon) = when (tab) {
-                            MainTab.TODAY -> Icons.Rounded.Today to Icons.Outlined.Today
-                            MainTab.QUEUE -> Icons.Rounded.Diamond to Icons.Outlined.Diamond
-                            MainTab.ADD -> Icons.Rounded.AddCircle to Icons.Outlined.AddCircleOutline
-                            MainTab.CALLS -> Icons.Rounded.Call to Icons.Outlined.Call
-                            MainTab.SUMMARY -> Icons.Rounded.Analytics to Icons.Outlined.Analytics
+                    LuxuryNavTab(
+                        key = tab.route,
+                        label = tab.label,
+                        selectedIcon = selectedIcon,
+                        unselectedIcon = unselectedIcon
+                    )
+                }
+            }
+
+            Scaffold(
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                topBar = {
+                    CallCrmTopBar(
+                        syncStatus = syncStatus,
+                        onSyncNow = { viewModel.syncNow(showToast = true) },
+                        onOpenSettings = { viewModel.openSettings() },
+                        onSyncBadgeClick = {
+                            if (!syncStatus.errorMessage.isNullOrBlank()) {
+                                showSyncErrorDetail = true
+                            } else {
+                                viewModel.syncNow(showToast = true)
+                            }
+                        },
+                        dueFollowUpCount = dueFollowUpCount,
+                        onBellClick = {
+                            fabExpanded = false
+                            viewModel.selectTab(MainTab.TODAY)
                         }
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = { viewModel.selectTab(tab) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (isSelected) selectedIcon else unselectedIcon,
-                                    contentDescription = tab.label
+                    )
+                },
+                bottomBar = {
+                    LuxuryBottomNavBar(
+                        tabs = navTabs,
+                        selectedIndex = selectedTab.ordinal,
+                        onSelect = { idx ->
+                            fabExpanded = false
+                            viewModel.selectTab(MainTab.entries[idx])
+                        }
+                    )
+                },
+                floatingActionButton = {
+                    if (selectedTab == MainTab.TODAY || selectedTab == MainTab.QUEUE || selectedTab == MainTab.CALLS) {
+                        SpeedDialFab(
+                            expanded = fabExpanded,
+                            onToggle = { fabExpanded = !fabExpanded },
+                            items = listOf(
+                                SpeedDialItem(
+                                    label = "Photo Close",
+                                    icon = Icons.Rounded.CameraAlt,
+                                    testTag = "fab_photo_close",
+                                    onClick = { viewModel.openPhotoClosedEntry() }
+                                ),
+                                SpeedDialItem(
+                                    label = "Walk-In",
+                                    icon = Icons.Rounded.DirectionsWalk,
+                                    testTag = "fab_walk_in",
+                                    onClick = {
+                                        viewModel.selectAddMode(1)
+                                        viewModel.selectTab(MainTab.ADD)
+                                    }
+                                ),
+                                SpeedDialItem(
+                                    label = "Log Call",
+                                    icon = Icons.Rounded.Call,
+                                    testTag = "fab_log_call",
+                                    onClick = {
+                                        viewModel.selectAddMode(0)
+                                        viewModel.selectTab(MainTab.ADD)
+                                    }
                                 )
-                            },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                            ),
-                            modifier = Modifier.testTag("nav_${tab.route}")
+                            )
                         )
                     }
                 }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (selectedTab != MainTab.SUMMARY) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ranlanka_watermark),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth(0.82f)
-                            .align(Alignment.Center)
-                            .alpha(0.045f)
-                    )
-                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (selectedTab != MainTab.SUMMARY) {
+                        AnimatedBackgroundWatermark()
+                    }
 
-                AnimatedContent(
-                    targetState = selectedTab,
-                    transitionSpec = {
-                        val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                        (fadeIn(animationSpec = tween(220)) +
-                            slideInHorizontally(animationSpec = tween(240)) { width -> direction * (width / 10) })
-                            .togetherWith(
-                                fadeOut(animationSpec = tween(160)) +
-                                    slideOutHorizontally(animationSpec = tween(180)) { width -> -direction * (width / 14) }
-                            )
-                    },
-                    label = "tabTransition"
-                ) { tab ->
-                    when (tab) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            if (reduceMotion) {
+                                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                            } else {
+                                val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                                (fadeIn(animationSpec = RanLankaMotion.defaultTween(260)) +
+                                    slideInHorizontally(animationSpec = RanLankaMotion.defaultTween(260)) {
+                                        direction * slideDistancePx
+                                    })
+                                    .togetherWith(
+                                        fadeOut(animationSpec = RanLankaMotion.defaultTween(180)) +
+                                            slideOutHorizontally(animationSpec = RanLankaMotion.defaultTween(200)) {
+                                                -direction * (slideDistancePx / 2)
+                                            }
+                                    )
+                            }
+                        },
+                        label = "tabTransition"
+                    ) { tab ->
+                        when (tab) {
                         MainTab.TODAY -> TodayScreen(
                             records = roleFilteredRecords,
                             pendingRecordIds = sharedState.pendingRecordIds,
@@ -584,6 +637,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                     note = note,
                     customValues = customVals
                 )
+                celebrationCustomer = dealRecord.customerName
+                celebrationAmount = if (value > 0.0) FormatUtils.formatLkr(value) else ""
             }
         )
     }
@@ -736,5 +791,22 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 viewModel.shareOrSaveUpdateApk(apkPath)
             }
         )
+    }
+
+        CelebrationOverlay(
+            visible = celebrationCustomer != null,
+            customerName = celebrationCustomer.orEmpty(),
+            amountLabel = celebrationAmount,
+            onFinished = {
+                celebrationCustomer = null
+                celebrationAmount = ""
+            }
+        )
+
+        if (showSplash) {
+            LuxurySplashOverlay(
+                onFinished = { showSplash = false }
+            )
+        }
     }
 }

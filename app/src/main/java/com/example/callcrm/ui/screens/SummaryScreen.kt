@@ -111,6 +111,7 @@ import com.example.callcrm.ui.components.LuxuryRoseRed
 import com.example.callcrm.ui.components.QuadStatData
 import com.example.callcrm.ui.components.RanLankaSummaryHeroHeader
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
+import com.example.callcrm.ui.components.ShimmerSkeleton
 import com.example.callcrm.ui.components.StaggeredReveal
 import com.example.callcrm.ui.components.SummaryCallMixDonutCard
 import com.example.callcrm.ui.components.SummaryCardSurface
@@ -123,6 +124,7 @@ import com.example.callcrm.ui.components.SummarySoftEmerald
 import com.example.callcrm.ui.components.SummarySoftGold
 import com.example.callcrm.ui.components.SummaryTextMuted
 import com.example.callcrm.ui.components.SummaryTextPrimary
+import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonPrimary
@@ -639,6 +641,7 @@ fun SummaryScreen(
                                 modifier = Modifier
                                     .weight(1.05f)
                                     .height(48.dp)
+                                    .pressScale()
                                     .testTag("copy_whatsapp_report_button")
                             ) {
                                 Icon(
@@ -689,6 +692,7 @@ fun SummaryScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
+                                    .pressScale()
                                     .testTag("download_summary_pdf_button")
                             ) {
                                 if (isExporting) {
@@ -745,6 +749,7 @@ fun SummaryScreen(
                                 modifier = Modifier
                                     .width(48.dp)
                                     .height(48.dp)
+                                    .pressScale()
                                     .testTag("share_summary_pdf_button")
                             ) {
                                 Icon(
@@ -817,9 +822,24 @@ fun SummaryScreen(
                     }
                 }
 
-                // 4. Visual Call Activity Pulse (Animated Live Donut Chart)
+                // 4. Visual Call Activity Pulse (Shimmer while initial loading, then Animated Live Donut Chart)
                 StaggeredReveal(delayMillis = 140) {
-                    if (hasPeriodActivity || !effectiveHideZeros) {
+                    if (isRefreshing && records.isEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ShimmerSkeleton(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(176.dp),
+                                cornerRadius = 22.dp
+                            )
+                            ShimmerSkeleton(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(110.dp),
+                                cornerRadius = 20.dp
+                            )
+                        }
+                    } else if (hasPeriodActivity || !effectiveHideZeros) {
                         SummaryCallMixDonutCard(
                             totalCalls = summary.totalCalls,
                             positiveCalls = summary.positiveCalls,
@@ -1082,7 +1102,7 @@ fun SummaryScreen(
                     }
                 }
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(96.dp))
             }
         }
     }
