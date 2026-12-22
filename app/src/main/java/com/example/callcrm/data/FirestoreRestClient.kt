@@ -35,12 +35,25 @@ class FirestoreRestClient {
         return "https://firestore.googleapis.com/v1/projects/$cleanProject/databases/(default)/documents/crm_records/shared_state"
     }
 
-    suspend fun fetchSharedStateRaw(projectId: String, apiKey: String): String =
+    private fun Request.Builder.withAuth(idToken: String): Request.Builder {
+        val clean = idToken.trim()
+        if (clean.isNotEmpty()) {
+            header("Authorization", "Bearer $clean")
+        }
+        return this
+    }
+
+    suspend fun fetchSharedStateRaw(
+        projectId: String,
+        apiKey: String,
+        idToken: String = ""
+    ): String =
         withContext(Dispatchers.IO) {
             val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
             val url = "${baseDocUrl(projectId)}?key=$encodedKey"
             val request = Request.Builder()
                 .url(url)
+                .withAuth(idToken)
                 .get()
                 .build()
 
@@ -64,17 +77,18 @@ class FirestoreRestClient {
     suspend fun applyMutationsSafely(
         projectId: String,
         apiKey: String,
-        mutations: List<PendingMutation>
+        mutations: List<PendingMutation>,
+        idToken: String = ""
     ): String = withContext(Dispatchers.IO) {
         if (mutations.isEmpty()) {
-            return@withContext fetchSharedStateRaw(projectId, apiKey)
+            return@withContext fetchSharedStateRaw(projectId, apiKey, idToken)
         }
 
         val maxAttempts = 6
         var lastError: Throwable? = null
 
         for (attempt in 1..maxAttempts) {
-            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey)
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken)
             val (updateTime, serverValuesArray) = FirestoreRestCodec.extractRawRecordsValuesArray(currentDocRaw)
 
             val mergedArray = mergeMutationsOntoArray(serverValuesArray, mutations)
@@ -91,6 +105,7 @@ class FirestoreRestClient {
 
             val request = Request.Builder()
                 .url(urlBuilder.toString())
+                .withAuth(idToken)
                 .patch(patchJson.toRequestBody(jsonMediaType))
                 .build()
 
@@ -125,13 +140,14 @@ class FirestoreRestClient {
         projectId: String,
         apiKey: String,
         config: com.example.callcrm.model.CrmAccessControlConfig,
-        currentSettings: com.example.callcrm.model.CrmWebSettings
+        currentSettings: com.example.callcrm.model.CrmWebSettings,
+        idToken: String = ""
     ): String = withContext(Dispatchers.IO) {
         val maxAttempts = 4
         var lastError: Throwable? = null
 
         for (attempt in 1..maxAttempts) {
-            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey)
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken)
             val updateTime = runCatching { JSONObject(currentDocRaw).optString("updateTime", "") }.getOrDefault("")
             val patchJson = FirestoreRestCodec.buildAccessControlPatchBody(config, currentSettings)
 
@@ -147,6 +163,7 @@ class FirestoreRestClient {
 
             val request = Request.Builder()
                 .url(urlBuilder.toString())
+                .withAuth(idToken)
                 .patch(patchJson.toRequestBody(jsonMediaType))
                 .build()
 
@@ -180,7 +197,8 @@ class FirestoreRestClient {
     suspend fun patchBossCallLogsSafely(
         projectId: String,
         apiKey: String,
-        payload: com.example.callcrm.model.BossCallLogPayload
+        payload: com.example.callcrm.model.BossCallLogPayload,
+        idToken: String = ""
     ): String = withContext(Dispatchers.IO) {
         val patchJson = FirestoreRestCodec.buildBossCallLogsPatchBody(payload)
         val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
@@ -191,6 +209,7 @@ class FirestoreRestClient {
 
         val request = Request.Builder()
             .url(url)
+            .withAuth(idToken)
             .patch(patchJson.toRequestBody(jsonMediaType))
             .build()
 
@@ -214,11 +233,12 @@ class FirestoreRestClient {
     suspend fun deleteRecordsSafely(
         projectId: String,
         apiKey: String,
-        recordIds: Set<String>
+        recordIds: Set<String>,
+        idToken: String = ""
     ): Pair<String, Int> = withContext(Dispatchers.IO) {
         val cleanIds = recordIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         if (cleanIds.isEmpty()) {
-            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey)
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken)
             return@withContext currentDocRaw to 0
         }
 
@@ -227,7 +247,7 @@ class FirestoreRestClient {
         var totalRemoved = 0
 
         for (attempt in 1..maxAttempts) {
-            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey)
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken)
             val (updateTime, serverValuesArray) = FirestoreRestCodec.extractRawRecordsValuesArray(currentDocRaw)
             val filteredArray = JSONArray()
             var removedThisAttempt = 0
@@ -259,6 +279,7 @@ class FirestoreRestClient {
 
             val request = Request.Builder()
                 .url(urlBuilder.toString())
+                .withAuth(idToken)
                 .patch(patchJson.toRequestBody(jsonMediaType))
                 .build()
 
@@ -343,12 +364,18 @@ class FirestoreRestClient {
     }
 
     private fun parseFirestoreError(body: String, code: Int): String {
-        return try {
-            val errObj = JSONObject(body).optJSONObject("error")
-            val msg = errObj?.optString("message").orEmpty()
-            if (msg.isNotBlank()) "HTTP $code: $msg" else "HTTP $code"
-        } catch (_: Exception) {
-            "HTTP $code"
+        val serverMsg = runCatching {
+            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+        }.getOrDefault("").trim()
+        return when (code) {
+            401 -> "HTTP 401: Session expired — sign in again in Settings." +
+                if (serverMsg.isNotBlank()) " ($serverMsg)" else ""
+            403 -> "HTTP 403: Permission denied — sign in with your account or check Firestore rules." +
+                if (serverMsg.isNotBlank()) " ($serverMsg)" else ""
+            404 -> "HTTP 404: CRM document not found (check Project ID)."
+            429 -> "HTTP 429: Too many requests — retrying shortly."
+            in 500..599 -> "HTTP $code: Firebase server busy — try again shortly."
+            else -> if (serverMsg.isNotBlank()) "HTTP $code: $serverMsg" else "HTTP $code"
         }
     }
 }

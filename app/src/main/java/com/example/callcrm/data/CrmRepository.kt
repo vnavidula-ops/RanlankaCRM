@@ -176,11 +176,14 @@ class CrmRepository(private val context: Context) {
             val updatedRawJson = if (queue.isNotEmpty()) {
                 try {
                     val sentIds = queue.map { it.mutationId }.toSet()
-                    val res = restClient.applyMutationsSafely(
-                        projectId = settings.projectId,
-                        apiKey = settings.apiKey,
-                        mutations = queue
-                    )
+                    val res = withFirestoreAuthRetry { token ->
+                        restClient.applyMutationsSafely(
+                            projectId = settings.projectId,
+                            apiKey = settings.apiKey,
+                            mutations = queue,
+                            idToken = token
+                        )
+                    }
                     preferences.removeMutationsByIds(sentIds)
                     res
                 } catch (batchErr: FirestoreRestException) {
@@ -189,11 +192,14 @@ class CrmRepository(private val context: Context) {
                         var firstErr: FirestoreRestException? = null
                         for (single in queue) {
                             try {
-                                val res = restClient.applyMutationsSafely(
-                                    projectId = settings.projectId,
-                                    apiKey = settings.apiKey,
-                                    mutations = listOf(single)
-                                )
+                                val res = withFirestoreAuthRetry { token ->
+                                    restClient.applyMutationsSafely(
+                                        projectId = settings.projectId,
+                                        apiKey = settings.apiKey,
+                                        mutations = listOf(single),
+                                        idToken = token
+                                    )
+                                }
                                 preferences.removeMutationsByIds(setOf(single.mutationId))
                                 latestRaw = res
                             } catch (singleErr: FirestoreRestException) {
@@ -204,16 +210,21 @@ class CrmRepository(private val context: Context) {
                             preferences.saveCachedDocumentJson(latestRaw)
                         }
                         if (firstErr != null) throw firstErr
-                        latestRaw ?: restClient.fetchSharedStateRaw(settings.projectId, settings.apiKey)
+                        latestRaw ?: withFirestoreAuthRetry { token ->
+                            restClient.fetchSharedStateRaw(settings.projectId, settings.apiKey, token)
+                        }
                     } else {
                         throw batchErr
                     }
                 }
             } else {
-                restClient.fetchSharedStateRaw(
-                    projectId = settings.projectId,
-                    apiKey = settings.apiKey
-                )
+                withFirestoreAuthRetry { token ->
+                    restClient.fetchSharedStateRaw(
+                        projectId = settings.projectId,
+                        apiKey = settings.apiKey,
+                        idToken = token
+                    )
+                }
             }
 
             preferences.saveCachedDocumentJson(updatedRawJson)
@@ -322,11 +333,14 @@ class CrmRepository(private val context: Context) {
             )
         }
         runCatching {
-            val updatedRaw = restClient.applyMutationsSafely(
-                projectId = settings.projectId,
-                apiKey = settings.apiKey,
-                mutations = mutations
-            )
+            val updatedRaw = withFirestoreAuthRetry { token ->
+                restClient.applyMutationsSafely(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    mutations = mutations,
+                    idToken = token
+                )
+            }
             preferences.saveCachedDocumentJson(updatedRaw)
         }
     }
@@ -749,45 +763,67 @@ class CrmRepository(private val context: Context) {
         Result.success(Unit)
     }
 
-    suspend fun getValidIdTokenForCurrentSession(): String = withContext(scope.coroutineContext) {
-        val session = authSessionFlow.first()
-        val apiKey = preferences.getSettings().apiKey
-        if (session.adminRefreshToken.isNotBlank()) {
-            val refreshed = authClient.refreshIdToken(apiKey, session.adminRefreshToken)
-            if (refreshed.isSuccess) {
-                val t = refreshed.getOrThrow()
-                if (t.idToken.isNotBlank()) {
-                    preferences.updateAuthSession { cur ->
-                        cur.copy(
-                            adminIdToken = t.idToken,
-                            adminRefreshToken = t.refreshToken.ifBlank { cur.adminRefreshToken },
-                            adminLocalId = t.localId.ifBlank { cur.adminLocalId },
-                            accountIdToken = if (cur.isAdmin) t.idToken else cur.accountIdToken,
-                            accountRefreshToken = if (cur.isAdmin) t.refreshToken.ifBlank { cur.accountRefreshToken } else cur.accountRefreshToken
-                        )
-                    }
-                    return@withContext t.idToken
+    private suspend fun <T> withFirestoreAuthRetry(
+        block: suspend (idToken: String) -> T
+    ): T {
+        val initialToken = getValidIdTokenForCurrentSession(forceRefresh = false)
+        return try {
+            block(initialToken)
+        } catch (e: FirestoreRestException) {
+            if (e.code == 401 && initialToken.isNotBlank()) {
+                val refreshed = getValidIdTokenForCurrentSession(forceRefresh = true)
+                if (refreshed.isNotBlank() && refreshed != initialToken) {
+                    return block(refreshed)
                 }
             }
+            throw e
         }
-        if (session.accountRefreshToken.isNotBlank()) {
-            val refreshed = authClient.refreshIdToken(apiKey, session.accountRefreshToken)
-            if (refreshed.isSuccess) {
-                val t = refreshed.getOrThrow()
-                if (t.idToken.isNotBlank()) {
-                    preferences.updateAuthSession { cur ->
-                        cur.copy(
-                            accountIdToken = t.idToken,
-                            accountRefreshToken = t.refreshToken.ifBlank { cur.accountRefreshToken },
-                            accountUid = t.localId.ifBlank { cur.accountUid }
-                        )
-                    }
-                    return@withContext t.idToken
-                }
-            }
-        }
-        session.adminIdToken.ifBlank { session.accountIdToken }
     }
+
+    suspend fun getValidIdTokenForCurrentSession(forceRefresh: Boolean = false): String =
+        withContext(scope.coroutineContext) {
+            val session = authSessionFlow.first()
+            val cached = session.adminIdToken.ifBlank { session.accountIdToken }
+            if (!forceRefresh && cached.isNotBlank()) {
+                return@withContext cached
+            }
+            val apiKey = preferences.getSettings().apiKey
+            if (session.adminRefreshToken.isNotBlank()) {
+                val refreshed = authClient.refreshIdToken(apiKey, session.adminRefreshToken)
+                if (refreshed.isSuccess) {
+                    val t = refreshed.getOrThrow()
+                    if (t.idToken.isNotBlank()) {
+                        preferences.updateAuthSession { cur ->
+                            cur.copy(
+                                adminIdToken = t.idToken,
+                                adminRefreshToken = t.refreshToken.ifBlank { cur.adminRefreshToken },
+                                adminLocalId = t.localId.ifBlank { cur.adminLocalId },
+                                accountIdToken = if (cur.isAdmin) t.idToken else cur.accountIdToken,
+                                accountRefreshToken = if (cur.isAdmin) t.refreshToken.ifBlank { cur.accountRefreshToken } else cur.accountRefreshToken
+                            )
+                        }
+                        return@withContext t.idToken
+                    }
+                }
+            }
+            if (session.accountRefreshToken.isNotBlank()) {
+                val refreshed = authClient.refreshIdToken(apiKey, session.accountRefreshToken)
+                if (refreshed.isSuccess) {
+                    val t = refreshed.getOrThrow()
+                    if (t.idToken.isNotBlank()) {
+                        preferences.updateAuthSession { cur ->
+                            cur.copy(
+                                accountIdToken = t.idToken,
+                                accountRefreshToken = t.refreshToken.ifBlank { cur.accountRefreshToken },
+                                accountUid = t.localId.ifBlank { cur.accountUid }
+                            )
+                        }
+                        return@withContext t.idToken
+                    }
+                }
+            }
+            cached
+        }
 
     suspend fun savePhotoClosedBusiness(
         customerName: String,
@@ -1000,12 +1036,15 @@ class CrmRepository(private val context: Context) {
                 return@withLock Result.failure(IOException("Internet connection required to save Admin configuration to Firebase."))
             }
             return@withLock runCatching {
-                val updatedRaw = restClient.patchAccessControlSafely(
-                    projectId = settings.projectId,
-                    apiKey = settings.apiKey,
-                    config = config,
-                    currentSettings = sharedState.value.settings
-                )
+                val updatedRaw = withFirestoreAuthRetry { token ->
+                    restClient.patchAccessControlSafely(
+                        projectId = settings.projectId,
+                        apiKey = settings.apiKey,
+                        config = config,
+                        currentSettings = sharedState.value.settings,
+                        idToken = token
+                    )
+                }
                 preferences.saveCachedDocumentJson(updatedRaw)
             }
         }
@@ -1039,11 +1078,14 @@ class CrmRepository(private val context: Context) {
             if (queuedIdsToDrop.isNotEmpty()) {
                 preferences.removeMutationsByIds(queuedIdsToDrop)
             }
-            val (updatedRaw, removedCount) = restClient.deleteRecordsSafely(
-                projectId = settings.projectId,
-                apiKey = settings.apiKey,
-                recordIds = cleanIds
-            )
+            val (updatedRaw, removedCount) = withFirestoreAuthRetry { token ->
+                restClient.deleteRecordsSafely(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    recordIds = cleanIds,
+                    idToken = token
+                )
+            }
             preferences.saveCachedDocumentJson(updatedRaw)
             _syncStatus.value = _syncStatus.value.copy(
                 type = SyncStatusType.LIVE_SYNCED,
@@ -1092,11 +1134,14 @@ class CrmRepository(private val context: Context) {
                 lastSyncedMillis = now,
                 calls = trimmed
             )
-            val updatedRaw = restClient.patchBossCallLogsSafely(
-                projectId = settings.projectId,
-                apiKey = settings.apiKey,
-                payload = payload
-            )
+            val updatedRaw = withFirestoreAuthRetry { token ->
+                restClient.patchBossCallLogsSafely(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    payload = payload,
+                    idToken = token
+                )
+            }
             preferences.saveCachedDocumentJson(updatedRaw)
             lastUploadedBossCallFingerprint = fingerprint
             lastUploadedBossCallAtMillis = now
