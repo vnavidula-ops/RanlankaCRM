@@ -62,7 +62,7 @@ class FirestoreRestClient {
                 if (!response.isSuccessful) {
                     throw FirestoreRestException(
                         code = response.code,
-                        message = parseFirestoreError(body, response.code)
+                        message = parseFirestoreError(body, response.code, hasAuth = idToken.isNotBlank())
                     )
                 }
                 body
@@ -121,7 +121,7 @@ class FirestoreRestClient {
 
                 FirestoreRestException(
                     code = response.code,
-                    message = parseFirestoreError(body, response.code),
+                    message = parseFirestoreError(body, response.code, hasAuth = idToken.isNotBlank()),
                     isPreconditionConflict = isConflict
                 )
             }
@@ -179,7 +179,7 @@ class FirestoreRestClient {
 
                 FirestoreRestException(
                     code = response.code,
-                    message = parseFirestoreError(body, response.code),
+                    message = parseFirestoreError(body, response.code, hasAuth = idToken.isNotBlank()),
                     isPreconditionConflict = isConflict
                 )
             }
@@ -218,7 +218,7 @@ class FirestoreRestClient {
             if (!response.isSuccessful) {
                 throw FirestoreRestException(
                     code = response.code,
-                    message = parseFirestoreError(body, response.code)
+                    message = parseFirestoreError(body, response.code, hasAuth = idToken.isNotBlank())
                 )
             }
             body
@@ -295,7 +295,7 @@ class FirestoreRestClient {
                     body.contains("ABORTED", ignoreCase = true)
                 FirestoreRestException(
                     code = response.code,
-                    message = parseFirestoreError(body, response.code),
+                    message = parseFirestoreError(body, response.code, hasAuth = idToken.isNotBlank()),
                     isPreconditionConflict = isConflict
                 )
             }
@@ -363,15 +363,22 @@ class FirestoreRestClient {
         return -1
     }
 
-    private fun parseFirestoreError(body: String, code: Int): String {
+    private fun parseFirestoreError(body: String, code: Int, hasAuth: Boolean = false): String {
         val serverMsg = runCatching {
             JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
         }.getOrDefault("").trim()
+        val suffix = if (serverMsg.isNotBlank()) " ($serverMsg)" else ""
         return when (code) {
-            401 -> "HTTP 401: Session expired — sign in again in Settings." +
-                if (serverMsg.isNotBlank()) " ($serverMsg)" else ""
-            403 -> "HTTP 403: Permission denied — sign in with your account or check Firestore rules." +
-                if (serverMsg.isNotBlank()) " ($serverMsg)" else ""
+            401 -> "HTTP 401: Session expired — sign in again in Settings.$suffix"
+            403 -> when {
+                serverMsg.contains("referer", ignoreCase = true) ||
+                    serverMsg.contains("API key", ignoreCase = true) ->
+                    "HTTP 403: API key blocked — check API key restrictions in Google Cloud.$suffix"
+                !hasAuth ->
+                    "HTTP 403: Not signed in — sign in with email & password in Settings, or check Firestore rules.$suffix"
+                else ->
+                    "HTTP 403: Permission denied — check Firestore Security Rules for this account.$suffix"
+            }
             404 -> "HTTP 404: CRM document not found (check Project ID)."
             429 -> "HTTP 429: Too many requests — retrying shortly."
             in 500..599 -> "HTTP $code: Firebase server busy — try again shortly."

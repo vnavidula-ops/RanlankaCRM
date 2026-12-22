@@ -770,7 +770,7 @@ class CrmRepository(private val context: Context) {
         return try {
             block(initialToken)
         } catch (e: FirestoreRestException) {
-            if (e.code == 401 && initialToken.isNotBlank()) {
+            if ((e.code == 401 || e.code == 403) && initialToken.isNotBlank()) {
                 val refreshed = getValidIdTokenForCurrentSession(forceRefresh = true)
                 if (refreshed.isNotBlank() && refreshed != initialToken) {
                     return block(refreshed)

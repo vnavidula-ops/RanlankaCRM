@@ -766,25 +766,38 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     )
 
     if (showSyncErrorDetail) {
+        val errText = syncStatus.errorMessage ?: "Unknown sync error"
+        val isAuthError = errText.contains("401") || errText.contains("403")
         AlertDialog(
             onDismissRequest = { showSyncErrorDetail = false },
             title = { Text("Sync Error Details") },
             text = {
-                Text(syncStatus.errorMessage ?: "Unknown sync error")
+                Text(errText)
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showSyncErrorDetail = false
-                        viewModel.syncNow(showToast = true)
+                        if (isAuthError) {
+                            viewModel.openSettings()
+                        } else {
+                            viewModel.syncNow(showToast = true)
+                        }
                     }
                 ) {
-                    Text("Retry Now")
+                    Text(if (isAuthError) "Open Settings" else "Retry Now")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSyncErrorDetail = false }) {
-                    Text("Close")
+                TextButton(
+                    onClick = {
+                        showSyncErrorDetail = false
+                        if (isAuthError) {
+                            viewModel.syncNow(showToast = true)
+                        }
+                    }
+                ) {
+                    Text(if (isAuthError) "Retry Now" else "Close")
                 }
             }
         )
