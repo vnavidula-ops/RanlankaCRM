@@ -1508,6 +1508,7 @@ class CrmRepository(private val context: Context) {
         )
 
         fun hasAddToFollowUps(record: CrmRecord): Boolean {
+            if (record.addToFollowUps) return true
             if (record.customValues["addToFollowUps"].equals("true", ignoreCase = true)) {
                 return true
             }
@@ -1551,7 +1552,8 @@ class CrmRepository(private val context: Context) {
             val phoneKey = FormatUtils.normalizePhoneKey(record.phone)
             if (phoneKey.length >= 7) return "p_$phoneKey"
             val cleanName = record.customerName.trim().lowercase()
-            return if (cleanName.isNotBlank()) "n_$cleanName" else ""
+            if (cleanName.isBlank() || cleanName in GENERIC_CALLER_NAMES) return ""
+            return "n_$cleanName"
         }
 
         private fun isSupersedingRecord(other: CrmRecord): Boolean {

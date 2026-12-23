@@ -93,6 +93,8 @@ object FirestoreRestCodec {
             dealValue = readDouble(fields.optJSONObject("dealValue")),
             detailsShared = readBoolean(fields.optJSONObject("detailsShared")),
             followUpDone = readBoolean(fields.optJSONObject("followUpDone")),
+            addToFollowUps = readBoolean(fields.optJSONObject("addToFollowUps")) ||
+                readString(fields.optJSONObject("addToFollowUps")).equals("true", ignoreCase = true),
             isWalkIn = readBoolean(fields.optJSONObject("isWalkIn")),
             cancelled = readBoolean(fields.optJSONObject("cancelled")),
             cancelReason = readString(fields.optJSONObject("cancelReason")),
@@ -136,6 +138,9 @@ object FirestoreRestCodec {
         fields.put("dealValue", numberVal(record.dealValue))
         fields.put("detailsShared", boolVal(record.detailsShared))
         fields.put("followUpDone", boolVal(record.followUpDone))
+        if (record.addToFollowUps || fields.has("addToFollowUps")) {
+            fields.put("addToFollowUps", boolVal(record.addToFollowUps))
+        }
         fields.put("isWalkIn", boolVal(record.isWalkIn))
         fields.put("cancelled", boolVal(record.cancelled))
         fields.put("cancelReason", stringVal(record.cancelReason))

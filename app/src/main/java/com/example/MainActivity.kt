@@ -331,7 +331,10 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 onSaveLeadSources = { viewModel.saveLeadSources(it) },
                 onSaveTargets = { daily, monthly -> viewModel.saveTargets(daily, monthly) },
                 onMergeDuplicates = { groups -> viewModel.applyDuplicateMerge(groups) },
-                onDeleteRecords = { ids, cb -> viewModel.deleteRecords(ids, cb) }
+                onDeleteRecords = { ids, cb -> viewModel.deleteRecords(ids, cb) },
+                syncStatus = syncStatus,
+                pendingRecordIds = sharedState.pendingRecordIds,
+                onRetrySyncNow = { viewModel.syncNow(showToast = true) }
             )
         } else {
             val navTabs = remember {
@@ -462,6 +465,14 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             onOpenCloseDeal = { viewModel.openCloseDeal(it) },
                             onOpenNotVisitedNoAnswer = { viewModel.openNotVisitedDialog(it) },
                             onOpenReschedule = { viewModel.openRescheduleDialog(it) },
+                            onQuickRescheduleOneDay = { rec ->
+                                viewModel.submitRescheduleFollowUp(
+                                    record = rec,
+                                    newDate = FormatUtils.tomorrowDate(),
+                                    newTime = rec.apptTime,
+                                    note = rec.note
+                                )
+                            },
                             onOpenFollowUpDone = { viewModel.openFollowUpOutcomeDialog(it) },
                             onEditRecord = { viewModel.openEditRecord(it) },
                             onToggleRegularCustomer = { rec, makeRegular ->
@@ -585,7 +596,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             onSelectNonAdminRole = { viewModel.selectNonAdminRole(it) },
                             onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) },
                             onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
-                            onSignOutAccount = { viewModel.signOutAccount() }
+                            onSignOutAccount = { viewModel.signOutAccount() },
+                            allRecords = sharedState.records
                         )
                     }
                 }

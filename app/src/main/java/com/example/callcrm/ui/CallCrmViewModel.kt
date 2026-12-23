@@ -534,6 +534,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     note = cleanNote,
                     detailsShared = detailsShared,
                     followUpDone = isClosed || isCancelled,
+                    addToFollowUps = cleanCustom["manualFollowUp"].equals("true", ignoreCase = true),
                     isWalkIn = false,
                     cancelled = isCancelled,
                     createdById = authSession.value.effectiveUid(),

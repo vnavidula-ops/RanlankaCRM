@@ -128,6 +128,7 @@ import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonPrimary
+import com.example.callcrm.ui.components.FollowUpConversionCard
 import com.example.callcrm.ui.components.LeadSourceReportCard
 import com.example.callcrm.ui.components.MultiCompanyReportDialog
 import com.example.callcrm.util.FormatUtils
@@ -156,7 +157,8 @@ fun SummaryScreen(
     onSignInAccount: (email: String, password: String, onResult: (Result<CrmUserRole>) -> Unit) -> Unit = { _, _, cb ->
         cb(Result.failure(IllegalStateException("Unavailable")))
     },
-    onSignOutAccount: () -> Unit = {}
+    onSignOutAccount: () -> Unit = {},
+    allRecords: List<CrmRecord> = records
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -345,6 +347,15 @@ fun SummaryScreen(
                             }
                         },
                         onOpenMultiCompanyReport = { showMultiCompanyDialog = true }
+                    )
+                }
+
+                // Follow-Up & Conversion Health Card (unified follow-up rule)
+                StaggeredReveal(delayMillis = 50) {
+                    FollowUpConversionCard(
+                        scopedRecords = roleScopedRecords,
+                        allRecords = allRecords,
+                        today = today
                     )
                 }
 

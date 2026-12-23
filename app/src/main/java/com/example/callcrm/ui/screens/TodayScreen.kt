@@ -1,5 +1,7 @@
 package com.example.callcrm.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneDisabled
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -36,6 +40,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -101,10 +107,12 @@ fun TodayScreen(
     onOpenCloseDeal: (CrmRecord) -> Unit,
     onOpenNotVisitedNoAnswer: (CrmRecord) -> Unit,
     onOpenReschedule: (CrmRecord) -> Unit,
+    onQuickRescheduleOneDay: (CrmRecord) -> Unit = { onOpenReschedule(it) },
     onEditRecord: (CrmRecord) -> Unit,
     onToggleRegularCustomer: (CrmRecord, Boolean) -> Unit = { _, _ -> },
     allRecords: List<CrmRecord> = records
 ) {
+    val context = LocalContext.current
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(TodayFilter.ALL) }
 
@@ -282,7 +290,7 @@ fun TodayScreen(
                 ) {
                     EmptyState(
                         title = "No matching calls or follow-ups",
-                        subtitle = "Today's and previous days' uncompleted Positive, Appointment, Will Come, and manually marked follow-ups appear here.",
+                        subtitle = "Today's and overdue uncompleted Appointments, Will Come, Follow-Ups, Rescheduled, and manually marked follow-ups appear here.",
                         icon = Icons.Rounded.EventAvailable
                     )
                 }
@@ -447,6 +455,64 @@ fun TodayScreen(
                                                     onClick = {
                                                         menuExpanded = false
                                                         onOpenFollowUpDone(record)
+                                                    }
+                                                )
+                                            }
+                                            if (isFollowUp) {
+                                                HorizontalDivider()
+                                                DropdownMenuItem(
+                                                    text = { Text("Reschedule Tomorrow (+1d)") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.Update,
+                                                            contentDescription = null,
+                                                            tint = StatusBlue
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        onQuickRescheduleOneDay(record)
+                                                    }
+                                                )
+                                            }
+                                            val dialDigits = record.phone.filter { it.isDigit() }
+                                            if (dialDigits.length >= 7) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Call Customer") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.Call,
+                                                            contentDescription = null,
+                                                            tint = MaroonPrimary
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${record.phone.trim()}"))
+                                                        runCatching { context.startActivity(dialIntent) }
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("WhatsApp Follow-Up") },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Rounded.Chat,
+                                                            contentDescription = null,
+                                                            tint = StatusGreen
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        val waNumber = when {
+                                                            dialDigits.startsWith("94") && dialDigits.length >= 11 -> dialDigits
+                                                            dialDigits.startsWith("0") && dialDigits.length == 10 -> "94${dialDigits.drop(1)}"
+                                                            dialDigits.length == 9 -> "94$dialDigits"
+                                                            else -> dialDigits
+                                                        }
+                                                        val greetingName = record.customerName.trim().ifBlank { "Sir/Madam" }
+                                                        val msg = Uri.encode("Hello $greetingName, this is a friendly follow-up from Ran Lanka regarding your inquiry. Please let us know a convenient time to visit or call back. Thank you!")
+                                                        val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waNumber?text=$msg"))
+                                                        runCatching { context.startActivity(waIntent) }
                                                     }
                                                 )
                                             }

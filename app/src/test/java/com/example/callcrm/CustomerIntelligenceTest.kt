@@ -454,4 +454,64 @@ class CustomerIntelligenceTest {
             CrmRepository.dueFollowUps(listOf(oldFollowUp, newerFollowUp, positiveOnly), today = today).map { it.id }
         )
     }
+
+    @Test
+    fun directAddToFollowUpsFlagAndGenericNamesProtectionWork() {
+        val directFlag = record(
+            id = "direct_fu",
+            name = "Ruwan",
+            phone = "0779990001",
+            status = "Positive",
+            callDate = today
+        ).copy(addToFollowUps = true)
+        assertTrue(CrmRepository.needsFollowUp(directFlag, today))
+
+        // Generic phoneless names must NEVER supersede each other
+        val unknownOld = record(
+            id = "gen_old",
+            name = "Unknown",
+            phone = "",
+            status = "Will Come",
+            callDate = "2026-12-10",
+            createdAtMs = 1000L
+        )
+        val unknownNewClosed = record(
+            id = "gen_new",
+            name = "unknown",
+            phone = "",
+            status = "Business Closed",
+            callDate = today,
+            createdAtMs = 5000L
+        )
+        val customerOld = record(
+            id = "cust_old",
+            name = "Customer",
+            phone = "",
+            status = "Appointment",
+            callDate = "2026-12-11",
+            createdAtMs = 1000L
+        )
+        val customerNewVisited = record(
+            id = "cust_new",
+            name = "customer",
+            phone = "",
+            status = "Visited Only",
+            callDate = today,
+            createdAtMs = 6000L
+        )
+        assertEquals("", CrmRepository.followUpCustomerKey(unknownOld))
+        assertEquals("", CrmRepository.followUpCustomerKey(customerOld))
+        assertTrue(CrmRepository.needsFollowUp(unknownOld, listOf(unknownOld, unknownNewClosed), today))
+        assertTrue(CrmRepository.needsFollowUp(customerOld, listOf(customerOld, customerNewVisited), today))
+
+        val stats = com.example.callcrm.ui.components.computeFollowUpConversionStats(
+            scopedRecords = listOf(directFlag, unknownOld, unknownNewClosed),
+            allRecords = listOf(directFlag, unknownOld, unknownNewClosed),
+            today = today
+        )
+        assertEquals(1, stats.dueTodayCount)
+        assertEquals(1, stats.overdueCount)
+        assertEquals(2, stats.totalDueCount)
+        assertEquals(1, stats.closedDealsCount)
+    }
 }

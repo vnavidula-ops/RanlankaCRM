@@ -95,6 +95,7 @@ import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.CrmWebSettings
 import com.example.callcrm.model.LeadSourceItem
 import com.example.callcrm.model.ReminderSlot
+import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.components.AdminCompanyAndRoleConfigCard
 import com.example.callcrm.ui.components.AdminDeleteRecordsCard
@@ -105,6 +106,7 @@ import com.example.callcrm.ui.components.DailyReminderSlotsCard
 import com.example.callcrm.ui.components.DropdownSelector
 import com.example.callcrm.ui.components.GoldBorderCard
 import com.example.callcrm.ui.components.LeadSourcesEditorCard
+import com.example.callcrm.ui.components.OfflineQueueCard
 import com.example.callcrm.ui.components.OverlayAndAutostartCard
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
 import com.example.callcrm.ui.components.TargetsAndMergeCard
@@ -193,7 +195,10 @@ fun SettingsScreen(
     onSaveLeadSources: (List<LeadSourceItem>) -> Unit = {},
     onSaveTargets: (Double, Double) -> Unit = { _, _ -> },
     onMergeDuplicates: (List<DuplicateGroup>) -> Unit = {},
-    onDeleteRecords: (Set<String>, (Result<Int>) -> Unit) -> Unit = { _, cb -> cb(Result.success(0)) }
+    onDeleteRecords: (Set<String>, (Result<Int>) -> Unit) -> Unit = { _, cb -> cb(Result.success(0)) },
+    syncStatus: SyncStatusState = SyncStatusState(),
+    pendingRecordIds: Set<String> = emptySet(),
+    onRetrySyncNow: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -624,6 +629,15 @@ fun SettingsScreen(
                     onCheckedChange = onToggleCallMonitor
                 )
             }
+
+            // Offline Queue Viewer, Auth Error Guidance & Retry Sync Manager
+            OfflineQueueCard(
+                syncStatus = syncStatus,
+                pendingRecordIds = pendingRecordIds,
+                allRecords = allRecords,
+                onRetrySyncNow = onRetrySyncNow,
+                onOpenSignIn = { showRoleDialog = true }
+            )
 
             // Daily Follow-Up Reminders (3 customizable Asia/Colombo slots: 09:00, 13:00, 14:00)
             DailyReminderSlotsCard(

@@ -41,6 +41,39 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `parseRecordFromFields and recordToFirestoreMapValue round-trip addToFollowUps cleanly`() {
+    val boolJson = org.json.JSONObject(
+      """
+      {
+        "id": {"stringValue": "rec_fu_bool"},
+        "status": {"stringValue": "Positive"},
+        "addToFollowUps": {"booleanValue": true},
+        "invoiceNo": {"stringValue": "INV-99"}
+      }
+      """.trimIndent()
+    )
+    val parsedBool = FirestoreRestCodec.parseRecordFromFields(boolJson)
+    assertTrue(parsedBool.addToFollowUps)
+    val encodedBool = FirestoreRestCodec.recordToFirestoreMapValue(parsedBool)
+      .getJSONObject("mapValue")
+      .getJSONObject("fields")
+    assertTrue(encodedBool.getJSONObject("addToFollowUps").getBoolean("booleanValue"))
+    assertEquals("INV-99", encodedBool.getJSONObject("invoiceNo").getString("stringValue"))
+
+    val strJson = org.json.JSONObject(
+      """
+      {
+        "id": {"stringValue": "rec_fu_str"},
+        "status": {"stringValue": "Positive"},
+        "addToFollowUps": {"stringValue": "true"}
+      }
+      """.trimIndent()
+    )
+    val parsedStr = FirestoreRestCodec.parseRecordFromFields(strJson)
+    assertTrue(parsedStr.addToFollowUps)
+  }
+
+  @Test
   fun `photo deal extractor normalizes companies, branches, dates, and amounts`() {
     val sampleJson = """
       {

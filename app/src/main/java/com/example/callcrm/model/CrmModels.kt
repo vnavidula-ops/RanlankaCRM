@@ -24,6 +24,7 @@ data class CrmRecord(
     val dealValue: Double = 0.0,
     val detailsShared: Boolean = false,
     val followUpDone: Boolean = false,
+    val addToFollowUps: Boolean = false,
     val isWalkIn: Boolean = false,
     val cancelled: Boolean = false,
     val cancelReason: String = "",
