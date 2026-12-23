@@ -42,13 +42,18 @@ class ReminderSyncWorker(
 
         val today = FormatUtils.todayDate()
         val records = repo.sharedState.value.records
-        val dueFollowUps = records.filter { rec ->
-            if (!CrmRepository.needsFollowUp(rec, today)) return@filter false
-            if (!settings.reminderIncludeOverdue && CrmRepository.isPreviousDayFollowUp(rec, today)) {
-                return@filter false
+        val dueFollowUps = CrmRepository.dueFollowUps(
+            records = records,
+            allRecords = records,
+            today = today
+        )
+            .filter { rec ->
+                if (!settings.reminderIncludeOverdue && CrmRepository.isPreviousDayFollowUp(rec, records, today)) {
+                    return@filter false
+                }
+                true
             }
-            true
-        }
+            .distinctBy { CrmRepository.customerDedupKey(it) }
 
         for (rec in dueFollowUps) {
             if (prefs.isSnoozed(rec.id)) continue

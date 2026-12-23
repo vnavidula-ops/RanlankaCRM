@@ -236,7 +236,7 @@ object CustomerIntelligence {
                     lastSource = lastSource,
                     closedCount = closed.size,
                     totalDealValue = closed.sumOf { it.dealValue },
-                    hasPendingFollowUp = group.any { CrmRepository.needsFollowUp(it, today) },
+                    hasPendingFollowUp = group.any { CrmRepository.needsFollowUp(it, active, today) },
                     lastInteraction = newestFirst.firstOrNull(),
                     records = newestFirst
                 )

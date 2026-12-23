@@ -102,15 +102,16 @@ fun TodayScreen(
     onOpenNotVisitedNoAnswer: (CrmRecord) -> Unit,
     onOpenReschedule: (CrmRecord) -> Unit,
     onEditRecord: (CrmRecord) -> Unit,
-    onToggleRegularCustomer: (CrmRecord, Boolean) -> Unit = { _, _ -> }
+    onToggleRegularCustomer: (CrmRecord, Boolean) -> Unit = { _, _ -> },
+    allRecords: List<CrmRecord> = records
 ) {
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(TodayFilter.ALL) }
 
     val today = remember { FormatUtils.todayDate() }
 
-    val dedupComparator = remember(today) {
-        compareByDescending<CrmRecord> { CrmRepository.needsFollowUp(it, today) }
+    val dedupComparator = remember(allRecords, today) {
+        compareByDescending<CrmRecord> { CrmRepository.needsFollowUp(it, allRecords, today) }
             .thenByDescending { !it.followUpDone }
             .thenByDescending { it.isClosedBusiness() }
             .thenByDescending { CrmRepository.isAppointmentOrWillCome(it) }
@@ -119,22 +120,20 @@ fun TodayScreen(
             .thenByDescending { it.id }
     }
 
-    val deduplicatedFollowUps = remember(records, today) {
-        records
-            .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
-            .filter { CrmRepository.needsFollowUp(it, today) }
+    val deduplicatedFollowUps = remember(records, allRecords, today) {
+        CrmRepository.dueFollowUps(records = records, allRecords = allRecords, today = today)
             .groupBy { CrmRepository.customerDedupKey(it) }
             .values
             .map { it.sortedWith(dedupComparator).first() }
     }
 
-    val todayItems = remember(records, search, filter, today) {
+    val todayItems = remember(records, allRecords, search, filter, today) {
         val base = records
             .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
             .filter { rec ->
                 val isTodayCall = rec.callDate.take(10) == today
-                val isFollowUp = CrmRepository.needsFollowUp(rec, today)
-                val isPastDue = CrmRepository.isPreviousDayFollowUp(rec, today)
+                val isFollowUp = CrmRepository.needsFollowUp(rec, allRecords, today)
+                val isPastDue = CrmRepository.isPreviousDayFollowUp(rec, allRecords, today)
 
                 val isUnlabelled = CustomerIntelligence.isUnlabelled(rec)
                 when (filter) {
@@ -164,7 +163,7 @@ fun TodayScreen(
         searched.sortedWith(
             compareBy<CrmRecord> { it.followUpDone }
                 .thenByDescending { CustomerIntelligence.isUnlabelled(it) }
-                .thenByDescending { CrmRepository.needsFollowUp(it, today) }
+                .thenByDescending { CrmRepository.needsFollowUp(it, allRecords, today) }
                 .thenByDescending { it.apptDate.ifBlank { it.callDate } }
                 .thenByDescending { it.time }
         )
@@ -176,8 +175,8 @@ fun TodayScreen(
             .count { CustomerIntelligence.isUnlabelled(it) }
     }
     val followUpPendingCount = deduplicatedFollowUps.size
-    val previousDayCount = remember(deduplicatedFollowUps, today) {
-        deduplicatedFollowUps.count { CrmRepository.isPreviousDayFollowUp(it, today) }
+    val previousDayCount = remember(deduplicatedFollowUps, allRecords, today) {
+        deduplicatedFollowUps.count { CrmRepository.isPreviousDayFollowUp(it, allRecords, today) }
     }
     val callsTodayCount = remember(records, today) {
         records
@@ -310,7 +309,7 @@ fun TodayScreen(
                             (history.tag == CustomerHistoryTag.NONE && record.isClosedBusiness())
                         val isRegularCaller = history.tag == CustomerHistoryTag.REGULAR_CALLER
                         val isManualRegularOnly = isRegular && history.closedDealCount < 2
-                        val isFollowUp = CrmRepository.needsFollowUp(record, today)
+                        val isFollowUp = CrmRepository.needsFollowUp(record, allRecords, today)
                         val isEligible = CrmRepository.isFollowUpEligible(record)
                         val isApptOrWillCome = CrmRepository.isAppointmentOrWillCome(record)
                         var menuExpanded by remember(record.id) { mutableStateOf(false) }

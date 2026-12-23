@@ -42,13 +42,18 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     ACTION_DAILY_SLOT_REMINDER, ACTION_SNOOZED_SLOT_REMINDER, ACTION_MORNING_SUMMARY -> {
                         val slotId = intent.getStringExtra(EXTRA_SLOT_ID).orEmpty().ifBlank { "morning" }
                         val slotLabel = intent.getStringExtra(EXTRA_SLOT_LABEL).orEmpty().ifBlank { "Follow-Ups" }
-                        val dueList = records.filter { rec ->
-                            if (!CrmRepository.needsFollowUp(rec, today)) return@filter false
-                            if (!settings.reminderIncludeOverdue && CrmRepository.isPreviousDayFollowUp(rec, today)) {
-                                return@filter false
+                        val dueList = CrmRepository.dueFollowUps(
+                            records = records,
+                            allRecords = records,
+                            today = today
+                        )
+                            .filter { rec ->
+                                if (!settings.reminderIncludeOverdue && CrmRepository.isPreviousDayFollowUp(rec, records, today)) {
+                                    return@filter false
+                                }
+                                !prefs.isSnoozed(rec.id)
                             }
-                            !prefs.isSnoozed(rec.id)
-                        }
+                            .distinctBy { CrmRepository.customerDedupKey(it) }
                         // Skip silently when 0 follow-ups are due
                         if (dueList.isEmpty()) return@launch
 

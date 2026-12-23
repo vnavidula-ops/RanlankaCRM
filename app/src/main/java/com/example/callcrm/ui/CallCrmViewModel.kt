@@ -840,7 +840,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             other.id != primary.id &&
                 other.id.isNotBlank() &&
                 CrmRepository.customerDedupKey(other) == targetKey &&
-                CrmRepository.needsFollowUp(other, today)
+                CrmRepository.needsFollowUp(other, sharedState.value.records, today)
         }
         for (dup in duplicates) {
             repository.updateRecordFields(

@@ -137,7 +137,7 @@ class FirestoreRestCodecTest {
         assertFalse(CrmRepository.isAppointmentOrWillCome(pawnFlagged))
 
         assertTrue(CrmRepository.needsFollowUp(dueToday, today))
-        assertTrue(CrmRepository.needsFollowUp(positiveCall, today))
+        assertFalse(CrmRepository.needsFollowUp(positiveCall, today))
         assertTrue(CrmRepository.needsFollowUp(pawnFlagged, today))
         assertTrue(CrmRepository.needsFollowUp(yesterday, today))
         assertTrue(CrmRepository.isPreviousDayFollowUp(yesterday, today))

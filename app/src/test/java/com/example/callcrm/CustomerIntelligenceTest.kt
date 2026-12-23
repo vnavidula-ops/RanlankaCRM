@@ -1,5 +1,6 @@
 package com.example.callcrm
 
+import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.util.CustomerIntelligence
@@ -320,5 +321,137 @@ class CustomerIntelligenceTest {
         assertTrue(com.example.callcrm.ui.components.isLikelyLegacyTestRecord(byPhone))
         assertTrue(com.example.callcrm.ui.components.isLikelyLegacyTestRecord(byRaw))
         assertFalse(com.example.callcrm.ui.components.isLikelyLegacyTestRecord(realRecord))
+    }
+
+    @Test
+    fun unifiedFollowUpRulesCoverSubstringsFlagsExclusionsAndSuperseding() {
+        val positiveOnly = record(
+            id = "fu_pos",
+            name = "A",
+            phone = "0771000001",
+            status = "Positive",
+            callDate = today,
+            createdAtMs = 1000L
+        )
+        val positiveManual = positiveOnly.copy(
+            id = "fu_pos_manual",
+            customValues = mapOf("manualFollowUp" to "true")
+        )
+        val positiveAddToFollowUpsRaw = positiveOnly.copy(
+            id = "fu_pos_raw",
+            rawFieldsJson = """{"addToFollowUps":{"booleanValue":true}}"""
+        )
+        val positiveAddToFollowUpsCustom = positiveOnly.copy(
+            id = "fu_pos_custom",
+            customValues = mapOf("addToFollowUps" to "true")
+        )
+        val positiveAppt = positiveOnly.copy(
+            id = "fu_pos_appt",
+            status = "Positive / Appointment",
+            createdAtMs = 1000L
+        )
+        val followUpSpace = positiveOnly.copy(
+            id = "fu_space",
+            status = "Needs follow up",
+            createdAtMs = 1000L
+        )
+        val willComeCallType = positiveOnly.copy(
+            id = "fu_will_come_type",
+            callType = "Will Come Tomorrow",
+            status = "Pending",
+            createdAtMs = 1000L
+        )
+        val rescheduled = positiveOnly.copy(
+            id = "fu_resched",
+            status = "Rescheduled Visit",
+            createdAtMs = 1000L
+        )
+        val excludedStatuses = listOf(
+            "Appointment Cancelled",
+            "Business Closed",
+            "Visited Only",
+            "Wrong Number",
+            "Not Interested",
+            "Not Answer",
+            "No Answer - Completed"
+        ).mapIndexed { i, st ->
+            positiveAppt.copy(id = "fu_excl_$i", status = st)
+        }
+        val overdue = positiveAppt.copy(id = "fu_overdue", apptDate = "2026-12-10", callDate = "2026-12-09")
+        val future = positiveAppt.copy(id = "fu_future", apptDate = "2026-12-25")
+
+        assertFalse(CrmRepository.needsFollowUp(positiveOnly, today))
+        assertTrue(CrmRepository.needsFollowUp(positiveManual, today))
+        assertTrue(CrmRepository.needsFollowUp(positiveAddToFollowUpsRaw, today))
+        assertTrue(CrmRepository.needsFollowUp(positiveAddToFollowUpsCustom, today))
+        assertTrue(CrmRepository.needsFollowUp(positiveAppt, today))
+        assertTrue(CrmRepository.needsFollowUp(followUpSpace, today))
+        assertTrue(CrmRepository.needsFollowUp(willComeCallType, today))
+        assertTrue(CrmRepository.needsFollowUp(rescheduled, today))
+        excludedStatuses.forEach { assertFalse("Should exclude ${it.status}", CrmRepository.needsFollowUp(it, today)) }
+        assertTrue(CrmRepository.needsFollowUp(overdue, today))
+        assertTrue(CrmRepository.isPreviousDayFollowUp(overdue, today))
+        assertFalse(CrmRepository.needsFollowUp(future, today))
+
+        // Superseding check by phone number (normalized +94 vs 0)
+        val oldFollowUp = record(
+            id = "sup_old",
+            name = "Kamal",
+            phone = "0775551111",
+            status = "Will Come",
+            callDate = "2026-12-12",
+            createdAtMs = 1000L
+        )
+        val newerNonSuperseding = record(
+            id = "sup_price",
+            name = "Kamal",
+            phone = "+94 77 555 1111",
+            status = "Price asking",
+            callDate = today,
+            createdAtMs = 2000L
+        )
+        val newerVisited = record(
+            id = "sup_visited",
+            name = "Kamal",
+            phone = "+94775551111",
+            status = "Visited Only",
+            callDate = today,
+            createdAtMs = 3000L
+        )
+        val newerFollowUp = record(
+            id = "sup_new_fu",
+            name = "Kamal",
+            phone = "+94775551111",
+            status = "Follow-Up",
+            callDate = today,
+            createdAtMs = 4000L
+        )
+        assertTrue(CrmRepository.needsFollowUp(oldFollowUp, listOf(oldFollowUp, newerNonSuperseding), today))
+        assertFalse(CrmRepository.needsFollowUp(oldFollowUp, listOf(oldFollowUp, newerVisited), today))
+        assertFalse(CrmRepository.needsFollowUp(oldFollowUp, listOf(oldFollowUp, newerFollowUp), today))
+        assertTrue(CrmRepository.needsFollowUp(newerFollowUp, listOf(oldFollowUp, newerFollowUp), today))
+
+        // Superseding check by name when no phone is present
+        val oldNoPhone = record(
+            id = "np_old",
+            name = "Nimal Perera",
+            phone = "",
+            status = "Appointment",
+            callDate = "2026-12-10",
+            createdAtMs = 1000L
+        )
+        val newNoPhoneClosed = record(
+            id = "np_new",
+            name = "  nimal perera ",
+            phone = "",
+            status = "Business Closed",
+            callDate = today,
+            createdAtMs = 2500L
+        )
+        assertFalse(CrmRepository.needsFollowUp(oldNoPhone, listOf(oldNoPhone, newNoPhoneClosed), today))
+        assertEquals(
+            listOf("sup_new_fu"),
+            CrmRepository.dueFollowUps(listOf(oldFollowUp, newerFollowUp, positiveOnly), today = today).map { it.id }
+        )
     }
 }

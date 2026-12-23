@@ -1478,13 +1478,12 @@ class CrmRepository(private val context: Context) {
             }
         }
 
-        private val FOLLOW_UP_VALUES = setOf(
-            "positive",
-            "appointment",
+        private val FOLLOW_UP_KEYWORDS = listOf(
             "will come",
-            "rescheduled",
+            "appointment",
+            "follow up",
             "follow-up",
-            "follow up"
+            "rescheduled"
         )
 
         private val APPOINTMENT_WILL_COME_VALUES = setOf(
@@ -1493,16 +1492,28 @@ class CrmRepository(private val context: Context) {
             "rescheduled"
         )
 
-        private val COMPLETED_OR_TERMINAL_STATUSES = setOf(
-            "visited only",
-            "without call visit",
-            "not visited / not answer",
-            "not visited",
-            "not answer",
+        private val EXCLUDED_STATUS_KEYWORDS = listOf(
+            "cancelled",
+            "closed",
+            "visited",
+            "wrong",
             "not interested",
-            "no answer - completed",
+            "not answer",
             "no answer"
         )
+
+        private val ADD_TO_FOLLOW_UPS_RAW_REGEX = Regex(
+            """"addToFollowUps"\s*:\s*\{\s*"(?:booleanValue"\s*:\s*true\b|stringValue"\s*:\s*"true")""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun hasAddToFollowUps(record: CrmRecord): Boolean {
+            if (record.customValues["addToFollowUps"].equals("true", ignoreCase = true)) {
+                return true
+            }
+            val raw = record.rawFieldsJson ?: return false
+            return ADD_TO_FOLLOW_UPS_RAW_REGEX.containsMatchIn(raw)
+        }
 
         fun isAppointmentOrWillCome(record: CrmRecord): Boolean {
             val normStatus = record.status.trim().lowercase()
@@ -1512,34 +1523,117 @@ class CrmRepository(private val context: Context) {
         }
 
         /**
-         * Only show a call in Follow-Ups when it is Positive / Appointment / Will Come / Rescheduled
-         * (or explicitly marked for follow-up via manualFollowUp) — NEVER every Pending/unclosed call.
+         * Eligible for follow-up ONLY when callType/status contains "will come", "appointment",
+         * "follow up", "follow-up", or "rescheduled", OR addToFollowUps is true,
+         * OR customValues.manualFollowUp is "true". "Positive" alone does NOT qualify.
          */
         fun isFollowUpEligible(record: CrmRecord): Boolean {
+            if (hasAddToFollowUps(record)) return true
             if (record.customValues["manualFollowUp"].equals("true", ignoreCase = true)) {
                 return true
             }
             val normStatus = record.status.trim().lowercase()
             val normType = record.callType.trim().lowercase()
-            return normStatus in FOLLOW_UP_VALUES || normType in FOLLOW_UP_VALUES
+            return FOLLOW_UP_KEYWORDS.any { kw ->
+                normStatus.contains(kw) || normType.contains(kw)
+            }
+        }
+
+        fun isExcludedFromFollowUp(record: CrmRecord): Boolean {
+            if (record.cancelled || record.isCancelledStatus() || record.followUpDone || record.isClosedBusiness()) {
+                return true
+            }
+            val normStatus = record.status.trim().lowercase()
+            return EXCLUDED_STATUS_KEYWORDS.any { normStatus.contains(it) }
+        }
+
+        fun followUpCustomerKey(record: CrmRecord): String {
+            val phoneKey = FormatUtils.normalizePhoneKey(record.phone)
+            if (phoneKey.length >= 7) return "p_$phoneKey"
+            val cleanName = record.customerName.trim().lowercase()
+            return if (cleanName.isNotBlank()) "n_$cleanName" else ""
+        }
+
+        private fun isSupersedingRecord(other: CrmRecord): Boolean {
+            if (isFollowUpEligible(other)) return true
+            if (other.cancelled || other.isCancelledStatus() || other.isClosedBusiness()) return true
+            val normStatus = other.status.trim().lowercase()
+            return EXCLUDED_STATUS_KEYWORDS.any { normStatus.contains(it) }
+        }
+
+        private fun isStrictlyNewerRecord(other: CrmRecord, target: CrmRecord): Boolean {
+            if (other.createdAtMs != target.createdAtMs) {
+                return other.createdAtMs > target.createdAtMs
+            }
+            val otherDate = recordCallDateIso(other)
+            val targetDate = recordCallDateIso(target)
+            if (otherDate != targetDate) {
+                return otherDate > targetDate
+            }
+            return other.time.trim() > target.time.trim()
+        }
+
+        private fun normalizedApptDateIso(record: CrmRecord): String {
+            val raw = record.apptDate.trim()
+            if (raw.isEmpty()) return ""
+            return FormatUtils.normalizeIsoDate(raw).ifBlank { raw.take(10) }
         }
 
         fun needsFollowUp(record: CrmRecord, today: String = FormatUtils.todayDate()): Boolean {
-            if (record.isCancelledStatus() || record.followUpDone || record.isClosedBusiness()) return false
-            val normStatus = record.status.trim().lowercase()
-            if (normStatus in COMPLETED_OR_TERMINAL_STATUSES) return false
-
+            if (isExcludedFromFollowUp(record)) return false
             if (!isFollowUpEligible(record)) return false
 
-            // Keep both today's AND previous days' uncompleted follow-ups visible until resolved,
-            // while keeping future scheduled dates hidden until that date arrives.
-            val scheduled = record.apptDate.trim().take(10)
+            val scheduled = normalizedApptDateIso(record)
             return scheduled.isEmpty() || scheduled <= today
+        }
+
+        fun needsFollowUp(
+            record: CrmRecord,
+            allRecords: List<CrmRecord>,
+            today: String = FormatUtils.todayDate()
+        ): Boolean {
+            if (!needsFollowUp(record, today)) return false
+            val targetKey = followUpCustomerKey(record)
+            if (targetKey.isEmpty()) return true
+
+            val hasNewerSuperseding = allRecords.any { other ->
+                if (other === record) return@any false
+                if (other.id.isNotBlank() && other.id == record.id) return@any false
+                if (!other.customValues[com.example.callcrm.util.CustomerMetaKeys.MERGED_INTO].isNullOrBlank()) {
+                    return@any false
+                }
+                followUpCustomerKey(other) == targetKey &&
+                    isStrictlyNewerRecord(other, record) &&
+                    isSupersedingRecord(other)
+            }
+            return !hasNewerSuperseding
+        }
+
+        fun dueFollowUps(
+            records: List<CrmRecord>,
+            allRecords: List<CrmRecord> = records,
+            today: String = FormatUtils.todayDate()
+        ): List<CrmRecord> {
+            return records
+                .distinctBy { it.id.ifBlank { "${it.phone}_${it.callDate}_${it.time}" } }
+                .filter { needsFollowUp(it, allRecords, today) }
         }
 
         fun isPreviousDayFollowUp(record: CrmRecord, today: String = FormatUtils.todayDate()): Boolean {
             if (!needsFollowUp(record, today)) return false
-            val effectiveDate = record.apptDate.trim().take(10).ifBlank { record.callDate.trim().take(10) }
+            val effectiveDate = normalizedApptDateIso(record)
+                .ifBlank { FormatUtils.normalizeIsoDate(record.callDate).ifBlank { record.callDate.trim().take(10) } }
+            return effectiveDate.length == 10 && effectiveDate < today
+        }
+
+        fun isPreviousDayFollowUp(
+            record: CrmRecord,
+            allRecords: List<CrmRecord>,
+            today: String = FormatUtils.todayDate()
+        ): Boolean {
+            if (!needsFollowUp(record, allRecords, today)) return false
+            val effectiveDate = normalizedApptDateIso(record)
+                .ifBlank { FormatUtils.normalizeIsoDate(record.callDate).ifBlank { record.callDate.trim().take(10) } }
             return effectiveDate.length == 10 && effectiveDate < today
         }
 

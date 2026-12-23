@@ -258,9 +258,15 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         )
     }
 
-    val dueFollowUpCount = remember(roleFilteredRecords) {
+    val dueFollowUpCount = remember(roleFilteredRecords, sharedState.records) {
         val today = FormatUtils.todayDate()
-        roleFilteredRecords.count { CrmRepository.needsFollowUp(it, today) }
+        CrmRepository.dueFollowUps(
+            records = roleFilteredRecords,
+            allRecords = sharedState.records,
+            today = today
+        )
+            .distinctBy { CrmRepository.customerDedupKey(it) }
+            .size
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -447,6 +453,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                         when (tab) {
                         MainTab.TODAY -> TodayScreen(
                             records = roleFilteredRecords,
+                            allRecords = sharedState.records,
                             pendingRecordIds = sharedState.pendingRecordIds,
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel.syncNow() },
