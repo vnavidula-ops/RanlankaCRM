@@ -35,6 +35,12 @@ class AppPreferences(private val context: Context) {
     private object Keys {
         val PROJECT_ID = stringPreferencesKey("project_id")
         val API_KEY = stringPreferencesKey("api_key")
+        val FIRESTORE_COLLECTION = stringPreferencesKey("firestore_collection")
+        val FIRESTORE_STATE_DOC = stringPreferencesKey("firestore_state_doc")
+        val FIRESTORE_LIST_COLLECTION = stringPreferencesKey("firestore_list_collection")
+        val CUSTOM_SERVER_ENABLED = booleanPreferencesKey("custom_server_enabled")
+        val CUSTOM_SERVER_URL = stringPreferencesKey("custom_server_url")
+        val CUSTOM_SERVER_TOKEN = stringPreferencesKey("custom_server_token")
         val AUTO_SYNC = booleanPreferencesKey("auto_sync")
         val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
         val MORNING_HOUR = intPreferencesKey("morning_hour")
@@ -91,6 +97,12 @@ class AppPreferences(private val context: Context) {
         AppSettingsState(
             projectId = prefs[Keys.PROJECT_ID] ?: AppSettingsState.DEFAULT_PROJECT_ID,
             apiKey = prefs[Keys.API_KEY] ?: AppSettingsState.DEFAULT_API_KEY,
+            firestoreCollection = prefs[Keys.FIRESTORE_COLLECTION] ?: AppSettingsState.DEFAULT_FIRESTORE_COLLECTION,
+            firestoreStateDoc = prefs[Keys.FIRESTORE_STATE_DOC] ?: AppSettingsState.DEFAULT_FIRESTORE_STATE_DOC,
+            firestoreListCollection = prefs[Keys.FIRESTORE_LIST_COLLECTION] ?: AppSettingsState.DEFAULT_FIRESTORE_LIST_COLLECTION,
+            customServerEnabled = prefs[Keys.CUSTOM_SERVER_ENABLED] ?: false,
+            customServerUrl = prefs[Keys.CUSTOM_SERVER_URL].orEmpty(),
+            customServerToken = prefs[Keys.CUSTOM_SERVER_TOKEN].orEmpty(),
             autoSyncEnabled = prefs[Keys.AUTO_SYNC] ?: true,
             remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
             morningReminderHour = prefs[Keys.MORNING_HOUR] ?: 9,
@@ -214,6 +226,12 @@ class AppPreferences(private val context: Context) {
             val current = AppSettingsState(
                 projectId = prefs[Keys.PROJECT_ID] ?: AppSettingsState.DEFAULT_PROJECT_ID,
                 apiKey = prefs[Keys.API_KEY] ?: AppSettingsState.DEFAULT_API_KEY,
+                firestoreCollection = prefs[Keys.FIRESTORE_COLLECTION] ?: AppSettingsState.DEFAULT_FIRESTORE_COLLECTION,
+                firestoreStateDoc = prefs[Keys.FIRESTORE_STATE_DOC] ?: AppSettingsState.DEFAULT_FIRESTORE_STATE_DOC,
+                firestoreListCollection = prefs[Keys.FIRESTORE_LIST_COLLECTION] ?: AppSettingsState.DEFAULT_FIRESTORE_LIST_COLLECTION,
+                customServerEnabled = prefs[Keys.CUSTOM_SERVER_ENABLED] ?: false,
+                customServerUrl = prefs[Keys.CUSTOM_SERVER_URL].orEmpty(),
+                customServerToken = prefs[Keys.CUSTOM_SERVER_TOKEN].orEmpty(),
                 autoSyncEnabled = prefs[Keys.AUTO_SYNC] ?: true,
                 remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
                 morningReminderHour = prefs[Keys.MORNING_HOUR] ?: 9,
@@ -246,6 +264,12 @@ class AppPreferences(private val context: Context) {
             val updated = transform(current)
             prefs[Keys.PROJECT_ID] = updated.projectId
             prefs[Keys.API_KEY] = updated.apiKey
+            prefs[Keys.FIRESTORE_COLLECTION] = updated.firestoreCollection
+            prefs[Keys.FIRESTORE_STATE_DOC] = updated.firestoreStateDoc
+            prefs[Keys.FIRESTORE_LIST_COLLECTION] = updated.firestoreListCollection
+            prefs[Keys.CUSTOM_SERVER_ENABLED] = updated.customServerEnabled
+            prefs[Keys.CUSTOM_SERVER_URL] = updated.customServerUrl
+            prefs[Keys.CUSTOM_SERVER_TOKEN] = updated.customServerToken
             prefs[Keys.AUTO_SYNC] = updated.autoSyncEnabled
             prefs[Keys.REMINDERS_ENABLED] = updated.remindersEnabled
             prefs[Keys.MORNING_HOUR] = updated.morningReminderHour

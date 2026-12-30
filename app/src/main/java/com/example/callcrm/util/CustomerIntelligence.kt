@@ -21,6 +21,11 @@ object CustomerMetaKeys {
     const val RECORDING_URI = "recordingUri"
     const val RECORDING_DURATION_MS = "recordingDurationMs"
     const val RECORDING_NAME = "recordingName"
+    const val RECORDING_STORAGE_BUCKET = "recordingStorageBucket"
+    const val RECORDING_STORAGE_PATH = "recordingStoragePath"
+    const val RECORDING_UPLOADED_REMOTE = "recordingUploadedRemote"
+    const val RECORDING_MIME_TYPE = "recordingMimeType"
+    const val RECORDING_SIZE_BYTES = "recordingSizeBytes"
     const val UNLABELLED = "unlabelled"
     const val MERGED_INTO = "mergedIntoRecordId"
     const val MERGED_NOTES = "mergedNotes"
@@ -86,6 +91,23 @@ data class CustomerProfile(
 data class SoftNameCandidate(
     val profile: CustomerProfile,
     val similarity: Double
+)
+
+enum class IncomingCallerCategory {
+    NEW_CALLER,
+    PREVIOUS_CALLER,
+    BUSINESS_CUSTOMER,
+    REGULAR_BUYER
+}
+
+data class IncomingCallerSummary(
+    val category: IncomingCallerCategory,
+    val badgeLabel: String,
+    val relationshipLine: String,
+    val lastReasonLine: String,
+    val lastNoteSnippet: String,
+    val appointmentLine: String,
+    val alerts: List<String>
 )
 
 data class LeadSourceBreakdownRow(
@@ -242,6 +264,106 @@ object CustomerIntelligence {
                 )
             }
             .sortedByDescending { it.lastContactDate }
+    }
+
+    fun buildIncomingCallerSummary(
+        profile: CustomerProfile?,
+        maxNoteLength: Int = 110
+    ): IncomingCallerSummary {
+        if (profile == null || profile.records.isEmpty()) {
+            return IncomingCallerSummary(
+                category = IncomingCallerCategory.NEW_CALLER,
+                badgeLabel = "★ NEW CALLER",
+                relationshipLine = "First time calling • Ask how they found us",
+                lastReasonLine = "",
+                lastNoteSnippet = "",
+                appointmentLine = "",
+                alerts = emptyList()
+            )
+        }
+
+        val callCount = profile.records.size
+        val category = when {
+            profile.isRegularCustomer -> IncomingCallerCategory.REGULAR_BUYER
+            profile.isPreviousBuyer -> IncomingCallerCategory.BUSINESS_CUSTOMER
+            else -> IncomingCallerCategory.PREVIOUS_CALLER
+        }
+        val badgeLabel = when (category) {
+            IncomingCallerCategory.REGULAR_BUYER -> "REGULAR BUYER"
+            IncomingCallerCategory.BUSINESS_CUSTOMER -> "BUSINESS CUSTOMER"
+            IncomingCallerCategory.PREVIOUS_CALLER -> "PREVIOUS CALLER"
+            IncomingCallerCategory.NEW_CALLER -> "★ NEW CALLER"
+        }
+
+        val relationshipLine = buildList {
+            if (profile.closedCount > 0) {
+                val dealWord = if (profile.closedCount == 1) "deal" else "deals"
+                add("${profile.closedCount} $dealWord")
+                if (profile.totalDealValue > 0.0) {
+                    add(FormatUtils.formatLkr(profile.totalDealValue))
+                }
+            }
+            val callWord = if (callCount == 1) "call" else "calls"
+            add("$callCount $callWord")
+            if (profile.firstSource.isNotBlank() && !profile.firstSource.equals(DefaultLeadSources.UNKNOWN, true)) {
+                add("via ${profile.firstSource}")
+            }
+        }.joinToString(" • ")
+
+        val last = profile.lastInteraction ?: profile.records.first()
+        val lastCompany = companyShortCodeForRecord(last)
+        val lastDate = CrmRepository.recordCallDateIso(last).ifBlank { last.callDate }
+        val lastReasonParts = buildList {
+            val typeOrStatus = last.callType.ifBlank { last.status }.trim()
+            if (typeOrStatus.isNotBlank()) add(typeOrStatus)
+            if (lastCompany.isNotBlank()) add(lastCompany)
+            if (lastDate.isNotBlank()) add(lastDate)
+        }
+        val lastReasonLine = lastReasonParts.joinToString(" • ")
+
+        // Prefer latest note; fall back to most recent record with a meaningful note/reason
+        val rawNote = profile.records.firstNotNullOfOrNull { rec ->
+            rec.note.trim().takeIf { it.isNotBlank() }
+                ?: rec.cancelReason.trim().takeIf { it.isNotBlank() }
+                ?: rec.location.trim().takeIf { it.isNotBlank() }?.let { "Location: $it" }
+        }.orEmpty()
+        val singleLineNote = rawNote.replace(Regex("\\s+"), " ").trim()
+        val lastNoteSnippet = if (singleLineNote.length > maxNoteLength) {
+            singleLineNote.take(maxNoteLength - 1).trimEnd() + "…"
+        } else {
+            singleLineNote
+        }
+
+        val pendingApptRecord = profile.records.firstOrNull {
+            !it.cancelled && !it.followUpDone && it.apptDate.isNotBlank()
+        }
+        val appointmentLine = pendingApptRecord?.let { rec ->
+            buildList {
+                add("Appt: ${rec.apptDate}")
+                if (rec.apptTime.isNotBlank()) add(rec.apptTime)
+                val place = rec.showroom.ifBlank { rec.branch }.trim()
+                if (place.isNotBlank()) add(place)
+            }.joinToString(" • ")
+        }.orEmpty()
+
+        val alerts = buildList {
+            if (profile.hasPendingFollowUp) add("Pending follow-up")
+            if (profile.companiesContactedToday.size >= 2) {
+                add("Multi-company today: ${profile.companiesContactedToday.joinToString(", ")}")
+            } else if (profile.companiesContactedYesterday.isNotEmpty()) {
+                add("Yesterday: ${profile.companiesContactedYesterday.joinToString(", ")}")
+            }
+        }
+
+        return IncomingCallerSummary(
+            category = category,
+            badgeLabel = badgeLabel,
+            relationshipLine = relationshipLine,
+            lastReasonLine = lastReasonLine,
+            lastNoteSnippet = lastNoteSnippet,
+            appointmentLine = appointmentLine,
+            alerts = alerts
+        )
     }
 
     fun findProfileByPhone(

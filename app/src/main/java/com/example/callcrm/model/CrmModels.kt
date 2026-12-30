@@ -251,10 +251,14 @@ data class CustomFieldConfig(
 )
 
 enum class CrmUserRole(val displayName: String, val badgeEmoji: String) {
+    SUPER_ADMIN("Super Admin", "🛡️"),
     ADMIN("Admin", "👑"),
     BOSS("Boss", "💎"),
     MANAGER("Manager", "📋"),
-    STAFF("Staff", "🎧")
+    STAFF("Staff", "🎧");
+
+    val isAdminOrAbove: Boolean
+        get() = this == SUPER_ADMIN || this == ADMIN
 }
 
 data class CrmUserAccount(
@@ -279,7 +283,7 @@ data class CrmAccessControlConfig(
     val accounts: List<CrmUserAccount> = emptyList()
 ) {
     fun companiesForRole(role: CrmUserRole): List<String> = when (role) {
-        CrmUserRole.ADMIN -> companies
+        CrmUserRole.SUPER_ADMIN, CrmUserRole.ADMIN -> companies
         CrmUserRole.BOSS -> bossCompanies.filter { b -> companies.any { it.equals(b, ignoreCase = true) } }
         CrmUserRole.MANAGER -> managerCompanies.filter { m -> companies.any { it.equals(m, ignoreCase = true) } }
         CrmUserRole.STAFF -> staffCompanies.filter { s -> companies.any { it.equals(s, ignoreCase = true) } }
@@ -293,7 +297,7 @@ data class CrmAccessControlConfig(
 
     fun companiesForSession(session: AuthSessionState): List<String> {
         val role = session.effectiveRole
-        if (role == CrmUserRole.ADMIN) return companies
+        if (role.isAdminOrAbove) return companies
         val matched = findAccountByEmail(session.accountEmail)
             ?: accounts.firstOrNull { session.accountUid.isNotBlank() && it.uid == session.accountUid }
         val custom = matched?.assignedCompanies.orEmpty()
@@ -332,16 +336,23 @@ data class AuthSessionState(
     val accountRefreshToken: String = ""
 ) {
     val effectiveRole: CrmUserRole
-        get() = if (activeRole == CrmUserRole.ADMIN && !adminVerified) CrmUserRole.STAFF else activeRole
+        get() = if (activeRole.isAdminOrAbove && !adminVerified) CrmUserRole.STAFF else activeRole
+
+    val isSuperAdmin: Boolean
+        get() = effectiveRole == CrmUserRole.SUPER_ADMIN
 
     val isAdmin: Boolean
-        get() = effectiveRole == CrmUserRole.ADMIN
+        get() = effectiveRole.isAdminOrAbove
+
+    val canEditDataDestination: Boolean
+        get() = isSuperAdmin
 
     val isSignedIn: Boolean
         get() = adminVerified || isAccountSignedIn
 
     val displayEmail: String
         get() = when {
+            isAdmin && accountEmail.isNotBlank() -> accountEmail
             isAdmin && adminEmail.isNotBlank() -> adminEmail
             accountEmail.isNotBlank() -> accountEmail
             else -> ""
@@ -350,6 +361,7 @@ data class AuthSessionState(
     val effectiveDisplayName: String
         get() = when {
             accountDisplayName.isNotBlank() -> accountDisplayName
+            isSuperAdmin -> adminEmail.substringBefore('@').ifBlank { "Super Admin" }
             isAdmin -> adminEmail.substringBefore('@').ifBlank { "Admin" }
             else -> effectiveRole.displayName
         }
@@ -404,6 +416,12 @@ data class ReminderSlot(
 data class AppSettingsState(
     val projectId: String = DEFAULT_PROJECT_ID,
     val apiKey: String = DEFAULT_API_KEY,
+    val firestoreCollection: String = DEFAULT_FIRESTORE_COLLECTION,
+    val firestoreStateDoc: String = DEFAULT_FIRESTORE_STATE_DOC,
+    val firestoreListCollection: String = DEFAULT_FIRESTORE_LIST_COLLECTION,
+    val customServerEnabled: Boolean = false,
+    val customServerUrl: String = "",
+    val customServerToken: String = "",
     val autoSyncEnabled: Boolean = true,
     val remindersEnabled: Boolean = true,
     val morningReminderHour: Int = 9,
@@ -434,6 +452,9 @@ data class AppSettingsState(
     companion object {
         const val DEFAULT_PROJECT_ID = "call-and-visit-crm"
         const val DEFAULT_API_KEY = "AIzaSyCquC3ea0EasrjjrxxCKtmSDP7Gbj9r-Kk"
+        const val DEFAULT_FIRESTORE_COLLECTION = "crm_records"
+        const val DEFAULT_FIRESTORE_STATE_DOC = "shared_state"
+        const val DEFAULT_FIRESTORE_LIST_COLLECTION = "crm_records_list"
         const val DEFAULT_GITHUB_REPO = "vnavidula-ops/RanlankaCRM"
         const val DEFAULT_SIM1_COMPANY = "CMG"
         const val DEFAULT_SIM2_COMPANY = "JE"
@@ -473,7 +494,12 @@ data class CapturedCall(
     val source: String = "android",
     val nameSource: String = "", // "", "Contact", "Truecaller", "CRM", "WhatsApp", "3CX"
     val callSource: String = "", // "", "WhatsApp", "3CX"
-    val calls: List<CallAttempt> = emptyList()
+    val calls: List<CallAttempt> = emptyList(),
+    val recordingStorageBucket: String = "",
+    val recordingStoragePath: String = "",
+    val recordingName: String = "",
+    val recordingMimeType: String = "",
+    val recordingSizeBytes: Long = 0L
 )
 
 data class CallAttempt(
@@ -525,7 +551,13 @@ data class DeviceCallLogEntry(
     val isClosedCustomer: Boolean = false,
     val isNewCustomer: Boolean = false,
     val isRegularCustomer: Boolean = false,
-    val isRegularCaller: Boolean = false
+    val isRegularCaller: Boolean = false,
+    val recordingStorageBucket: String = "",
+    val recordingStoragePath: String = "",
+    val recordingName: String = "",
+    val recordingMimeType: String = "",
+    val recordingSizeBytes: Long = 0L,
+    val recordingTimestampMillis: Long = 0L
 )
 
 data class CallRecordingFile(
@@ -534,6 +566,26 @@ data class CallRecordingFile(
     val displayName: String,
     val dateAddedMillis: Long,
     val durationMillis: Long = 0L
+)
+
+data class TodayTempRecording(
+    val id: String = "",
+    val callDate: String = "",
+    val time: String = "",
+    val ownerUid: String = "",
+    val ownerName: String = "",
+    val ownerRole: String = "",
+    val customerName: String = "",
+    val phone: String = "",
+    val company: String = "",
+    val direction: String = "Incoming",
+    val durationText: String = "",
+    val storageBucket: String = "",
+    val storagePath: String = "",
+    val fileName: String = "",
+    val mimeType: String = "",
+    val sizeBytes: Long = 0L,
+    val uploadedAtMs: Long = 0L
 )
 
 sealed class PendingMutation(

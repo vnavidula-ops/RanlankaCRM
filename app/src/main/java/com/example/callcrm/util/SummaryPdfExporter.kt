@@ -276,7 +276,7 @@ object SummaryReportCalculator {
         accessControl: CrmAccessControlConfig,
         allowedCompaniesOverride: List<String>? = null
     ): Boolean {
-        if (role == CrmUserRole.ADMIN) return true
+        if (role.isAdminOrAbove) return true
         val allowed = allowedCompaniesOverride ?: accessControl.companiesForRole(role)
         if (allowed.isEmpty()) return false
         if (record.company.isBlank() && record.branch.isBlank() && record.showroom.isBlank()) {
@@ -309,7 +309,7 @@ object SummaryReportCalculator {
         accessControl: CrmAccessControlConfig,
         allowedCompaniesOverride: List<String>? = null
     ): List<CrmRecord> {
-        if (role == CrmUserRole.ADMIN) return records
+        if (role.isAdminOrAbove) return records
         val allowed = allowedCompaniesOverride ?: accessControl.companiesForRole(role)
         if (allowed.isEmpty()) return emptyList()
         if (allowed.size >= accessControl.companies.size &&

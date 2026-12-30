@@ -30,9 +30,15 @@ class FirestoreRestClient {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private fun baseDocUrl(projectId: String): String {
+    private fun baseDocUrl(
+        projectId: String,
+        collectionPath: String = "crm_records",
+        stateDocId: String = "shared_state"
+    ): String {
         val cleanProject = projectId.trim()
-        return "https://firestore.googleapis.com/v1/projects/$cleanProject/databases/(default)/documents/crm_records/shared_state"
+        val cleanCollection = DataDestinationValidator.sanitizeFirestoreSegmentOrDefault(collectionPath, "crm_records")
+        val cleanDoc = DataDestinationValidator.sanitizeFirestoreSegmentOrDefault(stateDocId, "shared_state")
+        return "https://firestore.googleapis.com/v1/projects/$cleanProject/databases/(default)/documents/$cleanCollection/$cleanDoc"
     }
 
     private fun Request.Builder.withAuth(idToken: String): Request.Builder {
@@ -46,11 +52,13 @@ class FirestoreRestClient {
     suspend fun fetchSharedStateRaw(
         projectId: String,
         apiKey: String,
-        idToken: String = ""
+        idToken: String = "",
+        collectionPath: String = "crm_records",
+        stateDocId: String = "shared_state"
     ): String =
         withContext(Dispatchers.IO) {
             val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
-            val url = "${baseDocUrl(projectId)}?key=$encodedKey"
+            val url = "${baseDocUrl(projectId, collectionPath, stateDocId)}?key=$encodedKey"
             val request = Request.Builder()
                 .url(url)
                 .withAuth(idToken)
@@ -78,25 +86,28 @@ class FirestoreRestClient {
         projectId: String,
         apiKey: String,
         mutations: List<PendingMutation>,
-        idToken: String = ""
+        idToken: String = "",
+        collectionPath: String = "crm_records",
+        stateDocId: String = "shared_state",
+        listCollectionPath: String = "crm_records_list"
     ): String = withContext(Dispatchers.IO) {
         if (mutations.isEmpty()) {
-            return@withContext fetchSharedStateRaw(projectId, apiKey, idToken)
+            return@withContext fetchSharedStateRaw(projectId, apiKey, idToken, collectionPath, stateDocId)
         }
 
         // The web CRM keeps one document per record in crm_records_list. Write there first.
-        // Records already deleted on any device (crm_records/deleted_ids) are never re-created.
-        val deletedIds = fetchDeletedIds(projectId, apiKey, idToken)
+        // Records already deleted on any device (deleted_ids) are never re-created.
+        val deletedIds = fetchDeletedIds(projectId, apiKey, idToken, collectionPath)
         val liveMutations = mutations.filterNot {
             it is PendingMutation.AddRecord && it.record.id in deletedIds
         }
         for (mutation in liveMutations) {
             when (mutation) {
                 is PendingMutation.AddRecord ->
-                    createListRecord(projectId, apiKey, mutation.record, idToken)
+                    createListRecord(projectId, apiKey, mutation.record, idToken, listCollectionPath)
                 is PendingMutation.OverlayRecord ->
                     if (mutation.recordId !in deletedIds) {
-                        overlayListRecord(projectId, apiKey, mutation, idToken)
+                        overlayListRecord(projectId, apiKey, mutation, idToken, listCollectionPath)
                     }
             }
         }
@@ -105,14 +116,14 @@ class FirestoreRestClient {
         var lastError: Throwable? = null
 
         for (attempt in 1..maxAttempts) {
-            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken)
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken, collectionPath, stateDocId)
             val (updateTime, serverValuesArray) = FirestoreRestCodec.extractRawRecordsValuesArray(currentDocRaw)
 
             val mergedArray = mergeMutationsOntoArray(serverValuesArray, liveMutations)
             val patchJson = FirestoreRestCodec.buildRecordsPatchBody(mergedArray)
 
             val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
-            val urlBuilder = StringBuilder(baseDocUrl(projectId))
+            val urlBuilder = StringBuilder(baseDocUrl(projectId, collectionPath, stateDocId))
                 .append("?updateMask.fieldPaths=records")
                 .append("&key=").append(encodedKey)
             if (updateTime.isNotBlank()) {
@@ -158,18 +169,20 @@ class FirestoreRestClient {
         apiKey: String,
         config: com.example.callcrm.model.CrmAccessControlConfig,
         currentSettings: com.example.callcrm.model.CrmWebSettings,
-        idToken: String = ""
+        idToken: String = "",
+        collectionPath: String = "crm_records",
+        stateDocId: String = "shared_state"
     ): String = withContext(Dispatchers.IO) {
         val maxAttempts = 4
         var lastError: Throwable? = null
 
         for (attempt in 1..maxAttempts) {
-            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken)
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken, collectionPath, stateDocId)
             val updateTime = runCatching { JSONObject(currentDocRaw).optString("updateTime", "") }.getOrDefault("")
             val patchJson = FirestoreRestCodec.buildAccessControlPatchBody(config, currentSettings)
 
             val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
-            val urlBuilder = StringBuilder(baseDocUrl(projectId))
+            val urlBuilder = StringBuilder(baseDocUrl(projectId, collectionPath, stateDocId))
                 .append("?updateMask.fieldPaths=accessControl")
                 .append("&updateMask.fieldPaths=settings.companies")
                 .append("&key=").append(encodedKey)
@@ -215,11 +228,13 @@ class FirestoreRestClient {
         projectId: String,
         apiKey: String,
         payload: com.example.callcrm.model.BossCallLogPayload,
-        idToken: String = ""
+        idToken: String = "",
+        collectionPath: String = "crm_records",
+        stateDocId: String = "shared_state"
     ): String = withContext(Dispatchers.IO) {
         val patchJson = FirestoreRestCodec.buildBossCallLogsPatchBody(payload)
         val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
-        val url = StringBuilder(baseDocUrl(projectId))
+        val url = StringBuilder(baseDocUrl(projectId, collectionPath, stateDocId))
             .append("?updateMask.fieldPaths=bossCallLogs")
             .append("&key=").append(encodedKey)
             .toString()
@@ -251,24 +266,27 @@ class FirestoreRestClient {
         projectId: String,
         apiKey: String,
         recordIds: Set<String>,
-        idToken: String = ""
+        idToken: String = "",
+        collectionPath: String = "crm_records",
+        stateDocId: String = "shared_state",
+        listCollectionPath: String = "crm_records_list"
     ): Pair<String, Int> = withContext(Dispatchers.IO) {
         val cleanIds = recordIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         if (cleanIds.isEmpty()) {
-            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken)
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken, collectionPath, stateDocId)
             return@withContext currentDocRaw to 0
         }
 
         // Tell the web CRM these ids are deleted, then remove them from its record list.
-        addDeletedIds(projectId, apiKey, cleanIds, idToken)
-        cleanIds.forEach { deleteListRecord(projectId, apiKey, it, idToken) }
+        addDeletedIds(projectId, apiKey, cleanIds, idToken, collectionPath)
+        cleanIds.forEach { deleteListRecord(projectId, apiKey, it, idToken, listCollectionPath) }
 
         val maxAttempts = 6
         var lastError: Throwable? = null
         var totalRemoved = 0
 
         for (attempt in 1..maxAttempts) {
-            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken)
+            val currentDocRaw = fetchSharedStateRaw(projectId, apiKey, idToken, collectionPath, stateDocId)
             val (updateTime, serverValuesArray) = FirestoreRestCodec.extractRawRecordsValuesArray(currentDocRaw)
             val filteredArray = JSONArray()
             var removedThisAttempt = 0
@@ -290,7 +308,7 @@ class FirestoreRestClient {
 
             val patchJson = FirestoreRestCodec.buildRecordsPatchBody(filteredArray)
             val encodedKey = URLEncoder.encode(apiKey.trim(), "UTF-8")
-            val urlBuilder = StringBuilder(baseDocUrl(projectId))
+            val urlBuilder = StringBuilder(baseDocUrl(projectId, collectionPath, stateDocId))
                 .append("?updateMask.fieldPaths=records")
                 .append("&key=").append(encodedKey)
             if (updateTime.isNotBlank()) {
@@ -339,9 +357,15 @@ class FirestoreRestClient {
     private fun apiUrl(path: String, apiKey: String): String =
         "https://firestore.googleapis.com/v1/$path?key=" + URLEncoder.encode(apiKey.trim(), "UTF-8")
 
-    private fun listRecordUrl(projectId: String, apiKey: String, id: String): String {
+    private fun listRecordUrl(
+        projectId: String,
+        apiKey: String,
+        id: String,
+        listCollectionPath: String = "crm_records_list"
+    ): String {
+        val cleanList = DataDestinationValidator.sanitizeFirestoreSegmentOrDefault(listCollectionPath, "crm_records_list")
         val encodedId = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
-        return apiUrl("${documentsPath(projectId)}/crm_records_list/$encodedId", apiKey)
+        return apiUrl("${documentsPath(projectId)}/$cleanList/$encodedId", apiKey)
     }
 
     /** Returns (HTTP code, body). Throws on errors other than the allowed codes. */
@@ -357,8 +381,14 @@ class FirestoreRestClient {
             response.code to body
         }
 
-    private fun fetchDeletedIds(projectId: String, apiKey: String, idToken: String): Set<String> {
-        val url = apiUrl("${documentsPath(projectId)}/crm_records/deleted_ids", apiKey)
+    private fun fetchDeletedIds(
+        projectId: String,
+        apiKey: String,
+        idToken: String,
+        collectionPath: String = "crm_records"
+    ): Set<String> {
+        val cleanCollection = DataDestinationValidator.sanitizeFirestoreSegmentOrDefault(collectionPath, "crm_records")
+        val url = apiUrl("${documentsPath(projectId)}/$cleanCollection/deleted_ids", apiKey)
         val (code, body) = call(Request.Builder().url(url).get(), idToken, 404)
         if (code == 404) return emptySet()
         val values = JSONObject(body).optJSONObject("fields")
@@ -370,7 +400,14 @@ class FirestoreRestClient {
             .toSet()
     }
 
-    private fun addDeletedIds(projectId: String, apiKey: String, ids: Set<String>, idToken: String) {
+    private fun addDeletedIds(
+        projectId: String,
+        apiKey: String,
+        ids: Set<String>,
+        idToken: String,
+        collectionPath: String = "crm_records"
+    ) {
+        val cleanCollection = DataDestinationValidator.sanitizeFirestoreSegmentOrDefault(collectionPath, "crm_records")
         ids.chunked(400).forEach { chunk ->
             val values = JSONArray()
             chunk.forEach { values.put(JSONObject().put("stringValue", it)) }
@@ -380,7 +417,7 @@ class FirestoreRestClient {
             val write = JSONObject().put(
                 "transform",
                 JSONObject()
-                    .put("document", "${documentsPath(projectId)}/crm_records/deleted_ids")
+                    .put("document", "${documentsPath(projectId)}/$cleanCollection/deleted_ids")
                     .put("fieldTransforms", JSONArray().put(transform))
             )
             val payload = JSONObject().put("writes", JSONArray().put(write)).toString()
@@ -393,12 +430,13 @@ class FirestoreRestClient {
         projectId: String,
         apiKey: String,
         record: com.example.callcrm.model.CrmRecord,
-        idToken: String
+        idToken: String,
+        listCollectionPath: String = "crm_records_list"
     ) {
         val fields = FirestoreRestCodec.recordToFirestoreMapValue(record)
             .getJSONObject("mapValue").getJSONObject("fields")
         val payload = JSONObject().put("fields", fields).toString()
-        val url = listRecordUrl(projectId, apiKey, record.id) + "&currentDocument.exists=false"
+        val url = listRecordUrl(projectId, apiKey, record.id, listCollectionPath) + "&currentDocument.exists=false"
         // 409 / 400: the record is already there (retry of an earlier upload)
         val (code, body) = call(
             Request.Builder().url(url).patch(payload.toRequestBody(jsonMediaType)), idToken, 400, 409
@@ -412,9 +450,10 @@ class FirestoreRestClient {
         projectId: String,
         apiKey: String,
         mutation: PendingMutation.OverlayRecord,
-        idToken: String
+        idToken: String,
+        listCollectionPath: String = "crm_records_list"
     ) {
-        val url = listRecordUrl(projectId, apiKey, mutation.recordId)
+        val url = listRecordUrl(projectId, apiKey, mutation.recordId, listCollectionPath)
         for (attempt in 1..4) {
             val (getCode, raw) = call(Request.Builder().url(url).get(), idToken, 404)
             if (getCode == 404) return
@@ -440,8 +479,14 @@ class FirestoreRestClient {
         }
     }
 
-    private fun deleteListRecord(projectId: String, apiKey: String, id: String, idToken: String) {
-        call(Request.Builder().url(listRecordUrl(projectId, apiKey, id)).delete(), idToken, 404)
+    private fun deleteListRecord(
+        projectId: String,
+        apiKey: String,
+        id: String,
+        idToken: String,
+        listCollectionPath: String = "crm_records_list"
+    ) {
+        call(Request.Builder().url(listRecordUrl(projectId, apiKey, id, listCollectionPath)).delete(), idToken, 404)
     }
 
     private fun mergeMutationsOntoArray(

@@ -314,6 +314,7 @@ fun AccountSignInScreen(
 @Composable
 fun AdminTeamAccountsCard(
     accessControl: CrmAccessControlConfig,
+    isSuperAdmin: Boolean = false,
     onCreateAccount: (
         displayName: String,
         email: String,
@@ -335,11 +336,31 @@ fun AdminTeamAccountsCard(
     var customCompanies by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isCreating by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var roleFilter by remember { mutableStateOf<CrmUserRole?>(null) }
 
     var editingAccount by remember { mutableStateOf<CrmUserAccount?>(null) }
     var deletingAccount by remember { mutableStateOf<CrmUserAccount?>(null) }
 
-    val teamRoles = remember { listOf(CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF) }
+    val teamRoles = remember(isSuperAdmin) {
+        if (isSuperAdmin) {
+            listOf(CrmUserRole.ADMIN, CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF)
+        } else {
+            listOf(CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF)
+        }
+    }
+    val roleCounts = remember(accessControl.accounts) {
+        mapOf(
+            CrmUserRole.ADMIN to accessControl.accounts.count { it.role == CrmUserRole.ADMIN },
+            CrmUserRole.BOSS to accessControl.accounts.count { it.role == CrmUserRole.BOSS },
+            CrmUserRole.MANAGER to accessControl.accounts.count { it.role == CrmUserRole.MANAGER },
+            CrmUserRole.STAFF to accessControl.accounts.count { it.role == CrmUserRole.STAFF }
+        )
+    }
+    val filteredAccounts = remember(accessControl.accounts, roleFilter) {
+        val list = if (roleFilter == null) accessControl.accounts
+        else accessControl.accounts.filter { it.role == roleFilter }
+        list.sortedWith(compareBy({ it.role.ordinal }, { it.displayName.lowercase() }))
+    }
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -363,10 +384,35 @@ fun AdminTeamAccountsCard(
                 )
             }
             Text(
-                text = "Create separate logins for Boss, Manager, and Staff. Each phone remembers who signed in until they sign out. Once at least one account is added, password-free role switching locks automatically.",
+                text = if (isSuperAdmin) {
+                    "Super Admin can create Admin, Boss, Manager, and Staff logins. Only Super Admin can change Data Destination paths."
+                } else {
+                    "Create logins for Boss, Manager, and Staff. Admin accounts and Data Destination paths are protected by Super Admin."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(CrmUserRole.ADMIN, CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF).forEach { r ->
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaroonPrimary.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "${r.badgeEmoji} ${r.displayName}: ${roleCounts[r] ?: 0}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaroonPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = displayName,
@@ -543,13 +589,37 @@ fun AdminTeamAccountsCard(
             if (accessControl.accounts.isNotEmpty()) {
                 HorizontalDivider()
                 Text(
-                    text = "Registered Team Accounts",
+                    text = "Registered Team Accounts (${filteredAccounts.size}/${accessControl.accounts.size})",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
-                accessControl.accounts.forEach { acc ->
+                if (accessControl.accounts.size > 4) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = roleFilter == null,
+                            onClick = { roleFilter = null },
+                            label = { Text("All (${accessControl.accounts.size})") }
+                        )
+                        listOf(CrmUserRole.ADMIN, CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF).forEach { r ->
+                            val cnt = roleCounts[r] ?: 0
+                            if (cnt > 0 || roleFilter == r) {
+                                FilterChip(
+                                    selected = roleFilter == r,
+                                    onClick = { roleFilter = r },
+                                    label = { Text("${r.badgeEmoji} ${r.displayName} ($cnt)") }
+                                )
+                            }
+                        }
+                    }
+                }
+                filteredAccounts.forEach { acc ->
+                    val canManage = isSuperAdmin || !acc.role.isAdminOrAbove
                     TeamAccountRow(
                         account = acc,
+                        canManage = canManage,
                         onToggleActive = { isActive ->
                             onUpdateAccount(acc.copy(active = isActive)) { res ->
                                 statusMessage = res.fold(
@@ -578,6 +648,7 @@ fun AdminTeamAccountsCard(
         EditTeamAccountDialog(
             account = account,
             allCompanies = accessControl.companies,
+            canAssignAdmin = isSuperAdmin,
             onDismiss = { editingAccount = null },
             onSave = { updated ->
                 onUpdateAccount(updated) { res ->
@@ -626,6 +697,7 @@ fun AdminTeamAccountsCard(
 @Composable
 private fun TeamAccountRow(
     account: CrmUserAccount,
+    canManage: Boolean = true,
     onToggleActive: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onSendReset: () -> Unit,
@@ -665,39 +737,59 @@ private fun TeamAccountRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${account.role.displayName} • " +
-                            if (account.assignedCompanies.isEmpty()) "Role default companies"
-                            else "${account.assignedCompanies.size} custom company(ies)",
+                        text = "${account.role.displayName} • " + when {
+                            account.role.isAdminOrAbove -> "All companies (paths Super Admin only)"
+                            account.assignedCompanies.isEmpty() -> "Role default companies"
+                            else -> "${account.assignedCompanies.size} custom company(ies)"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (account.active) MaroonPrimary else StatusRed,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                Switch(
-                    checked = account.active,
-                    onCheckedChange = onToggleActive
-                )
+                if (canManage) {
+                    Switch(
+                        checked = account.active,
+                        onCheckedChange = onToggleActive
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = StatusAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = "Protected",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusAmber,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = onSendReset,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.height(48.dp)
+            if (canManage) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Email, contentDescription = "Send password reset email", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Reset", style = MaterialTheme.typography.labelMedium)
-                }
-                Spacer(Modifier.width(6.dp))
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit account")
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove account", tint = StatusRed)
+                    OutlinedButton(
+                        onClick = onSendReset,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Email, contentDescription = "Send password reset email", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Edit account")
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove account", tint = StatusRed)
+                    }
                 }
             }
         }
@@ -709,6 +801,7 @@ private fun TeamAccountRow(
 private fun EditTeamAccountDialog(
     account: CrmUserAccount,
     allCompanies: List<String>,
+    canAssignAdmin: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (CrmUserAccount) -> Unit
 ) {
@@ -716,7 +809,13 @@ private fun EditTeamAccountDialog(
     var role by remember { mutableStateOf(account.role) }
     var useCustom by remember { mutableStateOf(account.assignedCompanies.isNotEmpty()) }
     var selectedCompanies by remember { mutableStateOf(account.assignedCompanies.toSet()) }
-    val teamRoles = remember { listOf(CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF) }
+    val teamRoles = remember(canAssignAdmin) {
+        if (canAssignAdmin) {
+            listOf(CrmUserRole.ADMIN, CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF)
+        } else {
+            listOf(CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,

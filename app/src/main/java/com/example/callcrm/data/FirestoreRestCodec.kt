@@ -374,9 +374,10 @@ object FirestoreRestCodec {
             seenEmails.add(email)
             val roleStr = readString(mapFields.optJSONObject("role")).trim().uppercase()
             val role = when (roleStr) {
+                "SUPER_ADMIN" -> com.example.callcrm.model.CrmUserRole.SUPER_ADMIN
+                "ADMIN" -> com.example.callcrm.model.CrmUserRole.ADMIN
                 "BOSS" -> com.example.callcrm.model.CrmUserRole.BOSS
                 "MANAGER" -> com.example.callcrm.model.CrmUserRole.MANAGER
-                "ADMIN" -> com.example.callcrm.model.CrmUserRole.ADMIN
                 else -> com.example.callcrm.model.CrmUserRole.STAFF
             }
             val active = if (mapFields.has("active")) readBoolean(mapFields.optJSONObject("active")) else true
@@ -665,7 +666,13 @@ object FirestoreRestCodec {
                     simSlot = itemFields.optJSONObject("simSlot")?.let { readDouble(it).toInt() } ?: -1,
                     simCompanyHint = readString(itemFields.optJSONObject("simCompanyHint")),
                     nameSource = readString(itemFields.optJSONObject("nameSource")),
-                    callSource = readString(itemFields.optJSONObject("callSource"))
+                    callSource = readString(itemFields.optJSONObject("callSource")),
+                    recordingStorageBucket = readString(itemFields.optJSONObject("recordingStorageBucket")),
+                    recordingStoragePath = readString(itemFields.optJSONObject("recordingStoragePath")),
+                    recordingName = readString(itemFields.optJSONObject("recordingName")),
+                    recordingMimeType = readString(itemFields.optJSONObject("recordingMimeType")),
+                    recordingSizeBytes = readDouble(itemFields.optJSONObject("recordingSizeBytes")).toLong(),
+                    recordingTimestampMillis = readDouble(itemFields.optJSONObject("recordingTimestampMillis")).toLong()
                 )
             )
         }
@@ -715,6 +722,14 @@ object FirestoreRestCodec {
                 put("simCompanyHint", stringVal(entry.simCompanyHint))
                 put("nameSource", stringVal(entry.nameSource))
                 put("callSource", stringVal(entry.callSource))
+                if (entry.recordingStoragePath.isNotBlank()) {
+                    put("recordingStorageBucket", stringVal(entry.recordingStorageBucket))
+                    put("recordingStoragePath", stringVal(entry.recordingStoragePath))
+                    put("recordingName", stringVal(entry.recordingName))
+                    put("recordingMimeType", stringVal(entry.recordingMimeType))
+                    put("recordingSizeBytes", numberVal(entry.recordingSizeBytes.toDouble()))
+                    put("recordingTimestampMillis", numberVal(entry.recordingTimestampMillis.toDouble()))
+                }
                 put("attempts", JSONObject().apply {
                     put("arrayValue", JSONObject().apply { put("values", attemptsArr) })
                 })

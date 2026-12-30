@@ -88,6 +88,8 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private val repository: CrmRepository = app.repository
 
     val sharedState: StateFlow<CrmSharedState> = repository.sharedState
+    val todayTeamRecordings: StateFlow<List<com.example.callcrm.model.TodayTempRecording>> =
+        repository.todayTeamRecordings
     val syncStatus: StateFlow<SyncStatusState> = repository.syncStatus
     val authSession: StateFlow<AuthSessionState> = repository.authSessionFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AuthSessionState())
@@ -371,6 +373,16 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     repository.uploadBossCallLogs(entries)
                 }
             }
+            if (entries.isNotEmpty()) {
+                launch(Dispatchers.IO) {
+                    repository.syncOwnTodayTempRecordings(entries)
+                }
+            }
+            if (authSession.value.isAdmin || authSession.value.effectiveRole == CrmUserRole.BOSS) {
+                launch(Dispatchers.IO) {
+                    repository.refreshTodayTeamTempRecordings()
+                }
+            }
         }
     }
 
@@ -389,9 +401,35 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 simCompanyHint = entry.simCompanyHint,
                 source = if (entry.name.isNotBlank()) "phone_contact" else "android",
                 callSource = entry.callSource,
-                calls = entry.calls
+                calls = entry.calls,
+                recordingStorageBucket = entry.recordingStorageBucket,
+                recordingStoragePath = entry.recordingStoragePath,
+                recordingName = entry.recordingName,
+                recordingMimeType = entry.recordingMimeType,
+                recordingSizeBytes = entry.recordingSizeBytes
             )
         )
+    }
+
+    suspend fun loadRemoteTempRecordingFile(
+        storageBucket: String,
+        storagePath: String,
+        mimeType: String,
+        fileKey: String
+    ): Result<java.io.File> {
+        return repository.loadAuthorizedTempRecordingFile(
+            storageBucket = storageBucket,
+            storagePath = storagePath,
+            mimeType = mimeType,
+            fileKey = fileKey
+        )
+    }
+
+    fun refreshTodayTeamAudio(onComplete: (Result<Int>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.refreshTodayTeamTempRecordings()
+            onComplete(res.map { it.size })
+        }
     }
 
     fun dismissQuickCapture() {
@@ -512,6 +550,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     lastSavedAtMillis = now
                     lastSavedRecord = updatedRec
                     emitOutcomeSnackbar(outcome, customSyncMsg = "Updated today's existing record (duplicate prevented)")
+                    scheduleRecordingUploadIfAttached(updatedRec.id, updatedRec.company, cleanCustom)
                     onComplete(outcome, updatedRec)
                     return@withLock
                 }
@@ -550,7 +589,36 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                 lastSavedAtMillis = now
                 lastSavedRecord = record
                 emitOutcomeSnackbar(outcome)
+                scheduleRecordingUploadIfAttached(record.id, record.company, cleanCustom)
                 onComplete(outcome, record)
+            }
+        }
+    }
+
+    private fun scheduleRecordingUploadIfAttached(
+        recordId: String,
+        company: String,
+        customValues: Map<String, String>
+    ) {
+        val alreadyUploadedPath = customValues[com.example.callcrm.util.CustomerMetaKeys.RECORDING_STORAGE_PATH].orEmpty().trim()
+        if (alreadyUploadedPath.isNotBlank()) return
+        val uri = customValues[com.example.callcrm.util.CustomerMetaKeys.RECORDING_URI].orEmpty().trim()
+        if (uri.isBlank() || recordId.isBlank()) return
+        val displayName = customValues[com.example.callcrm.util.CustomerMetaKeys.RECORDING_NAME].orEmpty().trim()
+        viewModelScope.launch {
+            val res = repository.uploadAndAttachCallRecording(
+                recordId = recordId,
+                company = company,
+                audioUriString = uri,
+                displayName = displayName
+            )
+            when {
+                res.uploadedToFirebaseStorage ->
+                    _snackbarEvents.tryEmit("Call audio uploaded for Web CRM playback")
+                res.cachedLocally ->
+                    _snackbarEvents.tryEmit(res.warningMessage ?: "Call audio cached locally on device")
+                !res.warningMessage.isNullOrBlank() ->
+                    _snackbarEvents.tryEmit(res.warningMessage)
             }
         }
     }
@@ -1086,15 +1154,57 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun updateConnectionSettings(projectId: String, apiKey: String) {
+    fun updateConnectionSettings(
+        projectId: String,
+        apiKey: String,
+        firestoreCollection: String = settings.value.firestoreCollection,
+        firestoreStateDoc: String = settings.value.firestoreStateDoc,
+        firestoreListCollection: String = settings.value.firestoreListCollection,
+        customServerEnabled: Boolean = settings.value.customServerEnabled,
+        customServerUrl: String = settings.value.customServerUrl,
+        customServerToken: String = settings.value.customServerToken,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        if (!authSession.value.isSuperAdmin) {
+            val err = SecurityException("Only Super Admin can change data destination or server settings.")
+            _snackbarEvents.tryEmit(err.message ?: "Super Admin access required")
+            onResult(Result.failure(err))
+            return
+        }
         viewModelScope.launch {
-            repository.updateSettings {
-                it.copy(
-                    projectId = projectId.trim().ifBlank { AppSettingsState.DEFAULT_PROJECT_ID },
-                    apiKey = apiKey.trim().ifBlank { AppSettingsState.DEFAULT_API_KEY }
-                )
+            val res = repository.updateDataDestinationConfig(
+                projectId = projectId,
+                apiKey = apiKey,
+                firestoreCollection = firestoreCollection,
+                firestoreStateDoc = firestoreStateDoc,
+                firestoreListCollection = firestoreListCollection,
+                customServerEnabled = customServerEnabled,
+                customServerUrl = customServerUrl,
+                customServerToken = customServerToken
+            )
+            res.onSuccess {
+                _snackbarEvents.tryEmit("Data destination saved — testing sync...")
+                syncNow(showToast = true)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not save connection settings")
             }
-            syncNow(showToast = true)
+            onResult(res)
+        }
+    }
+
+    fun testCustomServerConnection(
+        endpointUrl: String,
+        bearerToken: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        if (!authSession.value.isSuperAdmin) {
+            val err = SecurityException("Only Super Admin can test or change server settings.")
+            _snackbarEvents.tryEmit(err.message ?: "Super Admin access required")
+            onResult(Result.failure(err))
+            return
+        }
+        viewModelScope.launch {
+            onResult(repository.testCustomServerConnection(endpointUrl, bearerToken))
         }
     }
 

@@ -51,8 +51,10 @@ class CrmRepository(private val context: Context) {
 
     val preferences = AppPreferences(context)
     private val restClient = FirestoreRestClient()
+    private val customServerClient = CustomServerClient()
     private val authClient = FirebaseAuthRestClient()
     private val storageClient = FirebaseStorageRestClient()
+    private val todayTempAudioClient = TodayTempAudioClient()
     private val syncMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -60,6 +62,9 @@ class CrmRepository(private val context: Context) {
 
     private val _sharedState = MutableStateFlow(CrmSharedState())
     val sharedState: StateFlow<CrmSharedState> = _sharedState.asStateFlow()
+
+    private val _todayTeamRecordings = MutableStateFlow<List<com.example.callcrm.model.TodayTempRecording>>(emptyList())
+    val todayTeamRecordings: StateFlow<List<com.example.callcrm.model.TodayTempRecording>> = _todayTeamRecordings.asStateFlow()
 
     private val _syncStatus = MutableStateFlow(SyncStatusState())
     val syncStatus: StateFlow<SyncStatusState> = _syncStatus.asStateFlow()
@@ -71,6 +76,10 @@ class CrmRepository(private val context: Context) {
     private var lastUploadedBossCallFingerprint: String = ""
     @Volatile
     private var lastUploadedBossCallAtMillis: Long = 0L
+    private val uploadedBossTempRecordings = java.util.concurrent.ConcurrentHashMap<String, CallRecordingUploadResult>()
+    private val bossTempRecordingNames = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private val uploadedTodayTempKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val todayAudioMutex = Mutex()
 
     init {
         scope.launch {
@@ -181,10 +190,20 @@ class CrmRepository(private val context: Context) {
                             projectId = settings.projectId,
                             apiKey = settings.apiKey,
                             mutations = queue,
-                            idToken = token
+                            idToken = token,
+                            collectionPath = settings.firestoreCollection,
+                            stateDocId = settings.firestoreStateDoc,
+                            listCollectionPath = settings.firestoreListCollection
                         )
                     }
                     preferences.removeMutationsByIds(sentIds)
+                    if (settings.customServerEnabled && settings.customServerUrl.isNotBlank()) {
+                        customServerClient.mirrorMutations(
+                            endpointUrl = settings.customServerUrl,
+                            bearerToken = settings.customServerToken,
+                            mutations = queue
+                        )
+                    }
                     res
                 } catch (batchErr: FirestoreRestException) {
                     if (queue.size > 1 && !batchErr.isPreconditionConflict && batchErr.code in 400..499) {
@@ -197,10 +216,20 @@ class CrmRepository(private val context: Context) {
                                         projectId = settings.projectId,
                                         apiKey = settings.apiKey,
                                         mutations = listOf(single),
-                                        idToken = token
+                                        idToken = token,
+                                        collectionPath = settings.firestoreCollection,
+                                        stateDocId = settings.firestoreStateDoc,
+                                        listCollectionPath = settings.firestoreListCollection
                                     )
                                 }
                                 preferences.removeMutationsByIds(setOf(single.mutationId))
+                                if (settings.customServerEnabled && settings.customServerUrl.isNotBlank()) {
+                                    customServerClient.mirrorMutations(
+                                        endpointUrl = settings.customServerUrl,
+                                        bearerToken = settings.customServerToken,
+                                        mutations = listOf(single)
+                                    )
+                                }
                                 latestRaw = res
                             } catch (singleErr: FirestoreRestException) {
                                 if (firstErr == null) firstErr = singleErr
@@ -211,7 +240,13 @@ class CrmRepository(private val context: Context) {
                         }
                         if (firstErr != null) throw firstErr
                         latestRaw ?: withFirestoreAuthRetry { token ->
-                            restClient.fetchSharedStateRaw(settings.projectId, settings.apiKey, token)
+                            restClient.fetchSharedStateRaw(
+                                projectId = settings.projectId,
+                                apiKey = settings.apiKey,
+                                idToken = token,
+                                collectionPath = settings.firestoreCollection,
+                                stateDocId = settings.firestoreStateDoc
+                            )
                         }
                     } else {
                         throw batchErr
@@ -222,7 +257,9 @@ class CrmRepository(private val context: Context) {
                     restClient.fetchSharedStateRaw(
                         projectId = settings.projectId,
                         apiKey = settings.apiKey,
-                        idToken = token
+                        idToken = token,
+                        collectionPath = settings.firestoreCollection,
+                        stateDocId = settings.firestoreStateDoc
                     )
                 }
             }
@@ -338,7 +375,10 @@ class CrmRepository(private val context: Context) {
                     projectId = settings.projectId,
                     apiKey = settings.apiKey,
                     mutations = mutations,
-                    idToken = token
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection,
+                    stateDocId = settings.firestoreStateDoc,
+                    listCollectionPath = settings.firestoreListCollection
                 )
             }
             preferences.saveCachedDocumentJson(updatedRaw)
@@ -349,9 +389,70 @@ class CrmRepository(private val context: Context) {
         preferences.updateSettings(transform)
     }
 
+    suspend fun updateDataDestinationConfig(
+        projectId: String,
+        apiKey: String,
+        firestoreCollection: String,
+        firestoreStateDoc: String,
+        firestoreListCollection: String,
+        customServerEnabled: Boolean,
+        customServerUrl: String,
+        customServerToken: String
+    ): Result<Unit> = withContext(scope.coroutineContext) {
+        val session = authSessionFlow.first()
+        if (!session.isSuperAdmin) {
+            return@withContext Result.failure(
+                SecurityException("Only Super Admin can change data destination or server settings.")
+            )
+        }
+        val validProject = DataDestinationValidator.validateProjectId(projectId)
+            .getOrElse { return@withContext Result.failure(it) }
+        val validCollection = DataDestinationValidator.validateFirestoreSegment(firestoreCollection, "Collection Path")
+            .getOrElse { return@withContext Result.failure(it) }
+        val validStateDoc = DataDestinationValidator.validateFirestoreSegment(firestoreStateDoc, "State Document")
+            .getOrElse { return@withContext Result.failure(it) }
+        val validListCollection = DataDestinationValidator.validateFirestoreSegment(firestoreListCollection, "Records List Path")
+            .getOrElse { return@withContext Result.failure(it) }
+        val cleanUrl = customServerUrl.trim()
+        val validatedUrl = if (customServerEnabled || cleanUrl.isNotEmpty()) {
+            DataDestinationValidator.validateHttpsEndpointUrl(cleanUrl)
+                .getOrElse { return@withContext Result.failure(it) }
+        } else {
+            ""
+        }
+        val cleanApiKey = apiKey.trim().ifBlank { AppSettingsState.DEFAULT_API_KEY }
+        val cleanToken = customServerToken.trim()
+        preferences.updateSettings { current ->
+            current.copy(
+                projectId = validProject,
+                apiKey = cleanApiKey,
+                firestoreCollection = validCollection,
+                firestoreStateDoc = validStateDoc,
+                firestoreListCollection = validListCollection,
+                customServerEnabled = customServerEnabled,
+                customServerUrl = validatedUrl,
+                customServerToken = cleanToken
+            )
+        }
+        Result.success(Unit)
+    }
+
+    suspend fun testCustomServerConnection(
+        endpointUrl: String,
+        bearerToken: String
+    ): Result<String> = withContext(scope.coroutineContext) {
+        val session = authSessionFlow.first()
+        if (!session.isSuperAdmin) {
+            return@withContext Result.failure(
+                SecurityException("Only Super Admin can test or change server settings.")
+            )
+        }
+        customServerClient.testConnection(endpointUrl, bearerToken)
+    }
+
     suspend fun selectNonAdminRole(role: CrmUserRole): Result<Unit> = withContext(scope.coroutineContext) {
-        if (role == CrmUserRole.ADMIN) {
-            return@withContext Result.failure(IllegalArgumentException("Admin requires password login."))
+        if (role.isAdminOrAbove) {
+            return@withContext Result.failure(IllegalArgumentException("${role.displayName} requires password login."))
         }
         val currentSession = authSessionFlow.first()
         val hasTeamAccounts = sharedState.value.accessControl.accounts.isNotEmpty()
@@ -395,22 +496,22 @@ class CrmRepository(private val context: Context) {
                 if (FirebaseAuthRestClient.matchesInitialSetupPassword(password)) {
                     preferences.updateAuthSession {
                         it.copy(
-                            activeRole = CrmUserRole.ADMIN,
+                            activeRole = CrmUserRole.SUPER_ADMIN,
                             adminVerified = true,
                             adminEmail = cleanEmail,
                             isAccountSignedIn = true,
                             accountEmail = cleanEmail,
-                            accountDisplayName = "Admin"
+                            accountDisplayName = "Super Admin"
                         )
                     }
-                    return@withContext Result.success(CrmUserRole.ADMIN)
+                    return@withContext Result.success(CrmUserRole.SUPER_ADMIN)
                 }
                 val authAttempt = authClient.signInWithPassword(settings.apiKey, cleanEmail, password)
                 if (authAttempt.isSuccess) {
                     val tokens = authAttempt.getOrThrow()
                     preferences.updateAuthSession {
                         it.copy(
-                            activeRole = CrmUserRole.ADMIN,
+                            activeRole = CrmUserRole.SUPER_ADMIN,
                             adminVerified = true,
                             adminEmail = tokens.email,
                             adminIdToken = tokens.idToken,
@@ -419,15 +520,15 @@ class CrmRepository(private val context: Context) {
                             isAccountSignedIn = true,
                             accountUid = tokens.localId,
                             accountEmail = tokens.email,
-                            accountDisplayName = "Admin",
+                            accountDisplayName = "Super Admin",
                             accountIdToken = tokens.idToken,
                             accountRefreshToken = tokens.refreshToken
                         )
                     }
-                    return@withContext Result.success(CrmUserRole.ADMIN)
+                    return@withContext Result.success(CrmUserRole.SUPER_ADMIN)
                 }
                 return@withContext Result.failure(
-                    IllegalArgumentException("Incorrect initial Admin password. Enter 123 to unlock initial Admin setup.")
+                    IllegalArgumentException("Incorrect initial Super Admin password. Enter 123 to unlock initial setup.")
                 )
             }
 
@@ -438,7 +539,7 @@ class CrmRepository(private val context: Context) {
             if (resolvedEmail == configuredAdminEmail) {
                 preferences.updateAuthSession {
                     it.copy(
-                        activeRole = CrmUserRole.ADMIN,
+                        activeRole = CrmUserRole.SUPER_ADMIN,
                         adminVerified = true,
                         adminEmail = resolvedEmail,
                         adminIdToken = tokens.idToken,
@@ -447,12 +548,12 @@ class CrmRepository(private val context: Context) {
                         isAccountSignedIn = true,
                         accountUid = tokens.localId,
                         accountEmail = resolvedEmail,
-                        accountDisplayName = "Admin",
+                        accountDisplayName = "Super Admin",
                         accountIdToken = tokens.idToken,
                         accountRefreshToken = tokens.refreshToken
                     )
                 }
-                return@withContext Result.success(CrmUserRole.ADMIN)
+                return@withContext Result.success(CrmUserRole.SUPER_ADMIN)
             }
 
             val matchedAccount = access.findAccountByEmail(resolvedEmail)
@@ -469,8 +570,13 @@ class CrmRepository(private val context: Context) {
                 )
             }
 
-            val assignedRole = matchedAccount.role
-            val isRoleAdmin = assignedRole == CrmUserRole.ADMIN
+            // Reserve SUPER_ADMIN strictly for the primary configured owner email.
+            val assignedRole = if (matchedAccount.role == CrmUserRole.SUPER_ADMIN) {
+                CrmUserRole.ADMIN
+            } else {
+                matchedAccount.role
+            }
+            val isRoleAdmin = assignedRole.isAdminOrAbove
             preferences.updateAuthSession {
                 it.copy(
                     activeRole = assignedRole,
@@ -533,11 +639,14 @@ class CrmRepository(private val context: Context) {
         if (password.length < 6) {
             return@withContext Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
         }
-        if (role == CrmUserRole.ADMIN) {
-            return@withContext Result.failure(IllegalArgumentException("Create accounts as Boss, Manager, or Staff."))
+        if (role == CrmUserRole.SUPER_ADMIN) {
+            return@withContext Result.failure(IllegalArgumentException("Super Admin is reserved for the primary owner account."))
+        }
+        if (role == CrmUserRole.ADMIN && !currentSession.isSuperAdmin) {
+            return@withContext Result.failure(SecurityException("Only Super Admin can create Admin accounts."))
         }
         if (cleanEmail == adminEmail) {
-            return@withContext Result.failure(IllegalArgumentException("That email is already assigned to Admin."))
+            return@withContext Result.failure(IllegalArgumentException("That email is already assigned to Super Admin."))
         }
         if (access.findAccountByEmail(cleanEmail) != null) {
             return@withContext Result.failure(IllegalArgumentException("An account for $cleanEmail already exists."))
@@ -606,6 +715,13 @@ class CrmRepository(private val context: Context) {
         if (idx == -1) {
             return@withContext Result.failure(IllegalArgumentException("Account not found."))
         }
+        val existing = access.accounts[idx]
+        if (updated.role == CrmUserRole.SUPER_ADMIN || existing.role == CrmUserRole.SUPER_ADMIN) {
+            return@withContext Result.failure(SecurityException("Super Admin role cannot be assigned or modified here."))
+        }
+        if (!currentSession.isSuperAdmin && (existing.role == CrmUserRole.ADMIN || updated.role == CrmUserRole.ADMIN)) {
+            return@withContext Result.failure(SecurityException("Only Super Admin can edit or assign Admin accounts."))
+        }
         val allowedLower = access.companies.map { it.lowercase() }.toSet()
         val sanitized = updated.copy(
             email = updated.email.trim().lowercase(),
@@ -624,11 +740,17 @@ class CrmRepository(private val context: Context) {
         }
         val access = sharedState.value.accessControl
         val target = uidOrEmail.trim()
+        val existing = access.accounts.firstOrNull { acc ->
+            (acc.uid.isNotBlank() && acc.uid == target) || acc.email.equals(target, ignoreCase = true)
+        } ?: return@withContext Result.failure(IllegalArgumentException("Account not found."))
+        if (existing.role == CrmUserRole.SUPER_ADMIN) {
+            return@withContext Result.failure(SecurityException("Super Admin account cannot be removed."))
+        }
+        if (!currentSession.isSuperAdmin && existing.role == CrmUserRole.ADMIN) {
+            return@withContext Result.failure(SecurityException("Only Super Admin can remove Admin accounts."))
+        }
         val nextAccounts = access.accounts.filterNot { acc ->
             (acc.uid.isNotBlank() && acc.uid == target) || acc.email.equals(target, ignoreCase = true)
-        }
-        if (nextAccounts.size == access.accounts.size) {
-            return@withContext Result.failure(IllegalArgumentException("Account not found."))
         }
         saveAccessControlConfig(access.copy(accounts = nextAccounts, configured = true))
     }
@@ -650,26 +772,27 @@ class CrmRepository(private val context: Context) {
         if (!session.isAccountSignedIn) return
         val adminEmail = accessControl.adminEmail.trim().lowercase()
             .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL.lowercase() }
-        if (session.isAdmin && session.accountEmail.equals(adminEmail, ignoreCase = true)) {
+        if (session.isSuperAdmin && session.accountEmail.equals(adminEmail, ignoreCase = true)) {
             return
         }
-        if (session.isAdmin) return
+        if (session.isSuperAdmin) return
 
         val matched = accessControl.findAccountByEmail(session.accountEmail)
             ?: accessControl.accounts.firstOrNull { session.accountUid.isNotBlank() && it.uid == session.accountUid }
 
         if (matched == null || !matched.active) {
-            // Admin disabled or deleted this account — sign out cleanly on this phone.
+            // Super Admin / Admin disabled or deleted this account — sign out cleanly on this phone.
             signOutAccount()
             return
         }
-        if (matched.role != session.activeRole ||
+        val safeRole = if (matched.role == CrmUserRole.SUPER_ADMIN) CrmUserRole.ADMIN else matched.role
+        if (safeRole != session.activeRole ||
             (matched.displayName.isNotBlank() && matched.displayName != session.accountDisplayName)
         ) {
             preferences.updateAuthSession { cur ->
                 cur.copy(
-                    activeRole = matched.role,
-                    adminVerified = matched.role == CrmUserRole.ADMIN,
+                    activeRole = safeRole,
+                    adminVerified = safeRole.isAdminOrAbove,
                     accountDisplayName = matched.displayName.ifBlank { cur.accountDisplayName }
                 )
             }
@@ -680,9 +803,9 @@ class CrmRepository(private val context: Context) {
         val cleanEmail = email.trim().ifBlank { sharedState.value.accessControl.adminEmail }
         val res = signInWithAccount(cleanEmail, password)
         val role = res.getOrElse { return@withContext Result.failure(it) }
-        if (role != CrmUserRole.ADMIN) {
+        if (!role.isAdminOrAbove) {
             return@withContext Result.failure(
-                SecurityException("This account has the ${role.displayName} role. Admin access requires an Admin account.")
+                SecurityException("This account has the ${role.displayName} role. Admin access requires an Admin or Super Admin account.")
             )
         }
         Result.success(Unit)
@@ -693,6 +816,12 @@ class CrmRepository(private val context: Context) {
         currentPassword: String,
         newPassword: String
     ): Result<Unit> = withContext(scope.coroutineContext) {
+        val session = authSessionFlow.first()
+        if (!session.isSuperAdmin) {
+            return@withContext Result.failure(
+                SecurityException("Only Super Admin can change the primary owner password.")
+            )
+        }
         val cleanEmail = adminEmailInput.trim().ifBlank { sharedState.value.accessControl.adminEmail }
         val settings = preferences.getSettings()
         val currentAccess = sharedState.value.accessControl
@@ -752,7 +881,7 @@ class CrmRepository(private val context: Context) {
 
         preferences.updateAuthSession {
             it.copy(
-                activeRole = CrmUserRole.ADMIN,
+                activeRole = CrmUserRole.SUPER_ADMIN,
                 adminVerified = true,
                 adminEmail = updatedConfig.adminEmail,
                 adminIdToken = tokens.idToken,
@@ -849,7 +978,7 @@ class CrmRepository(private val context: Context) {
         val accessConfig = sharedState.value.accessControl
 
         val allowedCompanies = accessConfig.companiesForSession(effectiveSession)
-        val isAuthorizedCompany = activeRole == CrmUserRole.ADMIN || allowedCompanies.any { allowed ->
+        val isAuthorizedCompany = activeRole.isAdminOrAbove || allowedCompanies.any { allowed ->
             FormatUtils.matchesCompanyEntry(
                 company = company,
                 branch = branch,
@@ -1029,6 +1158,273 @@ class CrmRepository(private val context: Context) {
         )
     }
 
+    suspend fun uploadAndAttachCallRecording(
+        recordId: String,
+        company: String,
+        audioUriString: String,
+        displayName: String
+    ): CallRecordingUploadResult = withContext(scope.coroutineContext) {
+        val settings = preferences.getSettings()
+        val bucket = if (settings.projectId.isNotBlank() && settings.projectId != AppSettingsState.DEFAULT_PROJECT_ID) {
+            "${settings.projectId}.firebasestorage.app"
+        } else {
+            FirebaseStorageRestClient.DEFAULT_STORAGE_BUCKET
+        }
+        val idToken = getValidIdTokenForCurrentSession()
+        val result = storageClient.saveAndUploadCallRecording(
+            context = context,
+            recordId = recordId,
+            company = company,
+            audioUriString = audioUriString,
+            displayName = displayName,
+            idToken = idToken,
+            bucketOverride = bucket
+        )
+        if (result.storagePath.isNotBlank() || result.cachedLocally) {
+            val meta = mutableMapOf<String, String>(
+                com.example.callcrm.util.CustomerMetaKeys.RECORDING_UPLOADED_REMOTE to result.uploadedToFirebaseStorage.toString()
+            )
+            if (result.storagePath.isNotBlank()) {
+                meta[com.example.callcrm.util.CustomerMetaKeys.RECORDING_STORAGE_BUCKET] = result.storageBucket
+                meta[com.example.callcrm.util.CustomerMetaKeys.RECORDING_STORAGE_PATH] = result.storagePath
+            }
+            if (result.mimeType.isNotBlank()) {
+                meta[com.example.callcrm.util.CustomerMetaKeys.RECORDING_MIME_TYPE] = result.mimeType
+            }
+            if (result.sizeBytes > 0L) {
+                meta[com.example.callcrm.util.CustomerMetaKeys.RECORDING_SIZE_BYTES] = result.sizeBytes.toString()
+            }
+            updateRecordFields(
+                recordId = recordId,
+                overlayFields = emptyMap(),
+                customValuesOverlay = meta
+            )
+        }
+        result
+    }
+
+    suspend fun loadAuthorizedCallRecording(record: CrmRecord): Result<Pair<ByteArray, String>> {
+        val session = authSessionFlow.first()
+        val idToken = getValidIdTokenForCurrentSession()
+        val access = sharedState.value.accessControl
+        return storageClient.loadAuthorizedRecordingBytes(
+            context = context,
+            record = record,
+            activeRole = session.effectiveRole,
+            accessControl = access,
+            idToken = idToken,
+            allowedCompaniesOverride = access.companiesForSession(session)
+        )
+    }
+
+    suspend fun loadAuthorizedTempRecordingFile(
+        storageBucket: String,
+        storagePath: String,
+        mimeType: String,
+        fileKey: String
+    ): Result<java.io.File> {
+        val session = authSessionFlow.first()
+        val idToken = getValidIdTokenForCurrentSession()
+        return storageClient.loadAuthorizedTempRecordingFile(
+            context = context,
+            storageBucket = storageBucket,
+            storagePath = storagePath,
+            mimeType = mimeType,
+            fileKey = fileKey,
+            activeRole = session.effectiveRole,
+            idToken = idToken
+        )
+    }
+
+    /**
+     * Uploads today's matching call recordings for the current team member into the
+     * isolated ephemeral `today_temp_audio` document & `today_temp_recordings/` Storage prefix.
+     * Entries from previous days are automatically purged on write (NEVER saved to CRM DB records).
+     */
+    suspend fun syncOwnTodayTempRecordings(
+        calls: List<DeviceCallLogEntry>
+    ): Result<Int> = todayAudioMutex.withLock {
+        val session = authSessionFlow.first()
+        val settings = preferences.getSettings()
+        val hasAudioAccess = CallRecordingScanner.hasAudioPermission(context) ||
+            settings.recordingsFolderUri.isNotBlank()
+        if (!hasAudioAccess || !checkCurrentlyOnline()) {
+            return@withLock Result.success(0)
+        }
+        val idToken = getValidIdTokenForCurrentSession()
+        if (idToken.isBlank()) return@withLock Result.success(0)
+
+        val today = FormatUtils.todayDate()
+        val todayCalls = calls
+            .filter { it.callDate == today }
+            .sortedByDescending { it.timestampMillis }
+            .take(25)
+        if (todayCalls.isEmpty()) return@withLock Result.success(0)
+
+        val bucket = if (settings.projectId.isNotBlank() && settings.projectId != AppSettingsState.DEFAULT_PROJECT_ID) {
+            "${settings.projectId}.firebasestorage.app"
+        } else {
+            FirebaseStorageRestClient.DEFAULT_STORAGE_BUCKET
+        }
+        val ownerUid = session.effectiveUid()
+        val ownerName = session.effectiveDisplayName.ifBlank { session.effectiveRole.displayName }
+        val ownerRole = session.effectiveRole.displayName
+
+        val newlyUploaded = mutableListOf<com.example.callcrm.model.TodayTempRecording>()
+        var uploadsThisPass = 0
+        for (entry in todayCalls) {
+            if (uploadsThisPass >= 6) break
+            val recId = "${today}_${ownerUid}_${entry.id}_${entry.timestampMillis}"
+                .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                .take(80)
+            if (uploadedTodayTempKeys.containsKey(recId)) continue
+
+            val dupName = entry.name.trim().isNotBlank() && todayCalls.any { other ->
+                !FormatUtils.phonesMatch(other.phone, entry.phone) &&
+                    other.name.trim().equals(entry.name.trim(), ignoreCase = true)
+            }
+            val matches = runCatching {
+                CallRecordingScanner.findRecordingsForCustomer(
+                    context = context,
+                    phone = entry.phone,
+                    customerName = entry.name,
+                    calls = entry.calls,
+                    allRecentCalls = todayCalls,
+                    duplicateNameExists = dupName,
+                    safTreeUri = settings.recordingsFolderUri
+                )
+            }.getOrDefault(emptyList())
+            val newestRec = matches.firstOrNull() ?: continue
+
+            uploadsThisPass++
+            val uploaded = storageClient.saveAndUploadCallRecording(
+                context = context,
+                recordId = recId,
+                company = entry.simCompanyHint.ifBlank { today },
+                audioUriString = newestRec.uriString,
+                displayName = newestRec.displayName,
+                idToken = idToken,
+                bucketOverride = bucket,
+                objectPathPrefix = "today_temp_recordings"
+            )
+            if (uploaded.uploadedToFirebaseStorage) {
+                uploadedTodayTempKeys[recId] = uploaded.storagePath
+                newlyUploaded.add(
+                    com.example.callcrm.model.TodayTempRecording(
+                        id = recId,
+                        callDate = today,
+                        time = entry.time,
+                        ownerUid = ownerUid,
+                        ownerName = ownerName,
+                        ownerRole = ownerRole,
+                        customerName = entry.name,
+                        phone = entry.phone,
+                        company = entry.simCompanyHint.ifBlank { "" },
+                        direction = entry.direction,
+                        durationText = entry.durationText,
+                        storageBucket = uploaded.storageBucket,
+                        storagePath = uploaded.storagePath,
+                        fileName = newestRec.displayName,
+                        mimeType = uploaded.mimeType,
+                        sizeBytes = uploaded.sizeBytes,
+                        uploadedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
+        if (newlyUploaded.isEmpty()) {
+            return@withLock Result.success(0)
+        }
+
+        return@withLock runCatching {
+            val existingRaw = runCatching {
+                todayTempAudioClient.fetchItems(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    idToken = idToken,
+                    collectionPath = settings.firestoreCollection
+                )
+            }.getOrDefault(emptyList())
+
+            val (stillToday, expired) = TodayTempAudioCodec.filterTodayOnly(existingRaw, today)
+            // Best-effort cleanup of previous day's temporary Storage objects
+            expired.take(25).forEach { stale ->
+                storageClient.deleteStorageObjectSafely(
+                    storageBucket = stale.storageBucket,
+                    storagePath = stale.storagePath,
+                    idToken = idToken
+                )
+            }
+            val merged = (newlyUploaded + stillToday)
+                .distinctBy { it.id.ifBlank { it.storagePath } }
+                .sortedByDescending { it.uploadedAtMs }
+            todayTempAudioClient.saveItems(
+                projectId = settings.projectId,
+                apiKey = settings.apiKey,
+                today = today,
+                items = merged,
+                idToken = idToken,
+                collectionPath = settings.firestoreCollection
+            )
+            if (session.effectiveRole.isAdminOrAbove || session.effectiveRole == CrmUserRole.BOSS) {
+                _todayTeamRecordings.value = merged
+            }
+            newlyUploaded.size
+        }
+    }
+
+    /**
+     * Fetches today's ephemeral team recordings strictly for Admin or Boss.
+     * Purges any previous-day entries automatically so data stays today-only.
+     */
+    suspend fun refreshTodayTeamTempRecordings(): Result<List<com.example.callcrm.model.TodayTempRecording>> =
+        todayAudioMutex.withLock {
+            val session = authSessionFlow.first()
+            if (!session.effectiveRole.isAdminOrAbove && session.effectiveRole != CrmUserRole.BOSS) {
+                _todayTeamRecordings.value = emptyList()
+                return@withLock Result.failure(
+                    SecurityException("Only Super Admin, Admin, or Boss can listen to today's team call recordings.")
+                )
+            }
+            if (!checkCurrentlyOnline()) {
+                return@withLock Result.failure(IOException("Internet connection required to load today's team audio."))
+            }
+            val settings = preferences.getSettings()
+            val idToken = getValidIdTokenForCurrentSession()
+            val today = FormatUtils.todayDate()
+            return@withLock runCatching {
+                val raw = todayTempAudioClient.fetchItems(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    idToken = idToken,
+                    collectionPath = settings.firestoreCollection
+                )
+                val (activeToday, expired) = TodayTempAudioCodec.filterTodayOnly(raw, today)
+                if (expired.isNotEmpty() && idToken.isNotBlank()) {
+                    expired.take(25).forEach { stale ->
+                        storageClient.deleteStorageObjectSafely(
+                            storageBucket = stale.storageBucket,
+                            storagePath = stale.storagePath,
+                            idToken = idToken
+                        )
+                    }
+                    runCatching {
+                        todayTempAudioClient.saveItems(
+                            projectId = settings.projectId,
+                            apiKey = settings.apiKey,
+                            today = today,
+                            items = activeToday,
+                            idToken = idToken,
+                            collectionPath = settings.firestoreCollection
+                        )
+                    }
+                }
+                _todayTeamRecordings.value = activeToday
+                activeToday
+            }
+        }
+
     suspend fun saveAccessControlConfig(config: CrmAccessControlConfig): Result<Unit> =
         syncMutex.withLock {
             val settings = preferences.getSettings()
@@ -1042,7 +1438,9 @@ class CrmRepository(private val context: Context) {
                         apiKey = settings.apiKey,
                         config = config,
                         currentSettings = sharedState.value.settings,
-                        idToken = token
+                        idToken = token,
+                        collectionPath = settings.firestoreCollection,
+                        stateDocId = settings.firestoreStateDoc
                     )
                 }
                 preferences.saveCachedDocumentJson(updatedRaw)
@@ -1083,7 +1481,17 @@ class CrmRepository(private val context: Context) {
                     projectId = settings.projectId,
                     apiKey = settings.apiKey,
                     recordIds = cleanIds,
-                    idToken = token
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection,
+                    stateDocId = settings.firestoreStateDoc,
+                    listCollectionPath = settings.firestoreListCollection
+                )
+            }
+            if (settings.customServerEnabled && settings.customServerUrl.isNotBlank()) {
+                customServerClient.mirrorDeleteIds(
+                    endpointUrl = settings.customServerUrl,
+                    bearerToken = settings.customServerToken,
+                    deletedIds = cleanIds
                 )
             }
             preferences.saveCachedDocumentJson(updatedRaw)
@@ -1111,19 +1519,104 @@ class CrmRepository(private val context: Context) {
         if (!checkCurrentlyOnline()) {
             return@withLock Result.failure(IOException("Offline — Boss call logs will sync when online."))
         }
-        val trimmed = calls
+        val baseTrimmed = calls
             .sortedByDescending { it.timestampMillis }
             .take(120)
+        val hasAudioAccess = CallRecordingScanner.hasAudioPermission(context) ||
+            settings.recordingsFolderUri.isNotBlank()
+        val bucket = if (settings.projectId.isNotBlank() && settings.projectId != AppSettingsState.DEFAULT_PROJECT_ID) {
+            "${settings.projectId}.firebasestorage.app"
+        } else {
+            FirebaseStorageRestClient.DEFAULT_STORAGE_BUCKET
+        }
+        val idTokenForAudio = if (hasAudioAccess) getValidIdTokenForCurrentSession() else ""
+
+        // Upload matching local recordings for Boss's latest calls into temporary Storage (cached to avoid duplicates)
+        val enriched = if (hasAudioAccess && idTokenForAudio.isNotBlank()) {
+            var uploadsThisPass = 0
+            baseTrimmed.mapIndexed { idx, entry ->
+                if (entry.recordingStoragePath.isNotBlank() || idx >= 20) {
+                    entry
+                } else {
+                    val callKey = "${entry.id}_${entry.timestampMillis}".replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    val cachedUpload = uploadedBossTempRecordings[callKey]
+                    if (cachedUpload != null && cachedUpload.uploadedToFirebaseStorage) {
+                        val meta = bossTempRecordingNames[callKey]
+                        entry.copy(
+                            recordingStorageBucket = cachedUpload.storageBucket,
+                            recordingStoragePath = cachedUpload.storagePath,
+                            recordingName = meta?.first.orEmpty(),
+                            recordingMimeType = cachedUpload.mimeType,
+                            recordingSizeBytes = cachedUpload.sizeBytes,
+                            recordingTimestampMillis = meta?.second ?: entry.timestampMillis
+                        )
+                    } else if (uploadsThisPass < 8) {
+                        val dupName = entry.name.trim().isNotBlank() && baseTrimmed.any { other ->
+                            !FormatUtils.phonesMatch(other.phone, entry.phone) &&
+                                other.name.trim().equals(entry.name.trim(), ignoreCase = true)
+                        }
+                        val matches = runCatching {
+                            CallRecordingScanner.findRecordingsForCustomer(
+                                context = context,
+                                phone = entry.phone,
+                                customerName = entry.name,
+                                calls = entry.calls,
+                                allRecentCalls = baseTrimmed,
+                                duplicateNameExists = dupName,
+                                safTreeUri = settings.recordingsFolderUri
+                            )
+                        }.getOrDefault(emptyList())
+                        val newestRec = matches.firstOrNull()
+                        if (newestRec != null) {
+                            uploadsThisPass++
+                            val uploaded = storageClient.saveAndUploadCallRecording(
+                                context = context,
+                                recordId = "boss_$callKey",
+                                company = entry.simCompanyHint.ifBlank { "BOSS" },
+                                audioUriString = newestRec.uriString,
+                                displayName = newestRec.displayName,
+                                idToken = idTokenForAudio,
+                                bucketOverride = bucket,
+                                objectPathPrefix = "boss_temp_recordings"
+                            )
+                            if (uploaded.uploadedToFirebaseStorage) {
+                                uploadedBossTempRecordings[callKey] = uploaded
+                                bossTempRecordingNames[callKey] = newestRec.displayName to newestRec.dateAddedMillis
+                                entry.copy(
+                                    recordingStorageBucket = uploaded.storageBucket,
+                                    recordingStoragePath = uploaded.storagePath,
+                                    recordingName = newestRec.displayName,
+                                    recordingMimeType = uploaded.mimeType,
+                                    recordingSizeBytes = uploaded.sizeBytes,
+                                    recordingTimestampMillis = newestRec.dateAddedMillis
+                                )
+                            } else {
+                                entry
+                            }
+                        } else {
+                            entry
+                        }
+                    } else {
+                        entry
+                    }
+                }
+            }
+        } else {
+            baseTrimmed
+        }
+
         val ownerUid = session.effectiveUid()
+        val audioCount = enriched.count { it.recordingStoragePath.isNotBlank() }
         val fingerprint = buildString {
-            append(ownerUid).append('|').append(trimmed.size).append('|')
-            trimmed.take(5).forEach {
-                append(it.id).append(':').append(it.timestampMillis).append(':').append(it.durationSeconds).append(';')
+            append(ownerUid).append('|').append(enriched.size).append("|a=").append(audioCount).append('|')
+            enriched.take(5).forEach {
+                append(it.id).append(':').append(it.timestampMillis).append(':').append(it.durationSeconds)
+                    .append(':').append(if (it.recordingStoragePath.isNotBlank()) "1" else "0").append(';')
             }
         }
         val now = System.currentTimeMillis()
         if (!force && fingerprint == lastUploadedBossCallFingerprint && (now - lastUploadedBossCallAtMillis) < 120_000L) {
-            return@withLock Result.success(trimmed.size)
+            return@withLock Result.success(enriched.size)
         }
         return@withLock runCatching {
             val payload = BossCallLogPayload(
@@ -1132,20 +1625,22 @@ class CrmRepository(private val context: Context) {
                 ownerUid = ownerUid,
                 lastSyncedAt = "${FormatUtils.todayDate()} ${FormatUtils.currentTimeHm()}",
                 lastSyncedMillis = now,
-                calls = trimmed
+                calls = enriched
             )
             val updatedRaw = withFirestoreAuthRetry { token ->
                 restClient.patchBossCallLogsSafely(
                     projectId = settings.projectId,
                     apiKey = settings.apiKey,
                     payload = payload,
-                    idToken = token
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection,
+                    stateDocId = settings.firestoreStateDoc
                 )
             }
             preferences.saveCachedDocumentJson(updatedRaw)
             lastUploadedBossCallFingerprint = fingerprint
             lastUploadedBossCallAtMillis = now
-            trimmed.size
+            enriched.size
         }
     }
 

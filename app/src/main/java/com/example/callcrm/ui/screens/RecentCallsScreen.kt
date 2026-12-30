@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -84,15 +86,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.callcrm.ai.CallAnalysisUiState
+import com.example.callcrm.ai.CallRecordingAnalyzer
 import com.example.callcrm.call.CallerIdNotificationListener
 import com.example.callcrm.data.CallRecordingScanner
 import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.model.BossCallLogPayload
 import com.example.callcrm.model.CallRecordingFile
 import com.example.callcrm.model.DeviceCallLogEntry
+import com.example.callcrm.model.TodayTempRecording
+import com.example.callcrm.ui.components.AiCallAnalysisCard
 import com.example.callcrm.ui.components.EmptyState
 import com.example.callcrm.ui.components.InfoChip
 import com.example.callcrm.ui.components.SearchBarField
+import com.example.callcrm.ui.components.TodayTeamAudioSheet
 import com.example.callcrm.ui.components.dialPhoneNumber
 import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.motion.staggeredEntrance
@@ -111,10 +118,14 @@ import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
 import com.example.callcrm.util.FormatUtils
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private enum class CallLogFilter(val label: String) {
     ALL("All"),
@@ -138,12 +149,21 @@ fun RecentCallsScreen(
     onToggleShowTodayOnly: () -> Unit,
     onRequestPermissions: () -> Unit,
     isAdmin: Boolean = false,
+    isBoss: Boolean = false,
     bossCalls: List<DeviceCallLogEntry> = emptyList(),
-    bossCallMeta: BossCallLogPayload = BossCallLogPayload()
+    bossCallMeta: BossCallLogPayload = BossCallLogPayload(),
+    onLoadRemoteRecording: (suspend (DeviceCallLogEntry) -> Result<File>)? = null,
+    todayTeamRecordings: List<TodayTempRecording> = emptyList(),
+    onRefreshTodayTeamAudio: ((Result<Int>) -> Unit) -> Unit = {},
+    onLoadTodayTeamAudioFile: (suspend (TodayTempRecording) -> Result<File>)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val hasPermission = remember(calls) { DeviceCallLogReader.hasCallLogPermission(context) }
+    val canAccessTodayTeamAudio = isAdmin || isBoss
+    var showTodayTeamAudioSheet by remember { mutableStateOf(false) }
+    var refreshingTeamAudio by remember { mutableStateOf(false) }
+    var teamAudioBannerError by remember { mutableStateOf<String?>(null) }
     var viewingBossCalls by remember(isAdmin) { mutableStateOf(false) }
     val activeCalls = if (isAdmin && viewingBossCalls) bossCalls else calls
 
@@ -268,6 +288,90 @@ fun RecentCallsScreen(
                         modifier = Modifier.testTag("calls_tab_boss")
                     ) {
                         Text("Boss Calls (${bossCalls.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            if (canAccessTodayTeamAudio) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    onClick = {
+                        teamAudioBannerError = null
+                        showTodayTeamAudioSheet = true
+                        refreshingTeamAudio = true
+                        onRefreshTodayTeamAudio { res ->
+                            refreshingTeamAudio = false
+                            res.onFailure { err ->
+                                teamAudioBannerError = err.message ?: "Unable to refresh today's team audio."
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaroonPrimary,
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.8f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_today_team_audio_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = GoldBright.copy(alpha = 0.16f),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = GoldBright,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Today's Team Audio (${todayTeamRecordings.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = teamAudioBannerError ?: "Today only • Not saved to CRM DB • Play & AI Analyze",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (teamAudioBannerError != null) GoldBright else Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = GoldBright
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaroonPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "AI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaroonPrimary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -458,6 +562,7 @@ fun RecentCallsScreen(
                 entry = detailEntry,
                 allRecentCalls = activeCalls,
                 allowLocalRecordings = !(isAdmin && viewingBossCalls),
+                onLoadRemoteRecording = onLoadRemoteRecording,
                 onDismiss = { selectedCustomerEntry = null },
                 onOpenCallForm = {
                     selectedCustomerEntry = null
@@ -465,6 +570,28 @@ fun RecentCallsScreen(
                 }
             )
         }
+    }
+
+    if (showTodayTeamAudioSheet && canAccessTodayTeamAudio) {
+        TodayTeamAudioSheet(
+            recordings = todayTeamRecordings,
+            isRefreshing = refreshingTeamAudio,
+            onRefresh = {
+                teamAudioBannerError = null
+                refreshingTeamAudio = true
+                onRefreshTodayTeamAudio { res ->
+                    refreshingTeamAudio = false
+                    res.onFailure { err ->
+                        teamAudioBannerError = err.message ?: "Unable to refresh today's team audio."
+                    }
+                }
+            },
+            onLoadAudioFile = { item ->
+                onLoadTodayTeamAudioFile?.invoke(item)
+                    ?: Result.failure(IllegalStateException("Audio playback unavailable."))
+            },
+            onDismiss = { showTodayTeamAudioSheet = false }
+        )
     }
 }
 
@@ -601,6 +728,9 @@ private fun RecentCallCard(
                         entry.isRegularCaller -> InfoChip(text = "Regular Caller", tint = StatusBlue)
                         else -> InfoChip(text = "New Caller", tint = StatusAmber)
                     }
+                    if (entry.recordingStoragePath.isNotBlank()) {
+                        InfoChip(text = "🎙️ Audio", tint = MaroonPrimary)
+                    }
                 }
             }
 
@@ -634,11 +764,17 @@ private fun CallCustomerDetailSheet(
     entry: DeviceCallLogEntry,
     allRecentCalls: List<DeviceCallLogEntry>,
     allowLocalRecordings: Boolean = true,
+    onLoadRemoteRecording: (suspend (DeviceCallLogEntry) -> Result<File>)? = null,
     onDismiss: () -> Unit,
     onOpenCallForm: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var remoteLoading by remember(entry) { mutableStateOf(false) }
+    var remoteError by remember(entry) { mutableStateOf<String?>(null) }
+    var remoteCachedFile by remember(entry) { mutableStateOf<File?>(null) }
+    var bossAiState by remember(entry) { mutableStateOf<CallAnalysisUiState>(CallAnalysisUiState.Idle) }
 
     var hasAudioPermission by remember {
         mutableStateOf(CallRecordingScanner.hasAudioPermission(context))
@@ -843,8 +979,9 @@ private fun CallCustomerDetailSheet(
                 }
             }
 
-            // Call Recording Playback section (local device calls only — remote Boss calls do not carry audio files)
-            if (allowLocalRecordings) {
+            // Call Recording Playback section (supports BOTH Boss temp cloud recordings & local device recordings)
+            val hasRemoteTempAudio = entry.recordingStoragePath.isNotBlank() && onLoadRemoteRecording != null
+            if (allowLocalRecordings || hasRemoteTempAudio) {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
@@ -871,7 +1008,204 @@ private fun CallCustomerDetailSheet(
                         )
                     }
 
-                    if (!hasAudioPermission) {
+                    if (hasRemoteTempAudio) {
+                        val remoteKey = "remote:${entry.recordingStoragePath}"
+                        val isRemotePlaying = playingUri == remoteKey
+                        val sizeMb = if (entry.recordingSizeBytes > 0L) {
+                            String.format(java.util.Locale.US, "%.2f MB", entry.recordingSizeBytes / (1024.0 * 1024.0))
+                        } else ""
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("boss_temp_recording_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            if (remoteLoading) return@Surface
+                                            val existing = remoteCachedFile
+                                            if (existing != null && existing.exists()) {
+                                                togglePlayback(
+                                                    CallRecordingFile(
+                                                        uriString = remoteKey,
+                                                        filePath = existing.absolutePath,
+                                                        displayName = entry.recordingName.ifBlank { "Boss Call Audio" },
+                                                        dateAddedMillis = entry.recordingTimestampMillis.takeIf { it > 0L } ?: entry.timestampMillis
+                                                    )
+                                                )
+                                            } else {
+                                                remoteLoading = true
+                                                remoteError = null
+                                                scope.launch {
+                                                    val res = onLoadRemoteRecording?.invoke(entry)
+                                                        ?: Result.failure(IllegalStateException("Audio playback unavailable."))
+                                                    remoteLoading = false
+                                                    res.onSuccess { file ->
+                                                        remoteCachedFile = file
+                                                        togglePlayback(
+                                                            CallRecordingFile(
+                                                                uriString = remoteKey,
+                                                                filePath = file.absolutePath,
+                                                                displayName = entry.recordingName.ifBlank { "Boss Call Audio" },
+                                                                dateAddedMillis = entry.recordingTimestampMillis.takeIf { it > 0L } ?: entry.timestampMillis
+                                                            )
+                                                        )
+                                                    }.onFailure { err ->
+                                                        remoteError = err.message ?: "Unable to load audio recording."
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = MaroonPrimary,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("boss_temp_recording_play_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (remoteLoading) {
+                                                CircularProgressIndicator(
+                                                    color = GoldBright,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = if (isRemotePlaying && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = if (isRemotePlaying && isPlaying) "Pause Boss recording" else "Play Boss recording",
+                                                    tint = GoldBright
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.recordingName.ifBlank { "Boss Temp Voice Recording" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = listOf("Temp Cloud Audio", "Listen before saving", sizeMb)
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" • "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaroonPrimary
+                                        )
+                                    }
+                                }
+                                if (isRemotePlaying && totalDurationMs > 0) {
+                                    LinearProgressIndicator(
+                                        progress = { (positionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(
+                                        text = "${FormatUtils.formatDurationSeconds(positionMs / 1000L)} / ${FormatUtils.formatDurationSeconds(totalDurationMs / 1000L)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                remoteError?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusRed
+                                    )
+                                }
+                                fun runBossAiAnalysis() {
+                                    bossAiState = CallAnalysisUiState.Analyzing
+                                    scope.launch {
+                                        val fileRes = remoteCachedFile?.takeIf { it.exists() }?.let { Result.success(it) }
+                                            ?: onLoadRemoteRecording?.invoke(entry)?.onSuccess { remoteCachedFile = it }
+                                            ?: Result.failure(IllegalStateException("Audio playback unavailable."))
+                                        fileRes.fold(
+                                            onSuccess = { file ->
+                                                val hint = listOf(
+                                                    "Boss Call Recording",
+                                                    entry.name.takeIf { it.isNotBlank() }?.let { "Customer: $it" },
+                                                    entry.phone.takeIf { it.isNotBlank() }?.let { "Phone: $it" },
+                                                    entry.direction.takeIf { it.isNotBlank() }?.let { "Direction: $it" },
+                                                    entry.durationText.takeIf { it.isNotBlank() }?.let { "Duration: $it" }
+                                                ).filterNotNull().joinToString(", ")
+                                                bossAiState = runCatching {
+                                                    CallRecordingAnalyzer.analyzeAudioFile(
+                                                        file = file,
+                                                        mimeType = entry.recordingMimeType,
+                                                        contextHint = hint
+                                                    )
+                                                }.fold(
+                                                    onSuccess = { CallAnalysisUiState.Success(it) },
+                                                    onFailure = {
+                                                        CallAnalysisUiState.Error(
+                                                            CallRecordingAnalyzer.toUserFriendlyErrorMessage(it)
+                                                        )
+                                                    }
+                                                )
+                                            },
+                                            onFailure = { err ->
+                                                bossAiState = CallAnalysisUiState.Error(
+                                                    err.message ?: "Unable to load audio for AI analysis."
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { runBossAiAnalysis() },
+                                    enabled = bossAiState !is CallAnalysisUiState.Analyzing,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("boss_recording_ai_analyze_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = GoldAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (bossAiState is CallAnalysisUiState.Success) {
+                                            "Re-analyze with AI"
+                                        } else {
+                                            "AI Analyze Call"
+                                        }
+                                    )
+                                }
+                                AiCallAnalysisCard(
+                                    state = bossAiState,
+                                    onRetry = { runBossAiAnalysis() }
+                                )
+                                Button(
+                                    onClick = onOpenCallForm,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("boss_recording_save_to_crm_button")
+                                ) {
+                                    Text("Open Call Form to Save")
+                                }
+                            }
+                        }
+                    }
+
+                    if (!allowLocalRecordings) {
+                        // Remote Boss call view: no local device scan
+                    } else if (!hasAudioPermission) {
                         Text(
                             text = "Allow audio storage access to scan local call recording folders and play recordings right here.",
                             style = MaterialTheme.typography.bodySmall,

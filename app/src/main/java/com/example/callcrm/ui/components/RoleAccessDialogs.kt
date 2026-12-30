@@ -176,8 +176,8 @@ fun RoleSwitcherAndAdminLoginDialog(
                         val assignedCount = accessControl.companiesForRole(role).size
                         Surface(
                             onClick = {
-                                if (role == CrmUserRole.ADMIN) {
-                                    if (authSession.isAdmin) {
+                                if (role.isAdminOrAbove) {
+                                    if (authSession.isAdmin && authSession.effectiveRole == role) {
                                         onDismiss()
                                     } else {
                                         errorMsg = null
@@ -214,7 +214,8 @@ fun RoleSwitcherAndAdminLoginDialog(
                                     )
                                     Text(
                                         text = when (role) {
-                                            CrmUserRole.ADMIN -> "Full access • Companies, Accounts & Passwords"
+                                            CrmUserRole.SUPER_ADMIN -> "Owner • Full access including Save Paths & Server"
+                                            CrmUserRole.ADMIN -> "Full access • Companies, Accounts (Paths locked)"
                                             else -> "$assignedCount assigned companies • Summary & records"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
@@ -227,7 +228,7 @@ fun RoleSwitcherAndAdminLoginDialog(
                                         contentDescription = "Selected",
                                         tint = StatusGreen
                                     )
-                                } else if (role == CrmUserRole.ADMIN) {
+                                } else if (role.isAdminOrAbove) {
                                     Icon(
                                         imageVector = Icons.Rounded.Lock,
                                         contentDescription = "Password protected",

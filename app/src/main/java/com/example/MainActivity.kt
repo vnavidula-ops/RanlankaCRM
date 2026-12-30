@@ -60,6 +60,7 @@ import com.example.callcrm.ai.configureAppCheck
 import com.example.callcrm.call.CallCaptureBus
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.model.CapturedCall
+import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.notifications.NotificationHelper
 import com.example.callcrm.service.CallMonitorService
 import com.example.callcrm.ui.CallCrmViewModel
@@ -163,6 +164,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val showSettings by viewModel.showSettings.collectAsStateWithLifecycle()
     val recentCalls by viewModel.recentCalls.collectAsStateWithLifecycle()
     val bossCalls by viewModel.bossCallsForAdmin.collectAsStateWithLifecycle()
+    val todayTeamRecordings by viewModel.todayTeamRecordings.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val pendingCapturedCall by viewModel.pendingCapturedCall.collectAsStateWithLifecycle()
     val requestedTab by viewModel.requestedTab.collectAsStateWithLifecycle()
@@ -299,8 +301,21 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 bossLastSyncedAt = sharedState.bossCallLogs.lastSyncedAt,
                 onAddMemberNumber = { name, phone -> viewModel.addMemberNumber(name, phone) },
                 onRemoveMemberNumber = { phone -> viewModel.removeMemberNumber(phone) },
-                onSaveConnection = { projectId, apiKey ->
-                    viewModel.updateConnectionSettings(projectId, apiKey)
+                onSaveConnection = { projectId, apiKey, collection, stateDoc, listCollection, customEnabled, customUrl, customToken, cb ->
+                    viewModel.updateConnectionSettings(
+                        projectId = projectId,
+                        apiKey = apiKey,
+                        firestoreCollection = collection,
+                        firestoreStateDoc = stateDoc,
+                        firestoreListCollection = listCollection,
+                        customServerEnabled = customEnabled,
+                        customServerUrl = customUrl,
+                        customServerToken = customToken,
+                        onResult = cb
+                    )
+                },
+                onTestCustomServer = { url, token, cb ->
+                    viewModel.testCustomServerConnection(url, token, cb)
                 },
                 onToggleAutoSync = { viewModel.setAutoSync(it) },
                 onToggleReminders = { viewModel.setRemindersEnabled(it) },
@@ -583,8 +598,29 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                                 permissionLauncher.launch(requiredRuntimePermissions())
                             },
                             isAdmin = authSession.isAdmin,
+                            isBoss = authSession.effectiveRole == CrmUserRole.BOSS,
                             bossCalls = bossCalls,
-                            bossCallMeta = sharedState.bossCallLogs
+                            bossCallMeta = sharedState.bossCallLogs,
+                            onLoadRemoteRecording = { entry ->
+                                viewModel.loadRemoteTempRecordingFile(
+                                    storageBucket = entry.recordingStorageBucket,
+                                    storagePath = entry.recordingStoragePath,
+                                    mimeType = entry.recordingMimeType,
+                                    fileKey = "boss_${entry.id}_${entry.timestampMillis}"
+                                )
+                            },
+                            todayTeamRecordings = todayTeamRecordings,
+                            onRefreshTodayTeamAudio = { cb ->
+                                viewModel.refreshTodayTeamAudio(cb)
+                            },
+                            onLoadTodayTeamAudioFile = { item ->
+                                viewModel.loadRemoteTempRecordingFile(
+                                    storageBucket = item.storageBucket,
+                                    storagePath = item.storagePath,
+                                    mimeType = item.mimeType,
+                                    fileKey = "today_${item.id.ifBlank { item.storagePath.hashCode().toString() }}"
+                                )
+                            }
                         )
                         MainTab.SUMMARY -> SummaryScreen(
                             records = sharedState.records,
@@ -617,6 +653,14 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
             customFieldsConfig = sharedState.customFieldsConfig,
             leadSources = settings.leadSources,
             recordingsFolderUri = settings.recordingsFolderUri,
+            onLoadRemoteRecording = { call ->
+                viewModel.loadRemoteTempRecordingFile(
+                    storageBucket = call.recordingStorageBucket,
+                    storagePath = call.recordingStoragePath,
+                    mimeType = call.recordingMimeType,
+                    fileKey = "boss_${call.callLogId}"
+                )
+            },
             onDismissUnlabelled = {
                 viewModel.saveUnlabelledCall(activeCall)
                 viewModel.dismissQuickCapture()

@@ -321,6 +321,11 @@ fun CallRecordingsSafCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (folderUri.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else StatusGreen
             )
+            Text(
+                text = "When saving a call with attached audio, a temporary copy (max 10 MB, auto-cleaned after 7 days / 40 MB) is cached on device and uploaded to Web CRM Storage when signed in.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Button(
                 onClick = {
                     if (!noticeAccepted) {

@@ -64,32 +64,35 @@ object CallEndHandler {
             if (fallbackNumber.isNotBlank()) {
                 CallerIdTracker.recordActivePhone(fallbackNumber)
             }
+            val effectivePhone = fallbackNumber.trim()
+                .ifBlank { CallerIdTracker.getRecentActivePhone(maxAgeMillis = 60_000L) }
             CallerIdNotificationListener.refreshFromActiveNotifications()
             if (appForOverlay != null) {
                 val cfg = appForOverlay.repository.preferences.getSettings()
                 if (cfg.overlayPopupEnabled && IncomingCallOverlayManager.canDrawOverlays(context)) {
                     val records = appForOverlay.repository.sharedState.value.records
-                    val profile = if (fallbackNumber.isNotBlank()) {
-                        CustomerIntelligence.findProfileByPhone(fallbackNumber, records)
+                    val profile = if (effectivePhone.isNotBlank()) {
+                        CustomerIntelligence.findProfileByPhone(effectivePhone, records)
                     } else null
-                    val contactName = if (fallbackNumber.isNotBlank()) {
+                    val contactName = if (effectivePhone.isNotBlank()) {
                         FormatUtils.capitalizeWordsStart(
-                            DeviceCallLogReader.lookupContactName(context, fallbackNumber)
+                            DeviceCallLogReader.lookupContactName(context, effectivePhone)
                         )
                     } else ""
                     val displayName = profile?.primaryName.orEmpty().ifBlank { contactName }
                     if (newState == TelephonyManager.CALL_STATE_RINGING) {
                         IncomingCallOverlayManager.showRingingCard(
                             context = context.applicationContext,
-                            phone = fallbackNumber,
+                            phone = effectivePhone,
                             displayName = displayName,
                             profile = profile
                         )
                     } else {
                         IncomingCallOverlayManager.showLiveCallBar(
                             context = context.applicationContext,
-                            phone = fallbackNumber,
-                            displayName = displayName
+                            phone = effectivePhone,
+                            displayName = displayName,
+                            profile = profile
                         )
                     }
                 }

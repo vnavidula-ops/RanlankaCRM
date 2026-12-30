@@ -125,6 +125,7 @@ fun QuickCallEntryBottomSheet(
     customFieldsConfig: List<CustomFieldConfig>,
     leadSources: List<LeadSourceItem> = DefaultLeadSources.defaultItems,
     recordingsFolderUri: String = "",
+    onLoadRemoteRecording: (suspend (CapturedCall) -> Result<File>)? = null,
     onDismissUnlabelled: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (
@@ -199,6 +200,7 @@ fun QuickCallEntryBottomSheet(
     }
     var recordings by remember(capturedCall) { mutableStateOf<List<CallRecordingFile>>(emptyList()) }
     var scanningRecordings by remember(capturedCall) { mutableStateOf(false) }
+    var remoteAudioError by remember(capturedCall) { mutableStateOf<String?>(null) }
     var playerExpanded by remember { mutableStateOf(true) }
     var selectedRecIndex by remember(capturedCall) { mutableIntStateOf(0) }
 
@@ -233,6 +235,26 @@ fun QuickCallEntryBottomSheet(
     }
 
     LaunchedEffect(capturedCall, hasAudioPermission, allRecentCalls, records, recordingsFolderUri) {
+        if (capturedCall.recordingStoragePath.isNotBlank() && onLoadRemoteRecording != null) {
+            scanningRecordings = true
+            remoteAudioError = null
+            val res = onLoadRemoteRecording.invoke(capturedCall)
+            res.onSuccess { file ->
+                val remoteRec = CallRecordingFile(
+                    uriString = "remote:${capturedCall.recordingStoragePath}",
+                    filePath = file.absolutePath,
+                    displayName = capturedCall.recordingName.ifBlank { "Boss Call Recording" },
+                    dateAddedMillis = System.currentTimeMillis(),
+                    durationMillis = 0L
+                )
+                recordings = listOf(remoteRec)
+                selectedRecIndex = 0
+            }.onFailure { err ->
+                remoteAudioError = err.message ?: "Unable to load temporary Boss recording."
+            }
+            scanningRecordings = false
+            return@LaunchedEffect
+        }
         if (hasAudioPermission || recordingsFolderUri.isNotBlank()) {
             scanningRecordings = true
             recordings = withContext(Dispatchers.IO) {
@@ -455,7 +477,20 @@ fun QuickCallEntryBottomSheet(
                         }
                     }
 
-                    if (!hasAudioPermission) {
+                    if (capturedCall.recordingStoragePath.isNotBlank() && scanningRecordings) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "Loading temporary Boss recording...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (capturedCall.recordingStoragePath.isNotBlank() && recordings.isEmpty() && !remoteAudioError.isNullOrBlank()) {
+                        Text(
+                            text = remoteAudioError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusRed
+                        )
+                    } else if (!hasAudioPermission && capturedCall.recordingStoragePath.isBlank()) {
                         OutlinedButton(
                             onClick = { audioPermLauncher.launch(CallRecordingScanner.requiredAudioPermission()) },
                             shape = RoundedCornerShape(10.dp),
@@ -539,7 +574,7 @@ fun QuickCallEntryBottomSheet(
                                     )
                                 } else {
                                     Text(
-                                        text = "Tap Play to listen while filling the form",
+                                        text = "Tap Play to listen • Temporarily cached & synced to Web CRM on Save",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -978,11 +1013,26 @@ fun QuickCallEntryBottomSheet(
                         if (phoneKey.length >= 9) {
                             finalCustomValues[CustomerMetaKeys.CUSTOMER_KEY] = phoneKey
                         }
-                        recordings.getOrNull(selectedRecIndex)?.let { rec ->
-                            finalCustomValues[CustomerMetaKeys.RECORDING_URI] = rec.uriString
-                            finalCustomValues[CustomerMetaKeys.RECORDING_NAME] = rec.displayName
-                            if (rec.durationMillis > 0L) {
-                                finalCustomValues[CustomerMetaKeys.RECORDING_DURATION_MS] = rec.durationMillis.toString()
+                        if (capturedCall.recordingStoragePath.isNotBlank()) {
+                            finalCustomValues[CustomerMetaKeys.RECORDING_STORAGE_BUCKET] = capturedCall.recordingStorageBucket
+                            finalCustomValues[CustomerMetaKeys.RECORDING_STORAGE_PATH] = capturedCall.recordingStoragePath
+                            finalCustomValues[CustomerMetaKeys.RECORDING_UPLOADED_REMOTE] = "true"
+                            if (capturedCall.recordingName.isNotBlank()) {
+                                finalCustomValues[CustomerMetaKeys.RECORDING_NAME] = capturedCall.recordingName
+                            }
+                            if (capturedCall.recordingMimeType.isNotBlank()) {
+                                finalCustomValues[CustomerMetaKeys.RECORDING_MIME_TYPE] = capturedCall.recordingMimeType
+                            }
+                            if (capturedCall.recordingSizeBytes > 0L) {
+                                finalCustomValues[CustomerMetaKeys.RECORDING_SIZE_BYTES] = capturedCall.recordingSizeBytes.toString()
+                            }
+                        } else {
+                            recordings.getOrNull(selectedRecIndex)?.let { rec ->
+                                finalCustomValues[CustomerMetaKeys.RECORDING_URI] = rec.uriString
+                                finalCustomValues[CustomerMetaKeys.RECORDING_NAME] = rec.displayName
+                                if (rec.durationMillis > 0L) {
+                                    finalCustomValues[CustomerMetaKeys.RECORDING_DURATION_MS] = rec.durationMillis.toString()
+                                }
                             }
                         }
                         onSave(

@@ -98,6 +98,7 @@ import com.example.callcrm.model.ReminderSlot
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.ui.components.AdminCompanyAndRoleConfigCard
+import com.example.callcrm.ui.components.AdminDataDestinationCard
 import com.example.callcrm.ui.components.AdminDeleteRecordsCard
 import com.example.callcrm.ui.components.AdminPasswordManagementCard
 import com.example.callcrm.ui.components.AdminTeamAccountsCard
@@ -172,7 +173,22 @@ fun SettingsScreen(
     bossLastSyncedAt: String = "",
     onAddMemberNumber: (name: String, phone: String) -> Unit,
     onRemoveMemberNumber: (phone: String) -> Unit,
-    onSaveConnection: (String, String) -> Unit,
+    onSaveConnection: (
+        projectId: String,
+        apiKey: String,
+        firestoreCollection: String,
+        firestoreStateDoc: String,
+        firestoreListCollection: String,
+        customServerEnabled: Boolean,
+        customServerUrl: String,
+        customServerToken: String,
+        onResult: (Result<Unit>) -> Unit
+    ) -> Unit,
+    onTestCustomServer: (
+        endpointUrl: String,
+        bearerToken: String,
+        onResult: (Result<String>) -> Unit
+    ) -> Unit = { _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleReminders: (Boolean) -> Unit,
     onSetMorningTime: (Int, Int) -> Unit,
@@ -205,10 +221,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isAdmin = authSession.isAdmin
+    val isSuperAdmin = authSession.isSuperAdmin
     val activeRole = authSession.effectiveRole
     var showRoleDialog by remember { mutableStateOf(false) }
-    var projectId by remember(settings.projectId) { mutableStateOf(settings.projectId) }
-    var apiKey by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
     var githubRepo by remember(settings.githubRepo) { mutableStateOf(settings.githubRepo) }
     var showTimePicker by remember { mutableStateOf(false) }
 
@@ -377,16 +392,19 @@ fun SettingsScreen(
             if (isAdmin) {
                 AdminTeamAccountsCard(
                     accessControl = accessControl,
+                    isSuperAdmin = isSuperAdmin,
                     onCreateAccount = onCreateTeamAccount,
                     onUpdateAccount = onUpdateTeamAccount,
                     onDeleteAccount = onDeleteTeamAccount,
                     onSendPasswordReset = onSendPasswordReset
                 )
 
-                AdminPasswordManagementCard(
-                    accessControl = accessControl,
-                    onChangePassword = onChangeAdminPassword
-                )
+                if (isSuperAdmin) {
+                    AdminPasswordManagementCard(
+                        accessControl = accessControl,
+                        onChangePassword = onChangeAdminPassword
+                    )
+                }
 
                 AdminCompanyAndRoleConfigCard(
                     accessControl = accessControl,
@@ -581,38 +599,13 @@ fun SettingsScreen(
                 }
             }
 
-            if (isAdmin) {
-                // Firebase REST Connection (Admin Only)
-                SettingsCard(title = "🔗 Web CRM Connection") {
-                    OutlinedTextField(
-                        value = projectId,
-                        onValueChange = { projectId = it },
-                        label = { Text("Firebase Project ID") },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        label = { Text("Firebase Web API Key") },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = { onSaveConnection(projectId, apiKey) },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("save_connection_button")
-                    ) {
-                        Text("Save & Test Sync")
-                    }
-                }
-            }
+            // Data Destination & External Server (Super Admin ONLY editable; locked for Admin & all other roles)
+            AdminDataDestinationCard(
+                settings = settings,
+                isSuperAdmin = isSuperAdmin,
+                onSaveDestination = onSaveConnection,
+                onTestCustomServer = onTestCustomServer
+            )
 
             // Sync & Call Monitor
             SettingsCard(title = "🔄 Sync & Call Capture") {
