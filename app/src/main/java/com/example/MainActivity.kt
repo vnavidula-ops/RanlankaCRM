@@ -238,19 +238,19 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         return
     }
 
-    if (!settings.batteryPromptShown) {
-        BatteryOptimizationPromptDialog(
-            onDismiss = { viewModel.markBatteryPromptShown() }
-        )
-    }
-
-    if (sharedState.accessControl.accounts.isNotEmpty() && !authSession.isSignedIn) {
+    if (!authSession.isSignedIn) {
         com.example.callcrm.ui.components.AccountSignInScreen(
             accessControl = sharedState.accessControl,
             onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
             onSendPasswordReset = { email, cb -> viewModel.sendAccountPasswordReset(email, cb) }
         )
         return
+    }
+
+    if (!settings.batteryPromptShown) {
+        BatteryOptimizationPromptDialog(
+            onDismiss = { viewModel.markBatteryPromptShown() }
+        )
     }
 
     val roleFilteredRecords = remember(sharedState.records, authSession, sharedState.accessControl) {

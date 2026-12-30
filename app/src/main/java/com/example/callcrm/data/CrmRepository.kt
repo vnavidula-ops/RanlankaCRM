@@ -546,23 +546,32 @@ class CrmRepository(private val context: Context) {
             }
 
             // If local cache missed this Firebase-verified email (fresh install / stale cache), fetch latest accessControl once.
-            if (resolvedEmail != latestAdminEmail && matchedAccount == null && checkCurrentlyOnline()) {
-                runCatching {
-                    val freshRaw = restClient.fetchSharedStateRaw(
-                        projectId = settings.projectId,
-                        apiKey = settings.apiKey,
-                        idToken = tokens.idToken,
-                        collectionPath = settings.firestoreCollection,
-                        stateDocId = settings.firestoreStateDoc
-                    )
-                    if (freshRaw.isNotBlank()) {
-                        preferences.saveCachedDocumentJson(freshRaw)
-                        val freshDoc = FirestoreRestCodec.parseDocumentResponse(freshRaw)
-                        latestAccess = freshDoc.accessControl
-                        latestAdminEmail = latestAccess.adminEmail.trim().lowercase()
-                            .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL.lowercase() }
-                        matchedAccount = latestAccess.findAccountByEmail(resolvedEmail)
-                            ?: latestAccess.accounts.firstOrNull { tokens.localId.isNotBlank() && it.uid == tokens.localId }
+            var refreshErrorMsg: String? = null
+            if (resolvedEmail != latestAdminEmail && matchedAccount == null) {
+                if (!checkCurrentlyOnline()) {
+                    refreshErrorMsg = "Internet connection required on first sign-in to verify your account."
+                } else {
+                    val fetchRes = runCatching {
+                        val freshRaw = restClient.fetchSharedStateRaw(
+                            projectId = settings.projectId,
+                            apiKey = settings.apiKey,
+                            idToken = tokens.idToken,
+                            collectionPath = settings.firestoreCollection,
+                            stateDocId = settings.firestoreStateDoc
+                        )
+                        if (freshRaw.isNotBlank()) {
+                            preferences.saveCachedDocumentJson(freshRaw)
+                            val freshDoc = FirestoreRestCodec.parseDocumentResponse(freshRaw)
+                            latestAccess = freshDoc.accessControl
+                            latestAdminEmail = latestAccess.adminEmail.trim().lowercase()
+                                .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL.lowercase() }
+                            matchedAccount = latestAccess.findAccountByEmail(resolvedEmail)
+                                ?: latestAccess.accounts.firstOrNull { tokens.localId.isNotBlank() && it.uid == tokens.localId }
+                        }
+                    }
+                    if (fetchRes.isFailure) {
+                        refreshErrorMsg = fetchRes.exceptionOrNull()?.message
+                            ?: "Could not load CRM account list from Firebase."
                     }
                 }
             }
@@ -588,6 +597,11 @@ class CrmRepository(private val context: Context) {
             }
 
             if (matchedAccount == null) {
+                if (!refreshErrorMsg.isNullOrBlank()) {
+                    return@withContext Result.failure(
+                        IOException("Signed in to Firebase, but could not verify account list: $refreshErrorMsg")
+                    )
+                }
                 return@withContext Result.failure(
                     SecurityException("This account is not registered in Ran Lanka CRM. Ask Super Admin or Admin to add your email ($resolvedEmail).")
                 )

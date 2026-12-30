@@ -374,9 +374,8 @@ fun SettingsScreen(
                             .testTag("settings_switch_role_button")
                     ) {
                         Text(
-                            if (accessControl.accounts.isNotEmpty()) "Switch Account"
-                            else if (isAdmin) "Switch Role"
-                            else "🔐 Role / Admin Sign In",
+                            if (authSession.isSignedIn) "Switch Account"
+                            else "🔐 Sign In with Email",
                             fontWeight = FontWeight.Bold
                         )
                     }

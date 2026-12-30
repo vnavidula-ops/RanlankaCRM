@@ -1487,6 +1487,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             val res = repository.signInWithAccount(email, password)
             res.onSuccess { role ->
                 _snackbarEvents.tryEmit("Signed in as ${role.displayName}")
+                viewModelScope.launch { repository.syncNow() }
             }
             onResult(res)
         }

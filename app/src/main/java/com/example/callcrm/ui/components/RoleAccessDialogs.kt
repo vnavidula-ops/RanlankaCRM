@@ -80,13 +80,8 @@ fun RoleSwitcherAndAdminLoginDialog(
     },
     onSignOut: () -> Unit = {}
 ) {
-    val hasTeamAccounts = accessControl.accounts.isNotEmpty()
-    var showPasswordPrompt by remember(hasTeamAccounts) { mutableStateOf(hasTeamAccounts) }
-    var emailInput by remember(accessControl.adminEmail, hasTeamAccounts) {
-        mutableStateOf(
-            if (hasTeamAccounts) authSession.displayEmail
-            else accessControl.adminEmail.ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL }
-        )
+    var emailInput by remember(authSession.displayEmail) {
+        mutableStateOf(authSession.displayEmail)
     }
     var passwordInput by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -102,11 +97,7 @@ fun RoleSwitcherAndAdminLoginDialog(
             ) {
                 Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = GoldAccent)
                 Text(
-                    text = if (showPasswordPrompt) {
-                        if (hasTeamAccounts) "Account Sign In" else "Admin Sign In"
-                    } else {
-                        "Select CRM Role"
-                    },
+                    text = "Account Sign In",
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -164,197 +155,103 @@ fun RoleSwitcherAndAdminLoginDialog(
                     }
                 }
 
-                if (!showPasswordPrompt) {
-                    Text(
-                        text = "Active Role: ${authSession.effectiveRole.badgeEmoji} ${authSession.effectiveRole.displayName}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaroonPrimary
-                    )
-                    CrmUserRole.entries.forEach { role ->
-                        val isCurrent = authSession.effectiveRole == role
-                        val assignedCount = accessControl.companiesForRole(role).size
-                        Surface(
-                            onClick = {
-                                if (role.isAdminOrAbove) {
-                                    if (authSession.isAdmin && authSession.effectiveRole == role) {
-                                        onDismiss()
-                                    } else {
-                                        errorMsg = null
-                                        showPasswordPrompt = true
-                                    }
-                                } else {
-                                    onSelectNonAdminRole(role)
-                                    onDismiss()
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isCurrent) MaroonPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            border = BorderStroke(
-                                width = if (isCurrent) 1.5.dp else 1.dp,
-                                color = if (isCurrent) GoldAccent else MaterialTheme.colorScheme.outline
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .testTag("role_option_${role.name.lowercase()}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${role.badgeEmoji} ${role.displayName}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = when (role) {
-                                            CrmUserRole.SUPER_ADMIN -> "Owner • Full access including Save Paths & Server"
-                                            CrmUserRole.ADMIN -> "Full access • Companies, Accounts (Paths locked)"
-                                            else -> "$assignedCount assigned companies • Summary & records"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (isCurrent) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Selected",
-                                        tint = StatusGreen
-                                    )
-                                } else if (role.isAdminOrAbove) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Lock,
-                                        contentDescription = "Password protected",
-                                        tint = GoldAccent
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    if (hasTeamAccounts) {
+                Text(
+                    text = "Enter your assigned Super Admin, Admin, Boss, Manager, or Staff email and password. This phone remembers the signed-in account.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!accessControl.adminPasswordChanged) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = StatusAmber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.4f))
+                    ) {
                         Text(
-                            text = "Sign in with a different Admin, Boss, Manager, or Staff email and password. This phone remembers the signed-in account.",
+                            text = "Admin initial setup: ${accessControl.adminEmail.ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL }} with code 123.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = StatusAmber,
+                            modifier = Modifier.padding(10.dp)
                         )
-                    } else if (!accessControl.adminPasswordChanged) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = StatusAmber.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.4f))
-                        ) {
-                            Text(
-                                text = "Initial Admin setup: enter initial password 123 to unlock Admin, then change it in Settings -> Admin Password Management.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StatusAmber,
-                                modifier = Modifier.padding(10.dp)
+                    }
+                }
+                OutlinedTextField(
+                    value = emailInput,
+                    onValueChange = {
+                        emailInput = it
+                        errorMsg = null
+                    },
+                    label = { Text("Account Email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_login_email_input")
+                )
+                OutlinedTextField(
+                    value = passwordInput,
+                    onValueChange = {
+                        passwordInput = it
+                        errorMsg = null
+                    },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Toggle password visibility"
                             )
                         }
-                    }
-                    OutlinedTextField(
-                        value = emailInput,
-                        onValueChange = {
-                            emailInput = it
-                            errorMsg = null
-                        },
-                        label = { Text(if (hasTeamAccounts) "Account Email" else "Admin Email") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_login_email_input")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_login_password_input")
+                )
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(
+                        text = errorMsg.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusRed
                     )
-                    OutlinedTextField(
-                        value = passwordInput,
-                        onValueChange = {
-                            passwordInput = it
-                            errorMsg = null
-                        },
-                        label = { Text("Password") },
-                        singleLine = true,
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = "Toggle password visibility"
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_login_password_input")
-                    )
-                    if (!errorMsg.isNullOrBlank()) {
-                        Text(
-                            text = errorMsg.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StatusRed
-                        )
-                    }
                 }
             }
         },
         confirmButton = {
-            if (showPasswordPrompt) {
-                Button(
-                    enabled = !isSubmitting && emailInput.isNotBlank() && passwordInput.isNotEmpty(),
-                    onClick = {
-                        isSubmitting = true
-                        errorMsg = null
-                        if (hasTeamAccounts) {
-                            onSignInAccount(emailInput, passwordInput) { res ->
-                                isSubmitting = false
-                                if (res.isSuccess) {
-                                    onDismiss()
-                                } else {
-                                    errorMsg = res.exceptionOrNull()?.message ?: "Sign in failed"
-                                }
-                            }
+            Button(
+                enabled = !isSubmitting && emailInput.isNotBlank() && passwordInput.isNotEmpty(),
+                onClick = {
+                    val cleanEmail = emailInput.trim()
+                    isSubmitting = true
+                    errorMsg = null
+                    onSignInAccount(cleanEmail, passwordInput) { res ->
+                        isSubmitting = false
+                        if (res.isSuccess) {
+                            onDismiss()
                         } else {
-                            onSignInAdmin(emailInput, passwordInput) { res ->
-                                isSubmitting = false
-                                if (res.isSuccess) {
-                                    onDismiss()
-                                } else {
-                                    errorMsg = res.exceptionOrNull()?.message ?: "Sign in failed"
-                                }
-                            }
+                            errorMsg = res.exceptionOrNull()?.message ?: "Sign in failed"
                         }
-                    },
-                    modifier = Modifier.testTag("admin_login_submit_button")
-                ) {
-                    if (isSubmitting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                        Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (hasTeamAccounts) "Sign In" else "Unlock Admin")
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("admin_login_submit_button")
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(8.dp))
                 }
-            } else {
-                TextButton(onClick = onDismiss) {
-                    Text("Close")
-                }
+                Text("Sign In")
             }
         },
         dismissButton = {
-            if (showPasswordPrompt && !hasTeamAccounts) {
-                TextButton(onClick = { showPasswordPrompt = false }) {
-                    Text("Back")
-                }
-            } else if (showPasswordPrompt && hasTeamAccounts) {
-                TextButton(onClick = onDismiss) {
-                    Text("Close")
-                }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Close")
             }
         }
     )
