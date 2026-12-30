@@ -153,4 +153,54 @@ class SuperAdminRoleTest {
         // Invalid or malformed envelope returns null cleanly.
         assertEquals(null, com.example.callcrm.data.SuperAdminCredentialVault.decryptWithKey(key, "bad-format"))
     }
+
+    @Test
+    fun `legacy primary admin session auto-upgrades to super admin without affecting staff admins`() {
+        val access = CrmAccessControlConfig(
+            adminEmail = "vnavidula@gmail.com",
+            accounts = listOf(
+                CrmUserAccount(
+                    uid = "adm_staff",
+                    email = "admin1@ranlanka.com",
+                    displayName = "Staff Admin",
+                    role = CrmUserRole.ADMIN,
+                    active = true
+                )
+            )
+        )
+
+        // Legacy owner phone had ADMIN + adminVerified = true before SUPER_ADMIN existed.
+        val legacyOwner = AuthSessionState(
+            activeRole = CrmUserRole.ADMIN,
+            adminVerified = true,
+            isAccountSignedIn = true,
+            accountEmail = "VNAVIDULA@gmail.com",
+            adminEmail = "vnavidula@gmail.com"
+        )
+        assertTrue(com.example.callcrm.data.CrmRepository.shouldAutoUpgradePrimaryAdmin(legacyOwner, access))
+
+        // Unverified session claiming owner email must NOT auto-upgrade.
+        val unverifiedOwner = legacyOwner.copy(adminVerified = false)
+        assertFalse(com.example.callcrm.data.CrmRepository.shouldAutoUpgradePrimaryAdmin(unverifiedOwner, access))
+
+        // Staff Admin must NOT auto-upgrade even if adminEmail field was stale.
+        val staffAdmin = AuthSessionState(
+            activeRole = CrmUserRole.ADMIN,
+            adminVerified = true,
+            isAccountSignedIn = true,
+            accountEmail = "admin1@ranlanka.com",
+            adminEmail = "vnavidula@gmail.com"
+        )
+        assertFalse(com.example.callcrm.data.CrmRepository.shouldAutoUpgradePrimaryAdmin(staffAdmin, access))
+
+        // Legacy admin-only session with blank accountEmail falls back to adminEmail.
+        val legacyAdminOnly = AuthSessionState(
+            activeRole = CrmUserRole.ADMIN,
+            adminVerified = true,
+            isAccountSignedIn = true,
+            accountEmail = "",
+            adminEmail = "vnavidula@gmail.com"
+        )
+        assertTrue(com.example.callcrm.data.CrmRepository.shouldAutoUpgradePrimaryAdmin(legacyAdminOnly, access))
+    }
 }

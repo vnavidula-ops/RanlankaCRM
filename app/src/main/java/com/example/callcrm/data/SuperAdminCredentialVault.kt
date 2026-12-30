@@ -127,4 +127,14 @@ object SuperAdminCredentialVault {
         }
         return out
     }
+
+    fun clearAll(context: Context) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply()
+        }
+    }
 }

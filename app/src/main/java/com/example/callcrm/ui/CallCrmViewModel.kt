@@ -1543,6 +1543,18 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun clearAllTeamAccounts(
+        onResult: (Result<Int>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.clearAllTeamAccounts()
+            res.onSuccess { count ->
+                _snackbarEvents.tryEmit("Cleared $count team account(s). Ready to add fresh accounts.")
+            }
+            onResult(res)
+        }
+    }
+
     fun sendAccountPasswordReset(
         email: String,
         onResult: (Result<Unit>) -> Unit

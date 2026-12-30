@@ -158,6 +158,9 @@ fun SettingsScreen(
     onSendPasswordReset: (String, (Result<Unit>) -> Unit) -> Unit = { _, cb ->
         cb(Result.failure(IllegalStateException("Unavailable")))
     },
+    onClearAllTeamAccounts: ((Result<Int>) -> Unit) -> Unit = { cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
     onChangeAdminPassword: (email: String, currentPw: String, newPw: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, _, cb ->
         cb(Result.failure(IllegalStateException("Unavailable")))
     },
@@ -396,7 +399,8 @@ fun SettingsScreen(
                     onCreateAccount = onCreateTeamAccount,
                     onUpdateAccount = onUpdateTeamAccount,
                     onDeleteAccount = onDeleteTeamAccount,
-                    onSendPasswordReset = onSendPasswordReset
+                    onSendPasswordReset = onSendPasswordReset,
+                    onClearAllAccounts = onClearAllTeamAccounts
                 )
 
                 if (isSuperAdmin) {

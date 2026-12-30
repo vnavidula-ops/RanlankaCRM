@@ -247,7 +247,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     if (sharedState.accessControl.accounts.isNotEmpty() && !authSession.isSignedIn) {
         com.example.callcrm.ui.components.AccountSignInScreen(
             accessControl = sharedState.accessControl,
-            onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) }
+            onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
+            onSendPasswordReset = { email, cb -> viewModel.sendAccountPasswordReset(email, cb) }
         )
         return
     }
@@ -288,6 +289,7 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 onUpdateTeamAccount = { acc, cb -> viewModel.updateTeamAccount(acc, cb) },
                 onDeleteTeamAccount = { id, cb -> viewModel.removeTeamAccount(id, cb) },
                 onSendPasswordReset = { email, cb -> viewModel.sendAccountPasswordReset(email, cb) },
+                onClearAllTeamAccounts = { cb -> viewModel.clearAllTeamAccounts(cb) },
                 onChangeAdminPassword = { email, cur, next, cb ->
                     viewModel.changeAdminPassword(email, cur, next, cb)
                 },

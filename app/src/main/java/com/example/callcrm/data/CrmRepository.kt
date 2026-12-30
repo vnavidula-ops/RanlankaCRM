@@ -536,7 +536,38 @@ class CrmRepository(private val context: Context) {
             val tokens = authRes.getOrElse { return@withContext Result.failure(it) }
             val resolvedEmail = tokens.email.trim().lowercase().ifBlank { cleanEmail }
 
-            if (resolvedEmail == configuredAdminEmail) {
+            var latestAccess = access
+            var latestAdminEmail = configuredAdminEmail
+            var matchedAccount = if (resolvedEmail == latestAdminEmail) {
+                null
+            } else {
+                latestAccess.findAccountByEmail(resolvedEmail)
+                    ?: latestAccess.accounts.firstOrNull { tokens.localId.isNotBlank() && it.uid == tokens.localId }
+            }
+
+            // If local cache missed this Firebase-verified email (fresh install / stale cache), fetch latest accessControl once.
+            if (resolvedEmail != latestAdminEmail && matchedAccount == null && checkCurrentlyOnline()) {
+                runCatching {
+                    val freshRaw = restClient.fetchSharedStateRaw(
+                        projectId = settings.projectId,
+                        apiKey = settings.apiKey,
+                        idToken = tokens.idToken,
+                        collectionPath = settings.firestoreCollection,
+                        stateDocId = settings.firestoreStateDoc
+                    )
+                    if (freshRaw.isNotBlank()) {
+                        preferences.saveCachedDocumentJson(freshRaw)
+                        val freshDoc = FirestoreRestCodec.parseDocumentResponse(freshRaw)
+                        latestAccess = freshDoc.accessControl
+                        latestAdminEmail = latestAccess.adminEmail.trim().lowercase()
+                            .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL.lowercase() }
+                        matchedAccount = latestAccess.findAccountByEmail(resolvedEmail)
+                            ?: latestAccess.accounts.firstOrNull { tokens.localId.isNotBlank() && it.uid == tokens.localId }
+                    }
+                }
+            }
+
+            if (resolvedEmail == latestAdminEmail) {
                 preferences.updateAuthSession {
                     it.copy(
                         activeRole = CrmUserRole.SUPER_ADMIN,
@@ -556,12 +587,9 @@ class CrmRepository(private val context: Context) {
                 return@withContext Result.success(CrmUserRole.SUPER_ADMIN)
             }
 
-            val matchedAccount = access.findAccountByEmail(resolvedEmail)
-                ?: access.accounts.firstOrNull { tokens.localId.isNotBlank() && it.uid == tokens.localId }
-
             if (matchedAccount == null) {
                 return@withContext Result.failure(
-                    SecurityException("This account is not registered in Ran Lanka CRM. Ask Admin to add your email.")
+                    SecurityException("This account is not registered in Ran Lanka CRM. Ask Super Admin or Admin to add your email ($resolvedEmail).")
                 )
             }
             if (!matchedAccount.active) {
@@ -755,6 +783,27 @@ class CrmRepository(private val context: Context) {
         saveAccessControlConfig(access.copy(accounts = nextAccounts, configured = true))
     }
 
+    suspend fun clearAllTeamAccounts(): Result<Int> = withContext(scope.coroutineContext) {
+        val currentSession = authSessionFlow.first()
+        if (!currentSession.isSuperAdmin) {
+            return@withContext Result.failure(
+                SecurityException("Only Super Admin can clear all team accounts.")
+            )
+        }
+        val access = sharedState.value.accessControl
+        val removedCount = access.accounts.size
+        val saveRes = saveAccessControlConfig(
+            access.copy(accounts = emptyList(), configured = true)
+        )
+        if (saveRes.isFailure) {
+            return@withContext Result.failure(
+                saveRes.exceptionOrNull() ?: IOException("Could not clear accounts from Firestore.")
+            )
+        }
+        SuperAdminCredentialVault.clearAll(context)
+        Result.success(removedCount)
+    }
+
     suspend fun sendAccountPasswordReset(email: String): Result<Unit> = withContext(scope.coroutineContext) {
         val cleanEmail = email.trim().lowercase()
         if (cleanEmail.isBlank()) {
@@ -770,9 +819,20 @@ class CrmRepository(private val context: Context) {
     private suspend fun reconcileSignedInAccount(accessControl: CrmAccessControlConfig) {
         val session = authSessionFlow.first()
         if (!session.isAccountSignedIn) return
-        val adminEmail = accessControl.adminEmail.trim().lowercase()
-            .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL.lowercase() }
-        if (session.isSuperAdmin && session.accountEmail.equals(adminEmail, ignoreCase = true)) {
+        if (shouldAutoUpgradePrimaryAdmin(session, accessControl)) {
+            if (!session.isSuperAdmin) {
+                preferences.updateAuthSession { cur ->
+                    cur.copy(
+                        activeRole = CrmUserRole.SUPER_ADMIN,
+                        adminVerified = true,
+                        accountDisplayName = if (cur.accountDisplayName.isBlank() || cur.accountDisplayName == "Admin") {
+                            "Super Admin"
+                        } else {
+                            cur.accountDisplayName
+                        }
+                    )
+                }
+            }
             return
         }
         if (session.isSuperAdmin) return
@@ -1715,6 +1775,23 @@ class CrmRepository(private val context: Context) {
     }
 
     companion object {
+        /**
+         * Seamlessly upgrades legacy primary-owner sessions stored as ADMIN before
+         * SUPER_ADMIN was introduced, preventing unexpected auto-logout on sync.
+         * Staff ADMIN accounts whose email differs from the primary adminEmail remain ADMIN.
+         */
+        fun shouldAutoUpgradePrimaryAdmin(
+            session: AuthSessionState,
+            accessControl: CrmAccessControlConfig
+        ): Boolean {
+            if (!session.adminVerified) return false
+            val adminEmail = accessControl.adminEmail.trim().lowercase()
+                .ifBlank { CrmAccessControlConfig.DEFAULT_ADMIN_EMAIL.lowercase() }
+            val sessionEmail = session.accountEmail.trim().lowercase()
+                .ifBlank { session.adminEmail.trim().lowercase() }
+            return sessionEmail.isNotEmpty() && sessionEmail == adminEmail
+        }
+
         /**
          * Enriches remotely synced Boss call log entries against the latest shared CRM records
          * so Admin always sees live Saved / Not Saved / Regular Customer / New Customer badges.

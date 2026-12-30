@@ -34,6 +34,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -104,19 +105,26 @@ import com.example.callcrm.ui.theme.StatusRed
 @Composable
 fun AccountSignInScreen(
     accessControl: CrmAccessControlConfig,
-    onSignInAccount: (email: String, password: String, onResult: (Result<CrmUserRole>) -> Unit) -> Unit
+    onSignInAccount: (email: String, password: String, onResult: (Result<CrmUserRole>) -> Unit) -> Unit,
+    onSendPasswordReset: (email: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    }
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
+    var isSendingReset by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var resetFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     fun submit() {
-        if (isSubmitting || email.isBlank() || password.isEmpty()) return
+        val cleanEmail = email.trim()
+        if (isSubmitting || cleanEmail.isBlank() || password.isEmpty()) return
         isSubmitting = true
         errorMsg = null
-        onSignInAccount(email, password) { res ->
+        resetFeedback = null
+        onSignInAccount(cleanEmail, password) { res ->
             isSubmitting = false
             res.onFailure { err ->
                 errorMsg = err.message ?: "Sign in failed. Please check your email and password."
@@ -279,6 +287,22 @@ fun AccountSignInScreen(
                         }
                     }
 
+                    resetFeedback?.let { (ok, msg) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = (if (ok) StatusGreen else StatusRed).copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, (if (ok) StatusGreen else StatusRed).copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (ok) StatusGreen else StatusRed,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
                     Button(
                         enabled = !isSubmitting && email.isNotBlank() && password.isNotEmpty(),
                         onClick = { submit() },
@@ -298,6 +322,50 @@ fun AccountSignInScreen(
                             Spacer(Modifier.width(8.dp))
                         }
                         Text("Sign In", fontWeight = FontWeight.Bold)
+                    }
+
+                    TextButton(
+                        enabled = !isSendingReset && !isSubmitting,
+                        onClick = {
+                            val cleanEmail = email.trim()
+                            if (cleanEmail.isBlank() || !cleanEmail.contains('@')) {
+                                errorMsg = null
+                                resetFeedback = false to "Enter your account email above first, then tap Forgot Password."
+                                return@TextButton
+                            }
+                            isSendingReset = true
+                            errorMsg = null
+                            resetFeedback = null
+                            onSendPasswordReset(cleanEmail) { res ->
+                                isSendingReset = false
+                                resetFeedback = res.fold(
+                                    onSuccess = {
+                                        true to "Password reset email sent to $cleanEmail. Check your inbox (and spam folder)."
+                                    },
+                                    onFailure = { err ->
+                                        false to (err.message ?: "Could not send password reset email.")
+                                    }
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .heightIn(min = 48.dp)
+                            .testTag("signin_forgot_password_button")
+                    ) {
+                        if (isSendingReset) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaroonPrimary
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = "Forgot Password?",
+                            color = MaroonPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
 
                     Row(
@@ -338,7 +406,10 @@ fun AdminTeamAccountsCard(
     ) -> Unit,
     onUpdateAccount: (CrmUserAccount, (Result<Unit>) -> Unit) -> Unit,
     onDeleteAccount: (uidOrEmail: String, (Result<Unit>) -> Unit) -> Unit,
-    onSendPasswordReset: (email: String, (Result<Unit>) -> Unit) -> Unit
+    onSendPasswordReset: (email: String, (Result<Unit>) -> Unit) -> Unit,
+    onClearAllAccounts: ((Result<Int>) -> Unit) -> Unit = { cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    }
 ) {
     val context = LocalContext.current
     var displayName by remember { mutableStateOf("") }
@@ -349,6 +420,7 @@ fun AdminTeamAccountsCard(
     var useCustomCompanies by remember { mutableStateOf(false) }
     var customCompanies by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isCreating by remember { mutableStateOf(false) }
+    var isClearingAll by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var roleFilter by remember { mutableStateOf<CrmUserRole?>(null) }
     var searchQuery by remember { mutableStateOf("") }
@@ -356,6 +428,8 @@ fun AdminTeamAccountsCard(
     var editingAccount by remember { mutableStateOf<CrmUserAccount?>(null) }
     var deletingAccount by remember { mutableStateOf<CrmUserAccount?>(null) }
     var vaultEditAccount by remember { mutableStateOf<CrmUserAccount?>(null) }
+    var showClearAllDialog by remember { mutableStateOf(false) }
+    var clearConfirmText by remember { mutableStateOf("") }
 
     val vaultPasswords = remember { mutableStateMapOf<String, String>() }
     LaunchedEffect(isSuperAdmin, accessControl.accounts) {
@@ -751,6 +825,43 @@ fun AdminTeamAccountsCard(
                         onDelete = { deletingAccount = acc }
                     )
                 }
+                if (isSuperAdmin) {
+                    HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+                    OutlinedButton(
+                        enabled = !isClearingAll,
+                        onClick = {
+                            clearConfirmText = ""
+                            showClearAllDialog = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StatusRed.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusRed),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("clear_all_team_accounts_button")
+                    ) {
+                        if (isClearingAll) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = StatusRed
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = "Clear all team accounts",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = "Clear All Team Accounts (${accessControl.accounts.size})",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
     }
@@ -829,6 +940,85 @@ fun AdminTeamAccountsCard(
                         statusMessage = false to "Could not save encrypted password on this device."
                     }
                     vaultEditAccount = null
+                }
+            )
+        }
+        if (showClearAllDialog) {
+            val isConfirmed = clearConfirmText.trim().equals("CLEAR", ignoreCase = true)
+            AlertDialog(
+                onDismissRequest = {
+                    if (!isClearingAll) {
+                        showClearAllDialog = false
+                        clearConfirmText = ""
+                    }
+                },
+                title = {
+                    Text(
+                        text = "Clear All Team Accounts?",
+                        fontWeight = FontWeight.Bold,
+                        color = StatusRed
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "This removes all ${accessControl.accounts.size} Admin, Boss, Manager, and Staff accounts from the CRM list and clears the local password vault so you can add fresh accounts. All customer records, call logs, and company settings stay completely safe."
+                        )
+                        Text(
+                            text = "Your Super Admin account remains signed in. Type CLEAR below to confirm:",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlinedTextField(
+                            value = clearConfirmText,
+                            onValueChange = { clearConfirmText = it },
+                            singleLine = true,
+                            placeholder = { Text("CLEAR") },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("clear_all_accounts_confirm_input")
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = isConfirmed && !isClearingAll,
+                        colors = ButtonDefaults.buttonColors(containerColor = StatusRed),
+                        onClick = {
+                            isClearingAll = true
+                            onClearAllAccounts { res ->
+                                isClearingAll = false
+                                showClearAllDialog = false
+                                clearConfirmText = ""
+                                res.onSuccess { removedCount ->
+                                    vaultPasswords.clear()
+                                    roleFilter = null
+                                    searchQuery = ""
+                                    statusMessage = true to "✓ Cleared $removedCount team accounts. All CRM records are safe — you can now add fresh accounts."
+                                }.onFailure { err ->
+                                    statusMessage = false to (err.message ?: "Failed to clear team accounts.")
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("clear_all_accounts_confirm_button")
+                    ) {
+                        Text("Clear All", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isClearingAll,
+                        onClick = {
+                            showClearAllDialog = false
+                            clearConfirmText = ""
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Cancel")
+                    }
                 }
             )
         }
