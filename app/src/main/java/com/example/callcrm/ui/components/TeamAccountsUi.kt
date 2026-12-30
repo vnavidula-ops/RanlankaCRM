@@ -28,13 +28,20 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -56,7 +63,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,6 +75,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -75,13 +85,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.callcrm.data.SuperAdminCredentialVault
 import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmUserAccount
 import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.GoldBright
+import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.MaroonDark
 import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.StatusAmber
@@ -327,6 +340,7 @@ fun AdminTeamAccountsCard(
     onDeleteAccount: (uidOrEmail: String, (Result<Unit>) -> Unit) -> Unit,
     onSendPasswordReset: (email: String, (Result<Unit>) -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
     var displayName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -337,9 +351,31 @@ fun AdminTeamAccountsCard(
     var isCreating by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var roleFilter by remember { mutableStateOf<CrmUserRole?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
     var editingAccount by remember { mutableStateOf<CrmUserAccount?>(null) }
     var deletingAccount by remember { mutableStateOf<CrmUserAccount?>(null) }
+    var vaultEditAccount by remember { mutableStateOf<CrmUserAccount?>(null) }
+
+    val vaultPasswords = remember { mutableStateMapOf<String, String>() }
+    LaunchedEffect(isSuperAdmin, accessControl.accounts) {
+        vaultPasswords.clear()
+        if (isSuperAdmin && accessControl.accounts.isNotEmpty()) {
+            val loaded = SuperAdminCredentialVault.loadAllForEmails(
+                context = context,
+                emails = accessControl.accounts.map { it.email }
+            )
+            vaultPasswords.putAll(loaded)
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String, feedback: String) {
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            statusMessage = true to feedback
+        }
+    }
 
     val teamRoles = remember(isSuperAdmin) {
         if (isSuperAdmin) {
@@ -356,10 +392,16 @@ fun AdminTeamAccountsCard(
             CrmUserRole.STAFF to accessControl.accounts.count { it.role == CrmUserRole.STAFF }
         )
     }
-    val filteredAccounts = remember(accessControl.accounts, roleFilter) {
-        val list = if (roleFilter == null) accessControl.accounts
+    val filteredAccounts = remember(accessControl.accounts, roleFilter, searchQuery) {
+        val byRole = if (roleFilter == null) accessControl.accounts
         else accessControl.accounts.filter { it.role == roleFilter }
-        list.sortedWith(compareBy({ it.role.ordinal }, { it.displayName.lowercase() }))
+        val q = searchQuery.trim()
+        val bySearch = if (q.isEmpty()) byRole else byRole.filter {
+            it.displayName.contains(q, ignoreCase = true) ||
+                it.email.contains(q, ignoreCase = true) ||
+                it.role.displayName.contains(q, ignoreCase = true)
+        }
+        bySearch.sortedWith(compareBy({ it.role.ordinal }, { it.displayName.lowercase() }))
     }
 
     Card(
@@ -555,15 +597,23 @@ fun AdminTeamAccountsCard(
                     } else {
                         emptyList()
                     }
-                    onCreateAccount(displayName, email, password, selectedRole, assigned) { res ->
+                    val issuedPw = password
+                    onCreateAccount(displayName, email, issuedPw, selectedRole, assigned) { res ->
                         isCreating = false
                         res.onSuccess { created ->
+                            if (isSuperAdmin) {
+                                val saved = SuperAdminCredentialVault.saveIssuedPassword(context, created.email, issuedPw)
+                                if (saved) {
+                                    vaultPasswords[created.email.trim().lowercase()] = issuedPw
+                                }
+                            }
                             displayName = ""
                             email = ""
                             password = ""
                             useCustomCompanies = false
                             customCompanies = emptySet()
-                            statusMessage = true to "✓ Created ${created.role.displayName} account for ${created.displayName} (${created.email})."
+                            statusMessage = true to "✓ Created ${created.role.displayName} account for ${created.displayName} (${created.email})." +
+                                if (isSuperAdmin) " Password saved to local encrypted vault." else ""
                         }.onFailure { err ->
                             statusMessage = false to (err.message ?: "Failed to create account.")
                         }
@@ -589,11 +639,52 @@ fun AdminTeamAccountsCard(
             if (accessControl.accounts.isNotEmpty()) {
                 HorizontalDivider()
                 Text(
-                    text = "Registered Team Accounts (${filteredAccounts.size}/${accessControl.accounts.size})",
+                    text = if (isSuperAdmin) {
+                        "Registered Accounts & Credential Vault (${filteredAccounts.size}/${accessControl.accounts.size})"
+                    } else {
+                        "Registered Team Accounts (${filteredAccounts.size}/${accessControl.accounts.size})"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
+                if (isSuperAdmin) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = GoldAccent.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = MaroonPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Passwords are encrypted ONLY on this Super Admin phone (never stored in the cloud). Older accounts created before this update show 'Not saved locally' until you record or reset them.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
                 if (accessControl.accounts.size > 4) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search name, email or role...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("team_accounts_search_input")
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -617,9 +708,29 @@ fun AdminTeamAccountsCard(
                 }
                 filteredAccounts.forEach { acc ->
                     val canManage = isSuperAdmin || !acc.role.isAdminOrAbove
+                    val savedPw = if (isSuperAdmin) vaultPasswords[acc.email.trim().lowercase()] else null
                     TeamAccountRow(
                         account = acc,
                         canManage = canManage,
+                        showCredentialVault = isSuperAdmin,
+                        savedPassword = savedPw,
+                        onCopyEmail = {
+                            copyToClipboard("CRM Email", acc.email, "Copied email: ${acc.email}")
+                        },
+                        onCopyPassword = { pw ->
+                            copyToClipboard("CRM Password", pw, "Copied password for ${acc.displayName}.")
+                        },
+                        onCopyCredentials = {
+                            val summary = buildString {
+                                appendLine("Ran Lanka CRM Account")
+                                appendLine("Name: ${acc.displayName}")
+                                appendLine("Role: ${acc.role.displayName}")
+                                appendLine("Email: ${acc.email}")
+                                if (!savedPw.isNullOrEmpty()) appendLine("Password: $savedPw")
+                            }.trim()
+                            copyToClipboard("CRM Credentials", summary, "Copied login details for ${acc.displayName}.")
+                        },
+                        onSaveVaultPassword = { vaultEditAccount = acc },
                         onToggleActive = { isActive ->
                             onUpdateAccount(acc.copy(active = isActive)) { res ->
                                 statusMessage = res.fold(
@@ -677,6 +788,12 @@ fun AdminTeamAccountsCard(
                         val target = account.uid.ifBlank { account.email }
                         onDeleteAccount(target) { res ->
                             deletingAccount = null
+                            res.onSuccess {
+                                if (isSuperAdmin) {
+                                    SuperAdminCredentialVault.removeIssuedPassword(context, account.email)
+                                    vaultPasswords.remove(account.email.trim().lowercase())
+                                }
+                            }
                             statusMessage = res.fold(
                                 onSuccess = { true to "Removed ${account.displayName}." },
                                 onFailure = { false to (it.message ?: "Remove failed.") }
@@ -692,17 +809,50 @@ fun AdminTeamAccountsCard(
             }
         )
     }
+
+    if (isSuperAdmin) {
+        vaultEditAccount?.let { account ->
+            SaveVaultPasswordDialog(
+                account = account,
+                initialPassword = vaultPasswords[account.email.trim().lowercase()].orEmpty(),
+                onDismiss = { vaultEditAccount = null },
+                onSave = { newNotePw ->
+                    val cleanEmail = account.email.trim().lowercase()
+                    if (newNotePw.isEmpty()) {
+                        SuperAdminCredentialVault.removeIssuedPassword(context, cleanEmail)
+                        vaultPasswords.remove(cleanEmail)
+                        statusMessage = true to "Cleared local password note for ${account.displayName}."
+                    } else if (SuperAdminCredentialVault.saveIssuedPassword(context, cleanEmail, newNotePw)) {
+                        vaultPasswords[cleanEmail] = newNotePw
+                        statusMessage = true to "Saved encrypted local password for ${account.displayName}."
+                    } else {
+                        statusMessage = false to "Could not save encrypted password on this device."
+                    }
+                    vaultEditAccount = null
+                }
+            )
+        }
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TeamAccountRow(
     account: CrmUserAccount,
     canManage: Boolean = true,
+    showCredentialVault: Boolean = false,
+    savedPassword: String? = null,
+    onCopyEmail: () -> Unit = {},
+    onCopyPassword: (String) -> Unit = {},
+    onCopyCredentials: () -> Unit = {},
+    onSaveVaultPassword: () -> Unit = {},
     onToggleActive: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onSendReset: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var revealPw by remember(account.email, savedPassword) { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (account.active) {
@@ -714,7 +864,9 @@ private fun TeamAccountRow(
             1.dp,
             if (account.active) MaterialTheme.colorScheme.outline.copy(alpha = 0.4f) else StatusRed.copy(alpha = 0.35f)
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("team_account_row_${account.email.lowercase()}")
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -731,11 +883,30 @@ private fun TeamAccountRow(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = account.email,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = account.email,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        IconButton(
+                            onClick = onCopyEmail,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy email for ${account.displayName}",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaroonPrimary
+                            )
+                        }
+                    }
                     Text(
                         text = "${account.role.displayName} • " + when {
                             account.role.isAdminOrAbove -> "All companies (paths Super Admin only)"
@@ -768,22 +939,107 @@ private fun TeamAccountRow(
                     }
                 }
             }
-            if (canManage) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+
+            if (showCredentialVault) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            tint = GoldAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Password (local vault)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = when {
+                                    savedPassword.isNullOrEmpty() -> "Not saved locally"
+                                    revealPw -> savedPassword
+                                    else -> "••••••••"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
+                                fontWeight = if (savedPassword.isNullOrEmpty()) FontWeight.Normal else FontWeight.SemiBold,
+                                color = if (savedPassword.isNullOrEmpty()) StatusAmber else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!savedPassword.isNullOrEmpty()) {
+                            IconButton(
+                                onClick = { revealPw = !revealPw },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("vault_reveal_password_${account.email.lowercase()}")
+                            ) {
+                                Icon(
+                                    imageVector = if (revealPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (revealPw) "Hide password" else "Show password",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onCopyPassword(savedPassword) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy password",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaroonPrimary
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = onSaveVaultPassword,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(if (savedPassword.isNullOrEmpty()) "Save Pw" else "Edit Pw")
+                        }
+                    }
+                }
+            }
+
+            if (canManage) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (showCredentialVault) {
+                        OutlinedButton(
+                            onClick = onCopyCredentials,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy Login", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     OutlinedButton(
                         onClick = onSendReset,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(48.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Rounded.Email, contentDescription = "Send password reset email", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Reset", style = MaterialTheme.typography.labelMedium)
                     }
-                    Spacer(Modifier.width(6.dp))
                     IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.Edit, contentDescription = "Edit account")
                     }
@@ -794,6 +1050,71 @@ private fun TeamAccountRow(
             }
         }
     }
+}
+
+@Composable
+private fun SaveVaultPasswordDialog(
+    account: CrmUserAccount,
+    initialPassword: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var pwInput by remember(account.email) { mutableStateOf(initialPassword) }
+    var showPw by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Key, contentDescription = null, tint = GoldAccent)
+                Text("Local Vault Password", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${account.displayName} (${account.email})",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Saved encrypted on this Super Admin phone only. This does NOT change their Firebase login password — use Reset Email if they forgot it.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = pwInput,
+                    onValueChange = { pwInput = it },
+                    label = { Text("Issued Password Note") },
+                    singleLine = true,
+                    visualTransformation = if (showPw) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPw = !showPw }, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = if (showPw) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Toggle password visibility"
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vault_password_note_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(pwInput) }) {
+                Text(if (pwInput.isEmpty()) "Clear Note" else "Save Encrypted")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

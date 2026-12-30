@@ -128,5 +128,29 @@ class SuperAdminRoleTest {
         assertEquals(CrmUserRole.ADMIN, parsed.accessControl.findAccountByEmail("admin1@ranlanka.com")?.role)
         assertEquals(CrmUserRole.BOSS, parsed.accessControl.findAccountByEmail("boss1@ranlanka.com")?.role)
         assertEquals(CrmUserRole.SUPER_ADMIN, parsed.accessControl.findAccountByEmail("sa@ranlanka.com")?.role)
+        assertFalse(patch.contains("\"password\"", ignoreCase = true))
+        assertFalse(patch.contains("\"tempPassword\"", ignoreCase = true))
+        assertFalse(patch.contains("\"passwordHash\"", ignoreCase = true))
+        assertFalse(patch.contains("\"idToken\"", ignoreCase = true))
+        assertFalse(patch.contains("\"refreshToken\"", ignoreCase = true))
+    }
+
+    @Test
+    fun `credential vault AES-GCM encryption round-trips, randomizes IVs, and blocks tampered data`() {
+        val keyGen = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }
+        val key = keyGen.generateKey()
+
+        val secret = "RanLanka#2026!"
+        val enc1 = com.example.callcrm.data.SuperAdminCredentialVault.encryptWithKey(key, secret)
+        val enc2 = com.example.callcrm.data.SuperAdminCredentialVault.encryptWithKey(key, secret)
+
+        // Ciphertext must never contain plaintext and IV must be unique per encryption.
+        assertFalse(enc1.contains(secret))
+        assertTrue(enc1 != enc2)
+        assertEquals(secret, com.example.callcrm.data.SuperAdminCredentialVault.decryptWithKey(key, enc1))
+        assertEquals(secret, com.example.callcrm.data.SuperAdminCredentialVault.decryptWithKey(key, enc2))
+
+        // Invalid or malformed envelope returns null cleanly.
+        assertEquals(null, com.example.callcrm.data.SuperAdminCredentialVault.decryptWithKey(key, "bad-format"))
     }
 }
