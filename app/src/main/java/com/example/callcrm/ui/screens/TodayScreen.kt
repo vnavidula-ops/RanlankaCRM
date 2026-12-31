@@ -74,6 +74,7 @@ import com.example.callcrm.ui.components.EmptyState
 import com.example.callcrm.ui.components.SearchBarField
 import com.example.callcrm.ui.components.SectionHeader
 import com.example.callcrm.ui.components.StatCard
+import com.example.callcrm.ui.components.brandAccentText
 import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.motion.staggeredEntrance
 import com.example.callcrm.ui.theme.GoldAccent
@@ -483,7 +484,7 @@ fun TodayScreen(
                                                         Icon(
                                                             Icons.Rounded.Call,
                                                             contentDescription = null,
-                                                            tint = MaroonPrimary
+                                                            tint = brandAccentText()
                                                         )
                                                     },
                                                     onClick = {

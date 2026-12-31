@@ -197,7 +197,9 @@ fun AddScreen(
         val segColors = SegmentedButtonDefaults.colors(
             activeContainerColor = MaroonPrimary,
             activeContentColor = Color.White,
-            activeBorderColor = GoldAccent.copy(alpha = 0.7f),
+            activeBorderColor = GoldAccent.copy(alpha = 0.78f),
+            inactiveContainerColor = MaterialTheme.colorScheme.surface,
+            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             inactiveBorderColor = MaterialTheme.colorScheme.outline
         )
 

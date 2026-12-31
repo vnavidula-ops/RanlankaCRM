@@ -1,6 +1,7 @@
 package com.example.callcrm
 
 import android.app.Application
+import android.util.Log
 import com.example.callcrm.data.CrmRepository
 import com.example.callcrm.notifications.NotificationHelper
 import com.example.callcrm.reminders.ReminderScheduler
@@ -16,10 +17,22 @@ class CallCrmApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        NotificationHelper.createNotificationChannels(this)
-        appScope.launch {
-            val settings = repository.preferences.getSettings()
-            ReminderScheduler.scheduleAll(this@CallCrmApplication, settings)
+        try {
+            NotificationHelper.createNotificationChannels(this)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to create notification channels at startup", t)
         }
+        appScope.launch {
+            try {
+                val settings = repository.preferences.getSettings()
+                ReminderScheduler.scheduleAll(this@CallCrmApplication, settings)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to schedule reminders at startup", t)
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "CallCrmApp"
     }
 }

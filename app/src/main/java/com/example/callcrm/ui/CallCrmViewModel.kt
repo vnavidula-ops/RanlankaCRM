@@ -85,8 +85,8 @@ sealed interface SlipPhotoViewerState {
 
 class CallCrmViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val app = application as CallCrmApplication
-    private val repository: CrmRepository = app.repository
+    internal val app = application as CallCrmApplication
+    internal val repository: CrmRepository = app.repository
 
     val sharedState: StateFlow<CrmSharedState> = repository.sharedState
     val todayTeamRecordings: StateFlow<List<com.example.callcrm.model.TodayTempRecording>> =
@@ -98,7 +98,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     val todayPettyCash: StateFlow<List<com.example.callcrm.model.PettyCashEntry>> =
         repository.todayPettyCash
     val syncStatus: StateFlow<SyncStatusState> = repository.syncStatus
-    private val _authSession = MutableStateFlow(AuthSessionState())
+    internal val _authSession = MutableStateFlow(AuthSessionState())
     val authSession: StateFlow<AuthSessionState> = _authSession.asStateFlow()
     private val _sessionHydrated = MutableStateFlow(false)
 
@@ -113,7 +113,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    private val _settings = MutableStateFlow(AppSettingsState())
+    internal val _settings = MutableStateFlow(AppSettingsState())
     val settings: StateFlow<AppSettingsState> = _settings.asStateFlow()
     private val _settingsHydrated = MutableStateFlow(false)
 
@@ -132,13 +132,13 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     val pendingCapturedCall: StateFlow<CapturedCall?> = CallCaptureBus.pendingCapturedCall
     val requestedTab: StateFlow<String?> = CallCaptureBus.requestedTab
 
-    private val _selectedTab = MutableStateFlow(MainTab.TODAY)
+    internal val _selectedTab = MutableStateFlow(MainTab.TODAY)
     val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
 
     private val _addScreenMode = MutableStateFlow(0)
     val addScreenMode: StateFlow<Int> = _addScreenMode.asStateFlow()
 
-    private val _showSettings = MutableStateFlow(false)
+    internal val _showSettings = MutableStateFlow(false)
     val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
 
     private val _recentCalls = MutableStateFlow<List<DeviceCallLogEntry>>(emptyList())
@@ -166,7 +166,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    internal val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
 
     private val _closeDealTarget = MutableStateFlow<CrmRecord?>(null)
@@ -190,16 +190,16 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private val _editTarget = MutableStateFlow<CrmRecord?>(null)
     val editTarget: StateFlow<CrmRecord?> = _editTarget.asStateFlow()
 
-    private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    internal val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
 
-    private val _showUpdateDialog = MutableStateFlow(false)
+    internal val _showUpdateDialog = MutableStateFlow(false)
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
-    private val _photoClosedState = MutableStateFlow(PhotoClosedUiState())
+    internal val _photoClosedState = MutableStateFlow(PhotoClosedUiState())
     val photoClosedState: StateFlow<PhotoClosedUiState> = _photoClosedState.asStateFlow()
 
-    private val _slipPhotoViewer = MutableStateFlow<SlipPhotoViewerState>(SlipPhotoViewerState.Closed)
+    internal val _slipPhotoViewer = MutableStateFlow<SlipPhotoViewerState>(SlipPhotoViewerState.Closed)
     val slipPhotoViewer: StateFlow<SlipPhotoViewerState> = _slipPhotoViewer.asStateFlow()
 
     private val saveCallMutex = Mutex()
@@ -210,10 +210,10 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     @Volatile
     private var lastSavedRecord: CrmRecord? = null
 
-    private var hasAutoCheckedUpdates = false
+    internal var hasAutoCheckedUpdates = false
     private var pollingJob: Job? = null
     private var presenceHeartbeatJob: Job? = null
-    private var extractJob: Job? = null
+    internal var extractJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -1012,7 +1012,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun closeDuplicateOpenFollowUps(primary: CrmRecord) {
+    internal suspend fun closeDuplicateOpenFollowUps(primary: CrmRecord) {
         val targetKey = CrmRepository.customerDedupKey(primary)
         val today = FormatUtils.todayDate()
         val duplicates = sharedState.value.records.filter { other ->
@@ -1454,169 +1454,39 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun checkForUpdates(manual: Boolean = true) {
-        if (_updateState.value is AppUpdateState.Checking ||
-            _updateState.value is AppUpdateState.Downloading
-        ) return
-        viewModelScope.launch {
-            _updateState.value = AppUpdateState.Checking
-            val repo = settings.value.githubRepo
-            val result = AppUpdateManager.fetchLatestRelease(repo)
-            result.onSuccess { release ->
-                if (release == null) {
-                    _updateState.value = AppUpdateState.UpToDate(BuildConfig.VERSION_NAME)
-                    if (manual) {
-                        _snackbarEvents.tryEmit("No GitHub Releases published yet for $repo")
-                    }
-                } else if (AppUpdateManager.isUpdateAvailable(release)) {
-                    // Auto-download and launch OS package installer without asking "Update karannada?"
-                    _showUpdateDialog.value = false
-                    if (manual) {
-                        _snackbarEvents.tryEmit("New update ${release.tagName} found — downloading automatically...")
-                    }
-                    downloadAndInstallUpdate(release)
-                } else {
-                    _updateState.value = AppUpdateState.UpToDate(BuildConfig.VERSION_NAME)
-                    if (manual) {
-                        _snackbarEvents.tryEmit("CallCRM is up to date (v${BuildConfig.VERSION_NAME})")
-                    }
-                }
-            }.onFailure { err ->
-                val msg = err.message ?: "Unable to check updates"
-                _updateState.value = if (manual) AppUpdateState.Error(msg) else AppUpdateState.Idle
-                if (manual) {
-                    _snackbarEvents.tryEmit(msg)
-                }
-            }
-        }
-    }
+    // --- Delegated app updates (see CallCrmViewModelUpdates.kt) ---
+    fun checkForUpdates(manual: Boolean = true) =
+        checkForUpdatesImpl(manual)
 
-    fun downloadAndInstallUpdate(release: GitHubReleaseInfo) {
-        if (_updateState.value is AppUpdateState.Downloading) return
-        viewModelScope.launch {
-            _updateState.value = AppUpdateState.Downloading(release, 0f)
-            val downloadResult = AppUpdateManager.downloadApk(
-                context = app,
-                release = release,
-                onProgress = { pct ->
-                    _updateState.value = AppUpdateState.Downloading(release, pct)
-                }
-            )
-            downloadResult.onSuccess { apkFile ->
-                val path = apkFile.absolutePath
-                when (val compat = AppUpdateManager.verifyDownloadedApk(app, path)) {
-                    is ApkCompatibility.SignatureMismatch -> {
-                        val savedName = AppUpdateManager.saveApkToPublicDownloads(
-                            context = app,
-                            apkFilePath = path,
-                            displayName = release.apkFileName
-                        )
-                        _updateState.value = AppUpdateState.SignatureMismatch(
-                            release = release,
-                            apkFilePath = path,
-                            savedDownloadsName = savedName
-                        )
-                        _showUpdateDialog.value = true
-                    }
-                    is ApkCompatibility.VersionDowngrade -> {
-                        val msg = "Downloaded APK build (${compat.incomingCode}) is older than installed (${compat.installedCode}). Push a new build on GitHub first."
-                        _updateState.value = AppUpdateState.Error(msg)
-                        _snackbarEvents.tryEmit(msg)
-                    }
-                    is ApkCompatibility.PackageMismatch -> {
-                        val msg = "APK package ID (${compat.incomingPackage}) does not match CallCRM."
-                        _updateState.value = AppUpdateState.Error(msg)
-                        _snackbarEvents.tryEmit(msg)
-                    }
-                    ApkCompatibility.Corrupted -> {
-                        val msg = "Downloaded APK file is incomplete. Please try downloading again."
-                        _updateState.value = AppUpdateState.Error(msg)
-                        _snackbarEvents.tryEmit(msg)
-                    }
-                    ApkCompatibility.Compatible -> {
-                        if (AppUpdateManager.canInstallPackages(app)) {
-                            _updateState.value = AppUpdateState.ReadyToInstall(release, path)
-                            _showUpdateDialog.value = false
-                            val launched = AppUpdateManager.launchApkInstaller(app, path)
-                            if (!launched) {
-                                _showUpdateDialog.value = true
-                                _snackbarEvents.tryEmit("Tap Install Update to open the Android installer.")
-                            }
-                        } else {
-                            _updateState.value = AppUpdateState.NeedsInstallPermission(release, path)
-                            _showUpdateDialog.value = true
-                        }
-                    }
-                }
-            }.onFailure { err ->
-                val msg = err.message ?: "Failed to download APK"
-                _updateState.value = AppUpdateState.Error(msg)
-                _snackbarEvents.tryEmit(msg)
-            }
-        }
-    }
+    fun downloadAndInstallUpdate(release: GitHubReleaseInfo) =
+        downloadAndInstallUpdateImpl(release)
 
-    fun installDownloadedUpdate(release: GitHubReleaseInfo, apkFilePath: String) {
-        if (!AppUpdateManager.canInstallPackages(app)) {
-            _updateState.value = AppUpdateState.NeedsInstallPermission(release, apkFilePath)
-            AppUpdateManager.openInstallUnknownAppsSettings(app)
-            return
-        }
-        val launched = AppUpdateManager.launchApkInstaller(app, apkFilePath)
-        if (!launched) {
-            _snackbarEvents.tryEmit("Could not open APK file. Try downloading again.")
-        }
-    }
+    fun installDownloadedUpdate(release: GitHubReleaseInfo, apkFilePath: String) =
+        installDownloadedUpdateImpl(release, apkFilePath)
 
-    fun shareOrSaveUpdateApk(apkFilePath: String) {
-        if (!AppUpdateManager.shareOrSaveApk(app, apkFilePath)) {
-            _snackbarEvents.tryEmit("Could not export APK file.")
-        }
-    }
+    fun shareOrSaveUpdateApk(apkFilePath: String) =
+        shareOrSaveUpdateApkImpl(apkFilePath)
 
-    fun uninstallForCleanUpdate() {
-        if (!AppUpdateManager.launchUninstallCurrentApp(app)) {
-            _snackbarEvents.tryEmit("Open Android Settings -> Apps -> CallCRM -> Uninstall.")
-        }
-    }
+    fun uninstallForCleanUpdate() =
+        uninstallForCleanUpdateImpl()
 
     fun showMessage(msg: String) {
         _snackbarEvents.tryEmit(msg)
     }
 
-    fun selectNonAdminRole(role: CrmUserRole) {
-        viewModelScope.launch {
-            val res = repository.selectNonAdminRole(role)
-            if (res.isSuccess) {
-                _snackbarEvents.tryEmit("Switched view to ${role.displayName} role")
-            } else {
-                _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "Role switch unavailable")
-            }
-        }
-    }
+    // --- Delegated team auth, presence & petty cash (see CallCrmViewModelTeamAndAuth.kt) ---
+    fun selectNonAdminRole(role: CrmUserRole) =
+        selectNonAdminRoleImpl(role)
 
     fun signInWithAccount(
         email: String,
         password: String,
         onResult: (Result<CrmUserRole>) -> Unit
-    ) {
-        viewModelScope.launch {
-            val res = repository.signInWithAccount(email, password)
-            res.onSuccess { role ->
-                _snackbarEvents.tryEmit("Signed in as ${role.displayName}")
-                viewModelScope.launch { repository.syncNow() }
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        signInWithAccountImpl(email, password, onResult)
 
-    fun signOutAccount() {
-        viewModelScope.launch {
-            repository.signOutAccount()
-            _showSettings.value = false
-            _snackbarEvents.tryEmit("Signed out")
-        }
-    }
+    fun signOutAccount() =
+        signOutAccountImpl()
 
     fun createTeamAccount(
         displayName: String,
@@ -1625,110 +1495,92 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         role: CrmUserRole,
         assignedCompanies: List<String>,
         onResult: (Result<com.example.callcrm.model.CrmUserAccount>) -> Unit
-    ) {
-        viewModelScope.launch {
-            val res = repository.createTeamAccount(displayName, email, password, role, assignedCompanies)
-            res.onSuccess { acc ->
-                _snackbarEvents.tryEmit("Account created for ${acc.displayName} (${acc.role.displayName})")
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        createTeamAccountImpl(displayName, email, password, role, assignedCompanies, onResult)
 
     fun updateTeamAccount(
         account: com.example.callcrm.model.CrmUserAccount,
         onResult: (Result<Unit>) -> Unit
-    ) {
-        viewModelScope.launch {
-            val res = repository.updateTeamAccount(account)
-            if (res.isSuccess) {
-                _snackbarEvents.tryEmit("Updated account for ${account.displayName}")
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        updateTeamAccountImpl(account, onResult)
 
     fun removeTeamAccount(
         uidOrEmail: String,
         onResult: (Result<Unit>) -> Unit
-    ) {
-        viewModelScope.launch {
-            val res = repository.removeTeamAccount(uidOrEmail)
-            if (res.isSuccess) {
-                _snackbarEvents.tryEmit("Account removed")
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        removeTeamAccountImpl(uidOrEmail, onResult)
 
     fun clearAllTeamAccounts(
         onResult: (Result<Int>) -> Unit
-    ) {
-        viewModelScope.launch {
-            val res = repository.clearAllTeamAccounts()
-            res.onSuccess { count ->
-                _snackbarEvents.tryEmit("Cleared $count team account(s). Ready to add fresh accounts.")
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        clearAllTeamAccountsImpl(onResult)
 
     fun sendAccountPasswordReset(
         email: String,
         onResult: (Result<Unit>) -> Unit
-    ) {
-        viewModelScope.launch {
-            val res = repository.sendAccountPasswordReset(email)
-            if (res.isSuccess) {
-                _snackbarEvents.tryEmit("Password reset email sent to $email")
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        sendAccountPasswordResetImpl(email, onResult)
 
     fun signInAdmin(
         email: String,
         password: String,
         onResult: (Result<Unit>) -> Unit
-    ) {
-        viewModelScope.launch {
-            val res = repository.signInAdmin(email, password)
-            if (res.isSuccess) {
-                _snackbarEvents.tryEmit("Signed in as Admin")
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        signInAdminImpl(email, password, onResult)
 
     fun changeAdminPassword(
         email: String,
         currentPassword: String,
         newPassword: String,
         onResult: (Result<Unit>) -> Unit
-    ) {
-        viewModelScope.launch {
-            val res = repository.changeAdminPassword(email, currentPassword, newPassword)
-            if (res.isSuccess) {
-                _snackbarEvents.tryEmit("Admin password updated in Firebase Authentication")
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        changeAdminPasswordImpl(email, currentPassword, newPassword, onResult)
 
     fun saveAccessControlConfig(
         config: CrmAccessControlConfig,
         onResult: (Result<Unit>) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val res = repository.saveAccessControlConfig(config)
-            if (res.isSuccess) {
-                _snackbarEvents.tryEmit("Company & Role visibility saved to Firebase")
-            } else {
-                _snackbarEvents.tryEmit(res.exceptionOrNull()?.message ?: "Failed to save configuration")
-            }
-            onResult(res)
-        }
-    }
+    ) =
+        saveAccessControlConfigImpl(config, onResult)
+
+    fun changeOwnPassword(
+        currentPassword: String,
+        newPassword: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) =
+        changeOwnPasswordImpl(currentPassword, newPassword, onResult)
+
+    fun refreshTeamPresence(onDone: (Result<Int>) -> Unit = {}) =
+        refreshTeamPresenceImpl(onDone)
+
+    fun refreshTodayPettyCash(onDone: (Result<Int>) -> Unit = {}) =
+        refreshTodayPettyCashImpl(onDone)
+
+    fun addPettyCashEntry(
+        type: String,
+        amountLkr: Double,
+        company: String,
+        branch: String,
+        description: String,
+        onResult: (Result<com.example.callcrm.model.PettyCashEntry>) -> Unit = {}
+    ) =
+        addPettyCashEntryImpl(type, amountLkr, company, branch, description, onResult)
+
+    fun updatePettyCashEntry(
+        entryId: String,
+        type: String,
+        amountLkr: Double,
+        company: String,
+        branch: String,
+        description: String,
+        onResult: (Result<com.example.callcrm.model.PettyCashEntry>) -> Unit = {}
+    ) =
+        updatePettyCashEntryImpl(entryId, type, amountLkr, company, branch, description, onResult)
+
+    fun deletePettyCashEntry(
+        entryId: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) =
+        deletePettyCashEntryImpl(entryId, onResult)
 
     fun deleteRecords(
         recordIds: Set<String>,
@@ -1758,146 +1610,24 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         deleteRecords(setOf(record.id), onResult)
     }
 
-    fun prepareCameraCaptureUri(): Uri {
-        val dir = java.io.File(app.cacheDir, "camera_captures").apply { mkdirs() }
-        val file = java.io.File(dir, "slip_${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
-        val prefs = app.getSharedPreferences("callcrm_camera_state", Context.MODE_PRIVATE)
-        prefs.edit()
-            .putString("pending_uri", uri.toString())
-            .putString("pending_path", file.absolutePath)
-            .commit()
-        return uri
-    }
+    // --- Delegated photo-closed business & slip viewer (see CallCrmViewModelPhotoClosed.kt) ---
+    fun prepareCameraCaptureUri(): Uri =
+        prepareCameraCaptureUriImpl()
 
-    fun handleCameraCaptureResult(success: Boolean, fallbackUri: Uri? = null) {
-        val prefs = app.getSharedPreferences("callcrm_camera_state", Context.MODE_PRIVATE)
-        val uriString = prefs.getString("pending_uri", null)
-        val filePath = prefs.getString("pending_path", null)
-        prefs.edit().remove("pending_uri").remove("pending_path").apply()
+    fun handleCameraCaptureResult(success: Boolean, fallbackUri: Uri? = null) =
+        handleCameraCaptureResultImpl(success, fallbackUri)
 
-        val uri = uriString?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: fallbackUri
-        val hasCapturedBytes = !filePath.isNullOrBlank() &&
-            java.io.File(filePath).let { it.exists() && it.length() > 512L }
+    fun onQuickSnapBitmap(bitmap: android.graphics.Bitmap, autoExtract: Boolean = true) =
+        onQuickSnapBitmapImpl(bitmap, autoExtract)
 
-        if (uri != null && (success || hasCapturedBytes)) {
-            onPhotoSelected(uri, autoExtract = true)
-        } else if (success) {
-            _photoClosedState.value = _photoClosedState.value.copy(
-                isPreparingPhoto = false,
-                photoError = "Camera returned without a readable photo file. Please try Quick Snap or Upload Image."
-            )
-        }
-    }
+    fun onPhotoSelected(uri: Uri, autoExtract: Boolean = true) =
+        onPhotoSelectedImpl(uri, autoExtract)
 
-    fun onQuickSnapBitmap(bitmap: android.graphics.Bitmap, autoExtract: Boolean = true) {
-        extractJob?.cancel()
-        viewModelScope.launch {
-            _photoClosedState.value = PhotoClosedUiState(
-                isPreparingPhoto = true,
-                extractionState = ExtractionUiState.Idle
-            )
-            val res = runCatching { PhotoDealExtractor.prepareBitmap(bitmap) }
-            res.onSuccess { prepared ->
-                _photoClosedState.value = PhotoClosedUiState(
-                    preparedPhoto = prepared,
-                    isPreparingPhoto = false,
-                    extractionState = ExtractionUiState.Idle
-                )
-                if (autoExtract) {
-                    extractDetailsFromSelectedPhoto()
-                }
-            }.onFailure { err ->
-                if (err is CancellationException) throw err
-                val msg = err.message ?: "Unable to process captured photo"
-                _photoClosedState.value = PhotoClosedUiState(
-                    isPreparingPhoto = false,
-                    photoError = msg
-                )
-                _snackbarEvents.tryEmit(msg)
-            }
-        }
-    }
+    fun clearSelectedPhoto() =
+        clearSelectedPhotoImpl()
 
-    fun onPhotoSelected(uri: Uri, autoExtract: Boolean = true) {
-        extractJob?.cancel()
-        viewModelScope.launch {
-            _photoClosedState.value = PhotoClosedUiState(
-                selectedPhotoUri = uri,
-                isPreparingPhoto = true,
-                extractionState = ExtractionUiState.Idle
-            )
-            val res = runCatching {
-                PhotoDealExtractor.preparePhoto(app, uri)
-            }
-            res.onSuccess { prepared ->
-                _photoClosedState.value = PhotoClosedUiState(
-                    selectedPhotoUri = uri,
-                    preparedPhoto = prepared,
-                    isPreparingPhoto = false,
-                    extractionState = ExtractionUiState.Idle
-                )
-                if (autoExtract) {
-                    extractDetailsFromSelectedPhoto()
-                }
-            }.onFailure { err ->
-                if (err is CancellationException) throw err
-                Log.e("CallCrmViewModel", "Failed to prepare selected photo", err)
-                val msg = err.message ?: "Unable to open image"
-                _photoClosedState.value = PhotoClosedUiState(
-                    selectedPhotoUri = uri,
-                    isPreparingPhoto = false,
-                    photoError = msg
-                )
-                _snackbarEvents.tryEmit(msg)
-            }
-        }
-    }
-
-    fun clearSelectedPhoto() {
-        extractJob?.cancel()
-        _photoClosedState.value = PhotoClosedUiState()
-    }
-
-    fun extractDetailsFromSelectedPhoto() {
-        val prepared = _photoClosedState.value.preparedPhoto ?: run {
-            _snackbarEvents.tryEmit("Select or capture a photo first.")
-            return
-        }
-        if (_photoClosedState.value.extractionState is ExtractionUiState.Extracting) return
-
-        extractJob?.cancel()
-        extractJob = viewModelScope.launch {
-            _photoClosedState.value = _photoClosedState.value.copy(
-                extractionState = ExtractionUiState.Extracting,
-                saveError = null
-            )
-            val state = sharedState.value
-            val roleCompanies = state.accessControl.companiesForSession(authSession.value)
-                .ifEmpty { state.settings.companies }
-            val branches = state.settings.branches.ifEmpty { listOf("Nawala", "Mount Lavinia") }
-
-            try {
-                val extracted = PhotoDealExtractor.extractFromPreparedPhoto(
-                    prepared = prepared,
-                    availableCompanies = roleCompanies,
-                    availableBranches = branches
-                )
-                _photoClosedState.value = _photoClosedState.value.copy(
-                    extractionState = ExtractionUiState.Success(extracted)
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (err: Exception) {
-                Log.e("CallCrmViewModel", "AI extraction failed for photo", err)
-                val friendly = PhotoDealExtractor.toUserFriendlyErrorMessage(err)
-                _photoClosedState.value = _photoClosedState.value.copy(
-                    extractionState = ExtractionUiState.Error(friendly)
-                )
-                _snackbarEvents.tryEmit(friendly)
-            }
-        }
-    }
+    fun extractDetailsFromSelectedPhoto() =
+        extractDetailsFromSelectedPhotoImpl()
 
     fun savePhotoClosedBusiness(
         customerName: String,
@@ -1914,82 +1644,14 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         notes: String,
         staffMember: String,
         onSaved: (CrmRecord) -> Unit = {}
-    ) {
-        if (_photoClosedState.value.isSaving) return
-        viewModelScope.launch {
-            _photoClosedState.value = _photoClosedState.value.copy(
-                isSaving = true,
-                saveError = null
-            )
-            val prepared = _photoClosedState.value.preparedPhoto
-            val res = repository.savePhotoClosedBusiness(
-                customerName = customerName,
-                phone = phone,
-                company = company,
-                branch = branch,
-                itemType = itemType,
-                jewelleryDetails = jewelleryDetails,
-                weightGrams = weightGrams,
-                goldPurity = goldPurity,
-                pricePerGram = pricePerGram,
-                totalAmountLkr = totalAmountLkr,
-                transactionDate = transactionDate,
-                notes = notes,
-                staffMember = staffMember,
-                jpegBytes = prepared?.jpegBytes,
-                photoSha256 = prepared?.sha256Hex.orEmpty()
-            )
-            res.onSuccess { saved ->
-                closeDuplicateOpenFollowUps(saved.record)
-                _photoClosedState.value = PhotoClosedUiState()
-                val msg = when {
-                    saved.saveOutcome != SaveOutcome.SYNCED ->
-                        "Closed Business saved offline — will sync when online"
-                    saved.slipUploadResult.uploadedToFirebaseStorage ->
-                        "Closed Business & private slip photo saved to Firebase!"
-                    prepared != null ->
-                        "Closed Business saved to Firebase! (Slip stored privately on device)"
-                    else ->
-                        "Closed Business saved to Firebase!"
-                }
-                _snackbarEvents.tryEmit(msg)
-                onSaved(saved.record)
-            }.onFailure { err ->
-                val msg = err.message ?: "Unable to save Closed Business"
-                _photoClosedState.value = _photoClosedState.value.copy(
-                    isSaving = false,
-                    saveError = msg
-                )
-                _snackbarEvents.tryEmit(msg)
-            }
-        }
-    }
+    ) =
+        savePhotoClosedBusinessImpl(customerName, phone, company, branch, itemType, jewelleryDetails, weightGrams, goldPurity, pricePerGram, totalAmountLkr, transactionDate, notes, staffMember, onSaved)
 
-    fun openSlipPhotoViewer(record: CrmRecord) {
-        viewModelScope.launch {
-            _slipPhotoViewer.value = SlipPhotoViewerState.Loading(record)
-            val bytesRes = repository.loadAuthorizedRecordPhoto(record)
-            bytesRes.onSuccess { bytes ->
-                val bmp = withContext(Dispatchers.IO) {
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }
-                if (bmp != null) {
-                    _slipPhotoViewer.value = SlipPhotoViewerState.Loaded(record, bmp)
-                } else {
-                    _slipPhotoViewer.value = SlipPhotoViewerState.Error(record, "Unable to decode stored slip image.")
-                }
-            }.onFailure { err ->
-                _slipPhotoViewer.value = SlipPhotoViewerState.Error(
-                    record,
-                    err.message ?: "Unable to open private slip photo."
-                )
-            }
-        }
-    }
+    fun openSlipPhotoViewer(record: CrmRecord) =
+        openSlipPhotoViewerImpl(record)
 
-    fun closeSlipPhotoViewer() {
-        _slipPhotoViewer.value = SlipPhotoViewerState.Closed
-    }
+    fun closeSlipPhotoViewer() =
+        closeSlipPhotoViewerImpl()
 
     fun setReminderSlots(slots: List<com.example.callcrm.model.ReminderSlot>) {
         viewModelScope.launch {
@@ -2149,106 +1811,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun changeOwnPassword(
-        currentPassword: String,
-        newPassword: String,
-        onResult: (Result<Unit>) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val res = repository.changeOwnPassword(currentPassword, newPassword)
-            res.onSuccess {
-                _snackbarEvents.tryEmit("Your password was updated.")
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit(err.message ?: "Could not update password.")
-            }
-            onResult(res)
-        }
-    }
-
-    fun refreshTeamPresence(onDone: (Result<Int>) -> Unit = {}) {
-        viewModelScope.launch {
-            val res = repository.refreshTeamPresence()
-            onDone(res.map { it.size })
-        }
-    }
-
-    fun refreshTodayPettyCash(onDone: (Result<Int>) -> Unit = {}) {
-        viewModelScope.launch {
-            val res = repository.refreshTodayPettyCash()
-            onDone(res.map { it.size })
-        }
-    }
-
-    fun addPettyCashEntry(
-        type: String,
-        amountLkr: Double,
-        company: String,
-        branch: String,
-        description: String,
-        onResult: (Result<com.example.callcrm.model.PettyCashEntry>) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val res = repository.addPettyCashEntry(
-                type = type,
-                amountLkr = amountLkr,
-                company = company,
-                branch = branch,
-                description = description
-            )
-            res.onSuccess { entry ->
-                val label = if (entry.isDeposit) "Deposit" else "Expense"
-                _snackbarEvents.tryEmit("$label saved (${FormatUtils.formatLkr(entry.amountLkr)})")
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit(err.message ?: "Could not save petty cash entry.")
-            }
-            onResult(res)
-        }
-    }
-
-    fun updatePettyCashEntry(
-        entryId: String,
-        type: String,
-        amountLkr: Double,
-        company: String,
-        branch: String,
-        description: String,
-        onResult: (Result<com.example.callcrm.model.PettyCashEntry>) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val res = repository.updatePettyCashEntry(
-                entryId = entryId,
-                type = type,
-                amountLkr = amountLkr,
-                company = company,
-                branch = branch,
-                description = description
-            )
-            res.onSuccess { entry ->
-                val label = if (entry.isDeposit) "Deposit" else "Expense"
-                _snackbarEvents.tryEmit("$label updated (${FormatUtils.formatLkr(entry.amountLkr)})")
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit(err.message ?: "Could not update petty cash entry.")
-            }
-            onResult(res)
-        }
-    }
-
-    fun deletePettyCashEntry(
-        entryId: String,
-        onResult: (Result<Unit>) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val res = repository.deletePettyCashEntry(entryId)
-            res.onSuccess {
-                _snackbarEvents.tryEmit("Petty cash entry deleted.")
-            }.onFailure { err ->
-                _snackbarEvents.tryEmit(err.message ?: "Could not delete petty cash entry.")
-            }
-            onResult(res)
-        }
-    }
-
-    private fun emitOutcomeSnackbar(outcome: SaveOutcome, customSyncMsg: String = "Saved & synced") {
+    internal fun emitOutcomeSnackbar(outcome: SaveOutcome, customSyncMsg: String = "Saved & synced") {
         val msg = when (outcome) {
             SaveOutcome.SYNCED -> customSyncMsg
             SaveOutcome.QUEUED_OFFLINE -> "Offline - saved locally ONLY (will sync when online)"

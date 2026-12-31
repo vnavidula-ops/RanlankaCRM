@@ -120,16 +120,20 @@ import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
 import com.example.callcrm.ui.components.ShimmerSkeleton
 import com.example.callcrm.ui.components.StaggeredReveal
 import com.example.callcrm.ui.components.SummaryCallMixDonutCard
-import com.example.callcrm.ui.components.SummaryCardSurface
 import com.example.callcrm.ui.components.SummaryEmptyStateCard
-import com.example.callcrm.ui.components.SummaryGoldText
-import com.example.callcrm.ui.components.SummaryHairlineGold
-import com.example.callcrm.ui.components.SummaryLightPageBg
 import com.example.callcrm.ui.components.SummarySectionHeader
-import com.example.callcrm.ui.components.SummarySoftEmerald
-import com.example.callcrm.ui.components.SummarySoftGold
-import com.example.callcrm.ui.components.SummaryTextMuted
-import com.example.callcrm.ui.components.SummaryTextPrimary
+import com.example.callcrm.ui.components.summaryBlue
+import com.example.callcrm.ui.components.summaryCardSurface
+import com.example.callcrm.ui.components.summaryEmerald
+import com.example.callcrm.ui.components.summaryGoldText
+import com.example.callcrm.ui.components.summaryHairlineGold
+import com.example.callcrm.ui.components.summaryMaroonText
+import com.example.callcrm.ui.components.summaryPageBg
+import com.example.callcrm.ui.components.summaryRoseRed
+import com.example.callcrm.ui.components.summarySoftEmerald
+import com.example.callcrm.ui.components.summarySoftGold
+import com.example.callcrm.ui.components.summaryTextMuted
+import com.example.callcrm.ui.components.summaryTextPrimary
 import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
@@ -289,10 +293,23 @@ fun SummaryScreen(
         summary.appointmentsCount > 0 ||
         summary.visitedOnlyCount > 0
 
+    val pageBg = summaryPageBg()
+    val cardBg = summaryCardSurface()
+    val hairline = summaryHairlineGold()
+    val textPrimary = summaryTextPrimary()
+    val textMuted = summaryTextMuted()
+    val goldTxt = summaryGoldText()
+    val maroonTxt = summaryMaroonText()
+    val emerald = summaryEmerald()
+    val roseRed = summaryRoseRed()
+    val blue = summaryBlue()
+    val softGold = summarySoftGold()
+    val softEmerald = summarySoftEmerald()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(SummaryLightPageBg)
+            .background(pageBg)
     ) {
         // Breathing light-luxury gold & blush ambient silk background
         GoldAmbientAuraBackground()
@@ -430,12 +447,12 @@ fun SummaryScreen(
                                         }
                                     },
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (isSelected) MaroonPrimary else SummaryCardSurface,
+                                    color = if (isSelected) MaroonPrimary else cardBg,
                                     border = BorderStroke(
-                                        1.dp,
-                                        if (isSelected) MaroonPrimary else SummaryHairlineGold
+                                        0.9.dp,
+                                        if (isSelected) GoldAccent.copy(alpha = 0.72f) else hairline
                                     ),
-                                    shadowElevation = if (isSelected) 1.5.dp else 0.dp,
+                                    shadowElevation = if (isSelected) 2.dp else 0.dp,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("summary_period_${period.name.lowercase()}")
@@ -448,7 +465,7 @@ fun SummaryScreen(
                                             text = label,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) Color.White else SummaryTextPrimary,
+                                            color = if (isSelected) Color.White else textPrimary,
                                             maxLines = 1
                                         )
                                     }
@@ -459,8 +476,8 @@ fun SummaryScreen(
                         // Compact Date Stepper Bar
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = SummaryCardSurface,
-                            border = BorderStroke(1.dp, SummaryHairlineGold),
+                            color = cardBg,
+                            border = BorderStroke(0.9.dp, hairline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -489,7 +506,7 @@ fun SummaryScreen(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                                         contentDescription = "Previous period",
-                                        tint = MaroonPrimary
+                                        tint = maroonTxt
                                     )
                                 }
 
@@ -502,7 +519,7 @@ fun SummaryScreen(
                                         }
                                     },
                                     shape = RoundedCornerShape(999.dp),
-                                    color = SummarySoftGold,
+                                    color = softGold,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("summary_date_selector")
@@ -515,14 +532,14 @@ fun SummaryScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.CalendarToday,
                                             contentDescription = "Pick summary date",
-                                            tint = SummaryGoldText,
+                                            tint = goldTxt,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = periodDisplay,
                                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
                                             fontWeight = FontWeight.Bold,
-                                            color = SummaryTextPrimary
+                                            color = textPrimary
                                         )
                                     }
                                 }
@@ -546,7 +563,7 @@ fun SummaryScreen(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                         contentDescription = "Next period",
-                                        tint = MaroonPrimary
+                                        tint = maroonTxt
                                     )
                                 }
                             }
@@ -563,10 +580,10 @@ fun SummaryScreen(
                                 Surface(
                                     onClick = { selectedCompanies = emptySet() },
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (allSelected) GoldAccent else SummaryCardSurface,
+                                    color = if (allSelected) GoldAccent else cardBg,
                                     border = BorderStroke(
-                                        1.dp,
-                                        if (allSelected) GoldAccent else SummaryHairlineGold
+                                        0.9.dp,
+                                        if (allSelected) GoldAccent else hairline
                                     ),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
@@ -580,7 +597,7 @@ fun SummaryScreen(
                                             text = "All (${visibleCompanyNames.size})",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (allSelected) Color.White else SummaryTextPrimary
+                                            color = if (allSelected) Color(0xFF1E1400) else textPrimary
                                         )
                                     }
                                 }
@@ -596,10 +613,10 @@ fun SummaryScreen(
                                             }
                                         },
                                         shape = RoundedCornerShape(999.dp),
-                                        color = if (isSelected) GoldAccent else SummaryCardSurface,
+                                        color = if (isSelected) GoldAccent else cardBg,
                                         border = BorderStroke(
-                                            1.dp,
-                                            if (isSelected) GoldAccent else SummaryHairlineGold
+                                            0.9.dp,
+                                            if (isSelected) GoldAccent else hairline
                                         ),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -613,7 +630,7 @@ fun SummaryScreen(
                                                 text = code,
                                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isSelected) Color.White else SummaryTextPrimary
+                                                color = if (isSelected) Color(0xFF1E1400) else textPrimary
                                             )
                                         }
                                     }
@@ -630,10 +647,10 @@ fun SummaryScreen(
                             Surface(
                                 onClick = { hideZerosForRange = !hideZerosForRange },
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (hideZerosForRange) SummarySoftEmerald else SummaryCardSurface,
+                                color = if (hideZerosForRange) softEmerald else cardBg,
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (hideZerosForRange) LuxuryEmerald.copy(alpha = 0.35f) else SummaryHairlineGold
+                                    0.9.dp,
+                                    if (hideZerosForRange) emerald.copy(alpha = 0.42f) else hairline
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -649,8 +666,8 @@ fun SummaryScreen(
                                         checked = hideZerosForRange,
                                         onCheckedChange = { hideZerosForRange = it },
                                         colors = CheckboxDefaults.colors(
-                                            checkedColor = LuxuryEmerald,
-                                            uncheckedColor = SummaryGoldText
+                                            checkedColor = emerald,
+                                            uncheckedColor = goldTxt
                                         ),
                                         modifier = Modifier.testTag("summary_hide_zeros_checkbox")
                                     )
@@ -659,7 +676,7 @@ fun SummaryScreen(
                                             text = "Hide 0 items (Clean summary)",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = SummaryTextPrimary
+                                            color = textPrimary
                                         )
                                         Text(
                                             text = if (hideZerosForRange) {
@@ -668,7 +685,7 @@ fun SummaryScreen(
                                                 "Showing all categories & companies including 0"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = SummaryTextMuted
+                                            color = textMuted
                                         )
                                     }
                                 }
@@ -684,13 +701,13 @@ fun SummaryScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = null,
-                                    tint = LuxuryEmerald,
+                                    tint = emerald,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "Daily view hides 0-value items automatically",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = SummaryTextMuted
+                                    color = textMuted
                                 )
                             }
                         }
@@ -832,7 +849,7 @@ fun SummaryScreen(
                                 },
                                 border = BorderStroke(1.dp, GoldAccent),
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(containerColor = SummaryCardSurface),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = cardBg),
                                 contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier
                                     .width(48.dp)
@@ -843,7 +860,7 @@ fun SummaryScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Share,
                                     contentDescription = "Share PDF",
-                                    tint = SummaryGoldText,
+                                    tint = goldTxt,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -857,7 +874,7 @@ fun SummaryScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = null,
-                                tint = SummaryGoldText,
+                                tint = goldTxt,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(5.dp))
@@ -868,7 +885,7 @@ fun SummaryScreen(
                                     else -> "Customize report title"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = SummaryGoldText
+                                color = goldTxt
                             )
                         }
 
@@ -962,7 +979,7 @@ fun SummaryScreen(
                         subtitle = "Price, appointments, coins & inquiries",
                         icon = Icons.Rounded.TrendingUp,
                         totalBadge = "Total ${summary.positiveCalls}",
-                        accentColor = LuxuryEmerald,
+                        accentColor = emerald,
                         items = positiveItems
                     )
                 }
@@ -985,7 +1002,7 @@ fun SummaryScreen(
                         subtitle = "Non-gold or out-of-range calls",
                         icon = Icons.Rounded.CallReceived,
                         totalBadge = "Total ${summary.negativeCalls}",
-                        accentColor = LuxuryRoseRed,
+                        accentColor = roseRed,
                         items = negativeItems
                     )
                 }
@@ -1009,7 +1026,7 @@ fun SummaryScreen(
                         subtitle = "Tracked separately from gold calls",
                         icon = Icons.Rounded.Diamond,
                         totalBadge = "Total ${summary.enquiriesTotal}",
-                        accentColor = SummaryGoldText,
+                        accentColor = goldTxt,
                         items = enquiryItems,
                         warmGoldTint = true,
                         modifier = Modifier.testTag("jewellery_item_enquiries_subsection")
@@ -1023,28 +1040,28 @@ fun SummaryScreen(
                         value = "${summary.closedUniqueCustomersCount}",
                         subtitle = "${summary.closedBusinessCount} total deals",
                         icon = Icons.Rounded.WorkspacePremium,
-                        accent = MaroonPrimary
+                        accent = maroonTxt
                     ),
                     QuadStatData(
                         label = "Regular Customers",
                         value = "${summary.closedRegularCustomerCount}",
                         subtitle = "Repeat or marked Regular",
                         icon = Icons.Rounded.Repeat,
-                        accent = SummaryGoldText
+                        accent = goldTxt
                     ),
                     QuadStatData(
                         label = "Regular Callers",
                         value = "${summary.closedRegularCallerCount}",
                         subtitle = "Prior calls before closing",
                         icon = Icons.Rounded.PhoneInTalk,
-                        accent = LuxuryBlue
+                        accent = blue
                     ),
                     QuadStatData(
                         label = "New Customers",
                         value = "${summary.closedNewCustomerCount}",
                         subtitle = "First-time closed",
                         icon = Icons.Rounded.PersonAdd,
-                        accent = LuxuryEmerald
+                        accent = emerald
                     )
                 ).let { list ->
                     if (effectiveHideZeros) list.filter { (it.value.toIntOrNull() ?: 0) > 0 } else list
@@ -1059,7 +1076,7 @@ fun SummaryScreen(
                         title = "Closed Customers",
                         subtitle = "Unique customers without duplicate counts",
                         headerIcon = Icons.Rounded.Verified,
-                        headerAccent = MaroonPrimary,
+                        headerAccent = maroonTxt,
                         headerBadge = "${summary.closedUniqueCustomersCount} Unique",
                         items = closedQuadItems
                     )
@@ -1093,7 +1110,7 @@ fun SummaryScreen(
                             title = "By Company",
                             subtitle = "Role view: ${activeRole.displayName} • $periodDisplay",
                             badgeText = if (effectiveHideZeros) "${summary.companyBreakdowns.size} Active" else "${summary.companyBreakdowns.size} Total",
-                            badgeColor = MaroonPrimary
+                            badgeColor = maroonTxt
                         )
                         summary.companyBreakdowns.forEach { companyStats ->
                             LuxuryCompanyBreakdownCard(
@@ -1117,12 +1134,12 @@ fun SummaryScreen(
                                 text = "CRM Snapshot",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = SummaryTextPrimary
+                                color = textPrimary
                             )
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = SummaryCardSurface,
-                                border = BorderStroke(1.dp, SummaryHairlineGold)
+                                color = cardBg,
+                                border = BorderStroke(0.9.dp, hairline)
                             ) {
                                 Row(modifier = Modifier.padding(3.dp)) {
                                     Surface(
@@ -1141,7 +1158,7 @@ fun SummaryScreen(
                                                 text = "All-Time",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (snapshotAllTime) Color.White else SummaryTextMuted
+                                                color = if (snapshotAllTime) Color.White else textMuted
                                             )
                                         }
                                     }
@@ -1161,7 +1178,7 @@ fun SummaryScreen(
                                                 text = "Period",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (!snapshotAllTime) Color.White else SummaryTextMuted
+                                                color = if (!snapshotAllTime) Color.White else textMuted
                                             )
                                         }
                                     }
@@ -1173,35 +1190,35 @@ fun SummaryScreen(
                             title = if (snapshotAllTime) "All-Time Totals" else "Period Totals",
                             subtitle = if (snapshotAllTime) "Complete Firebase CRM records" else periodDisplay,
                             headerIcon = Icons.Rounded.FolderShared,
-                            headerAccent = SummaryGoldText,
+                            headerAccent = goldTxt,
                             items = listOf(
                                 QuadStatData(
                                     label = "CRM Records",
                                     value = "${overallSnapshot.totalRecords}",
                                     subtitle = if (snapshotAllTime) "All saved records" else "Records in period",
                                     icon = Icons.Rounded.FolderShared,
-                                    accent = SummaryTextPrimary
+                                    accent = textPrimary
                                 ),
                                 QuadStatData(
                                     label = "Closed Customers",
                                     value = "${overallSnapshot.closedUniqueCustomers}",
                                     subtitle = "${overallSnapshot.closedDealsCount} closed deals",
                                     icon = Icons.Rounded.Verified,
-                                    accent = LuxuryEmerald
+                                    accent = emerald
                                 ),
                                 QuadStatData(
                                     label = "Deal Volume",
                                     value = FormatUtils.formatLkr(overallSnapshot.dealVolumeLkr),
                                     subtitle = "Actual transaction value",
                                     icon = Icons.Rounded.Payments,
-                                    accent = SummaryGoldText
+                                    accent = goldTxt
                                 ),
                                 QuadStatData(
                                     label = "Regular Customers",
                                     value = "${overallSnapshot.regularCustomersCount}",
                                     subtitle = "2+ closed or marked",
                                     icon = Icons.Rounded.Star,
-                                    accent = MaroonPrimary
+                                    accent = maroonTxt
                                 )
                             )
                         )

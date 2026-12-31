@@ -315,7 +315,7 @@ fun TeamDailyLogsSheet(
                         Icon(
                             imageVector = Icons.Rounded.Groups,
                             contentDescription = null,
-                            tint = MaroonPrimary
+                            tint = brandAccentText()
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -367,7 +367,7 @@ fun TeamDailyLogsSheet(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        InfoChip(text = "${profiles.size} Profiles", tint = MaroonPrimary)
+                        InfoChip(text = "${profiles.size} Profiles", tint = brandAccentText())
                         InfoChip(text = "$totalCallsAll Calls", tint = StatusBlue)
                         InfoChip(text = "$totalSavedAll Saved", tint = StatusGreen)
                         InfoChip(text = "$totalAudioAll Audio", tint = GoldAccent)
@@ -685,7 +685,7 @@ private fun ProfileSummaryCard(
                 InfoChip(text = "${profile.totalRawCalls} Calls", tint = StatusBlue)
                 InfoChip(text = "${profile.savedCallsCount} Saved", tint = StatusGreen)
                 InfoChip(text = "${profile.notSavedCallsCount} Not Saved", tint = StatusAmber)
-                InfoChip(text = "${profile.recordingsCount} Audio", tint = MaroonPrimary)
+                InfoChip(text = "${profile.recordingsCount} Audio", tint = brandAccentText())
             }
         }
     }
@@ -793,7 +793,7 @@ private fun ProfileRawCallCard(
                     InfoChip(text = call.simCompanyHint, tint = StatusBlue)
                 }
                 if (call.callSource.isNotBlank()) {
-                    InfoChip(text = call.callSource, tint = MaroonPrimary)
+                    InfoChip(text = call.callSource, tint = brandAccentText())
                 }
             }
 

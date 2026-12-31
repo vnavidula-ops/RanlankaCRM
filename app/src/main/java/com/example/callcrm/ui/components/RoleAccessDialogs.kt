@@ -123,7 +123,7 @@ fun RoleSwitcherAndAdminLoginDialog(
                                     text = "${authSession.effectiveRole.badgeEmoji} ${authSession.effectiveDisplayName}",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaroonPrimary
+                                    color = brandAccentText()
                                 )
                                 if (authSession.displayEmail.isNotBlank()) {
                                     Text(

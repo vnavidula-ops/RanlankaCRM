@@ -13,7 +13,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.example.MainActivity
+import com.example.callcrm.MainActivity
 import com.example.R
 import com.example.callcrm.model.CapturedCall
 import com.example.callcrm.model.CrmRecord

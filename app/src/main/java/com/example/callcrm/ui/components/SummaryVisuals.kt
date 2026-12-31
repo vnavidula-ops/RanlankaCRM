@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.example.callcrm.ui.motion.rememberReduceMotion
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.JetBrainsMono
+import com.example.callcrm.ui.theme.LocalIsDarkTheme
 import com.example.callcrm.ui.theme.MaroonPrimary
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -90,6 +91,7 @@ fun GoldAmbientAuraBackground(modifier: Modifier = Modifier) {
             label = "auraDrift"
         ).value
     }
+    val isDark = LocalIsDarkTheme.current
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
@@ -99,7 +101,7 @@ fun GoldAmbientAuraBackground(modifier: Modifier = Modifier) {
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0x28E8C766), Color.Transparent),
+                colors = listOf(if (isDark) Color(0x14C59B27) else Color(0x20E8C766), Color.Transparent),
                 center = goldCenter,
                 radius = w * 0.72f
             ),
@@ -112,7 +114,7 @@ fun GoldAmbientAuraBackground(modifier: Modifier = Modifier) {
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0x169C296E), Color.Transparent),
+                colors = listOf(if (isDark) Color(0x1C85004D) else Color(0x129C296E), Color.Transparent),
                 center = roseCenter,
                 radius = w * 0.65f
             ),
@@ -125,7 +127,7 @@ fun GoldAmbientAuraBackground(modifier: Modifier = Modifier) {
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(Color(0x18D4A72C), Color.Transparent),
+                colors = listOf(if (isDark) Color(0x10C59B27) else Color(0x14D4A72C), Color.Transparent),
                 center = bottomGold,
                 radius = w * 0.68f
             ),
@@ -179,6 +181,9 @@ fun AnimatedConversionGauge(
         animationSpec = tween(durationMillis = if (reduceMotion) 0 else 750, easing = FastOutSlowInEasing),
         label = "gaugePct"
     )
+    val trackColor = summaryTrack()
+    val textPrimary = summaryTextPrimary()
+    val textMuted = summaryTextMuted()
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(size)
@@ -188,7 +193,7 @@ fun AnimatedConversionGauge(
             val inset = strokePx / 2f + 1.dp.toPx()
             val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
             drawArc(
-                color = Color(0xFFEDE6DA),
+                color = trackColor,
                 startAngle = 135f,
                 sweepAngle = 270f,
                 useCenter = false,
@@ -216,12 +221,12 @@ fun AnimatedConversionGauge(
                 text = "${animatedPct.roundToInt()}%",
                 style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
                 fontWeight = FontWeight.Bold,
-                color = SummaryTextPrimary
+                color = textPrimary
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                color = SummaryTextMuted,
+                color = textMuted,
                 maxLines = 1
             )
         }
@@ -276,11 +281,21 @@ fun SummaryCallMixDonutCard(
         ).value
     }
 
+    val textPrimary = summaryTextPrimary()
+    val textMuted = summaryTextMuted()
+    val divider = summaryDivider()
+    val track = summaryTrack()
+    val emerald = summaryEmerald()
+    val roseRed = summaryRoseRed()
+    val blue = summaryBlue()
+    val maroonTxt = summaryMaroonText()
+    val goldTxt = summaryGoldText()
+
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = SummaryCardSurface,
+        color = summaryCardSurface(),
         shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, SummaryHairlineGold),
+        border = BorderStroke(0.9.dp, summaryHairlineGold()),
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
@@ -294,28 +309,29 @@ fun SummaryCallMixDonutCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Call Activity Pulse",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = SummaryTextPrimary
+                        color = textPrimary
                     )
                     Text(
                         text = "Live mix across positive, enquiries & other calls",
                         style = MaterialTheme.typography.labelSmall,
-                        color = SummaryTextMuted
+                        color = textMuted
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(SummarySoftGold)
+                        .background(summarySoftGold())
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    LivePulseDot(color = LuxuryEmerald)
+                    LivePulseDot(color = emerald)
                     Text(
                         text = "LIVE",
                         style = MaterialTheme.typography.labelSmall.copy(
@@ -323,7 +339,7 @@ fun SummaryCallMixDonutCard(
                             letterSpacing = 0.8.sp
                         ),
                         fontWeight = FontWeight.Bold,
-                        color = SummaryGoldText
+                        color = goldTxt
                     )
                 }
             }
@@ -342,16 +358,14 @@ fun SummaryCallMixDonutCard(
                         val inset = strokePx / 2f + 4.dp.toPx()
                         val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
 
-                        // Soft breathing outer halo
                         drawCircle(
                             color = GoldAccent.copy(alpha = ringGlow),
                             radius = size.minDimension * 0.49f,
-                            style = Stroke(width = 1.5.dp.toPx())
+                            style = Stroke(width = 1.dp.toPx())
                         )
 
-                        // Warm pearl track
                         drawArc(
-                            color = Color(0xFFF1EAE0),
+                            color = track,
                             startAngle = 0f,
                             sweepAngle = 360f,
                             useCenter = false,
@@ -366,7 +380,7 @@ fun SummaryCallMixDonutCard(
                             if (posSweep > 0.5f) {
                                 val sweep = (posSweep - gap).coerceAtLeast(1f)
                                 drawArc(
-                                    color = LuxuryEmerald,
+                                    color = emerald,
                                     startAngle = start,
                                     sweepAngle = sweep,
                                     useCenter = false,
@@ -392,7 +406,7 @@ fun SummaryCallMixDonutCard(
                             if (negSweep > 0.5f) {
                                 val sweep = (negSweep - gap).coerceAtLeast(1f)
                                 drawArc(
-                                    color = LuxuryRoseRed,
+                                    color = roseRed,
                                     startAngle = start,
                                     sweepAngle = sweep,
                                     useCenter = false,
@@ -408,7 +422,7 @@ fun SummaryCallMixDonutCard(
                             text = "$animatedTotal",
                             style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMono),
                             fontWeight = FontWeight.Bold,
-                            color = SummaryTextPrimary
+                            color = textPrimary
                         )
                         Text(
                             text = "TOTAL CALLS",
@@ -416,7 +430,7 @@ fun SummaryCallMixDonutCard(
                                 fontSize = 9.sp,
                                 letterSpacing = 0.7.sp
                             ),
-                            color = SummaryTextMuted
+                            color = textMuted
                         )
                     }
                 }
@@ -429,7 +443,7 @@ fun SummaryCallMixDonutCard(
                         label = "Positive Calls",
                         count = positiveCalls,
                         total = categorizedTotal,
-                        color = LuxuryEmerald
+                        color = emerald
                     )
                     DonutLegendRow(
                         label = "Item Enquiries",
@@ -441,13 +455,13 @@ fun SummaryCallMixDonutCard(
                         label = "Other Calls",
                         count = negativeCalls,
                         total = categorizedTotal,
-                        color = LuxuryRoseRed
+                        color = roseRed
                     )
                 }
             }
 
             if (appointmentsCount > 0 || visitsCount > 0) {
-                HorizontalDivider(color = SummaryDividerLight)
+                HorizontalDivider(color = divider)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -455,20 +469,20 @@ fun SummaryCallMixDonutCard(
                     InlineFooterMetric(
                         label = "Appointments",
                         value = "$appointmentsCount",
-                        accent = LuxuryBlue,
+                        accent = blue,
                         modifier = Modifier.weight(1f)
                     )
                     Box(
                         modifier = Modifier
                             .width(1.dp)
                             .height(28.dp)
-                            .background(SummaryDividerLight)
+                            .background(divider)
                             .align(Alignment.CenterVertically)
                     )
                     InlineFooterMetric(
                         label = "Showroom Visits",
                         value = "$visitsCount",
-                        accent = MaroonPrimary,
+                        accent = maroonTxt,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -495,6 +509,9 @@ private fun DonutLegendRow(
         animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
         label = "legendBar"
     )
+    val textPrimary = summaryTextPrimary()
+    val textMuted = summaryTextMuted()
+    val track = summaryTrack()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -516,7 +533,7 @@ private fun DonutLegendRow(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = SummaryTextPrimary,
+                    color = textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -525,7 +542,7 @@ private fun DonutLegendRow(
                 text = "$animatedCount  ($pct%)",
                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
                 fontWeight = FontWeight.Bold,
-                color = if (count == 0) SummaryTextMuted else SummaryTextPrimary
+                color = if (count == 0) textMuted else textPrimary
             )
         }
         Box(
@@ -533,7 +550,7 @@ private fun DonutLegendRow(
                 .fillMaxWidth()
                 .height(4.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFFF1EAE0))
+                .background(track)
         ) {
             if (barFraction > 0.005f) {
                 Box(
@@ -569,7 +586,7 @@ private fun InlineFooterMetric(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = SummaryTextMuted,
+            color = summaryTextMuted(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -599,18 +616,24 @@ fun EditorialLedgerCard(
     modifier: Modifier = Modifier,
     warmGoldTint: Boolean = false
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val textPrimary = summaryTextPrimary()
+    val textMuted = summaryTextMuted()
+    val divider = summaryDivider()
     val maxCount = (items.maxOfOrNull { it.count } ?: 1).coerceAtLeast(1)
     val bgBrush = if (warmGoldTint) {
-        Brush.linearGradient(colors = listOf(Color(0xFFFFFDF8), Color(0xFFFCF4E1)))
+        if (isDark) Brush.linearGradient(colors = listOf(Color(0xFF2E1A1E), Color(0xFF33220E)))
+        else Brush.linearGradient(colors = listOf(Color(0xFFFFFDF8), Color(0xFFFCF4E1)))
     } else {
-        Brush.linearGradient(colors = listOf(Color(0xFFFFFFFF), Color(0xFFFCFAF7)))
+        if (isDark) Brush.linearGradient(colors = listOf(Color(0xFF29121E), Color(0xFF26101B)))
+        else Brush.linearGradient(colors = listOf(Color(0xFFFFFFFF), Color(0xFFFCFAF7)))
     }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = if (warmGoldTint) Color(0xFFFFFDF8) else SummaryCardSurface,
-        shadowElevation = 1.dp,
-        border = BorderStroke(1.dp, if (warmGoldTint) GoldAccent.copy(alpha = 0.42f) else SummaryHairlineGold),
+        color = summaryCardSurface(),
+        shadowElevation = if (isDark) 2.dp else 1.dp,
+        border = BorderStroke(0.9.dp, if (warmGoldTint) GoldAccent.copy(alpha = 0.45f) else summaryHairlineGold()),
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
@@ -636,7 +659,7 @@ fun EditorialLedgerCard(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.12f))
+                            .background(accentColor.copy(alpha = 0.14f))
                     ) {
                         Icon(
                             imageVector = icon,
@@ -650,14 +673,14 @@ fun EditorialLedgerCard(
                             text = title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = SummaryTextPrimary,
+                            color = textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SummaryTextMuted,
+                            color = textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -666,7 +689,7 @@ fun EditorialLedgerCard(
                 Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = accentColor.copy(alpha = 0.10f)
+                    color = accentColor.copy(alpha = 0.14f)
                 ) {
                     Text(
                         text = totalBadge,
@@ -680,7 +703,7 @@ fun EditorialLedgerCard(
 
             if (items.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = SummaryDividerLight)
+                HorizontalDivider(color = divider)
                 items.forEachIndexed { idx, item ->
                     EditorialLedgerRow(
                         item = item,
@@ -688,7 +711,7 @@ fun EditorialLedgerCard(
                         accentColor = accentColor
                     )
                     if (idx < items.lastIndex) {
-                        HorizontalDivider(color = SummaryDividerLight.copy(alpha = 0.65f))
+                        HorizontalDivider(color = divider.copy(alpha = 0.65f))
                     }
                 }
             }
@@ -703,6 +726,9 @@ private fun EditorialLedgerRow(
     accentColor: Color
 ) {
     val isZero = item.count == 0
+    val textPrimary = summaryTextPrimary()
+    val textMuted = summaryTextMuted()
+    val track = summaryTrack()
     val animatedCount by animateIntAsState(
         targetValue = item.count,
         animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
@@ -734,14 +760,14 @@ private fun EditorialLedgerRow(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (isZero) Color(0xFFD5CCC2) else accentColor)
+                        .background(if (isZero) textMuted.copy(alpha = 0.45f) else accentColor)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.label,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (isZero) FontWeight.Normal else FontWeight.SemiBold,
-                        color = if (isZero) SummaryTextMuted else SummaryTextPrimary,
+                        color = if (isZero) textMuted else textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -749,7 +775,7 @@ private fun EditorialLedgerRow(
                         Text(
                             text = item.subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SummaryTextMuted,
+                            color = textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -760,7 +786,7 @@ private fun EditorialLedgerRow(
                 text = "$animatedCount",
                 style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
                 fontWeight = FontWeight.Bold,
-                color = if (isZero) SummaryTextMuted else accentColor
+                color = if (isZero) textMuted else accentColor
             )
         }
         Box(
@@ -768,7 +794,7 @@ private fun EditorialLedgerRow(
                 .fillMaxWidth()
                 .height(4.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFFF3ECE2))
+                .background(track)
         ) {
             if (barFrac > 0.005f) {
                 Box(
@@ -805,11 +831,14 @@ fun EditorialQuadGridCard(
     items: List<QuadStatData>,
     modifier: Modifier = Modifier
 ) {
+    val textPrimary = summaryTextPrimary()
+    val textMuted = summaryTextMuted()
+    val divider = summaryDivider()
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = SummaryCardSurface,
+        color = summaryCardSurface(),
         shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, SummaryHairlineGold),
+        border = BorderStroke(0.9.dp, summaryHairlineGold()),
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
@@ -830,7 +859,7 @@ fun EditorialQuadGridCard(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(headerAccent.copy(alpha = 0.12f))
+                            .background(headerAccent.copy(alpha = 0.14f))
                     ) {
                         Icon(
                             imageVector = headerIcon,
@@ -844,14 +873,14 @@ fun EditorialQuadGridCard(
                             text = title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = SummaryTextPrimary,
+                            color = textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SummaryTextMuted,
+                            color = textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -860,7 +889,7 @@ fun EditorialQuadGridCard(
                 if (!headerBadge.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = headerAccent.copy(alpha = 0.10f)
+                        color = headerAccent.copy(alpha = 0.14f)
                     ) {
                         Text(
                             text = headerBadge,
@@ -874,7 +903,7 @@ fun EditorialQuadGridCard(
             }
 
             Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = SummaryDividerLight)
+            HorizontalDivider(color = divider)
 
             items.chunked(2).forEachIndexed { rowIdx, rowItems ->
                 Row(
@@ -894,7 +923,7 @@ fun EditorialQuadGridCard(
                                 modifier = Modifier
                                     .width(1.dp)
                                     .height(62.dp)
-                                    .background(SummaryDividerLight)
+                                    .background(divider)
                                     .align(Alignment.CenterVertically)
                             )
                         }
@@ -904,7 +933,7 @@ fun EditorialQuadGridCard(
                     }
                 }
                 if (rowIdx < (items.size - 1) / 2) {
-                    HorizontalDivider(color = SummaryDividerLight.copy(alpha = 0.7f))
+                    HorizontalDivider(color = divider.copy(alpha = 0.7f))
                 }
             }
         }
@@ -922,6 +951,7 @@ private fun QuadCell(
         animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
         label = "quadCellInt"
     )
+    val textMuted = summaryTextMuted()
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -940,7 +970,7 @@ private fun QuadCell(
                 text = stat.label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
-                color = SummaryTextMuted,
+                color = textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -956,7 +986,7 @@ private fun QuadCell(
         Text(
             text = stat.subtitle,
             style = MaterialTheme.typography.labelSmall,
-            color = SummaryTextMuted,
+            color = textMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -981,8 +1011,8 @@ fun SummaryEmptyStateCard(
 
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = SummaryCardSurface,
-        border = BorderStroke(1.dp, SummaryHairlineGold),
+        color = summaryCardSurface(),
+        border = BorderStroke(0.9.dp, summaryHairlineGold()),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -997,7 +1027,7 @@ fun SummaryEmptyStateCard(
                 modifier = Modifier
                     .size(56.dp)
                     .clip(CircleShape)
-                    .background(SummarySoftGold)
+                    .background(summarySoftGold())
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Diamond,
@@ -1010,12 +1040,12 @@ fun SummaryEmptyStateCard(
                 text = "No activity recorded yet",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = SummaryTextPrimary
+                color = summaryTextPrimary()
             )
             Text(
                 text = "Once calls, visits, or closed deals are saved for $periodDisplay, your live executive breakdown appears here automatically.",
                 style = MaterialTheme.typography.bodySmall,
-                color = SummaryTextMuted,
+                color = summaryTextMuted(),
                 textAlign = TextAlign.Center
             )
         }
@@ -1024,6 +1054,7 @@ fun SummaryEmptyStateCard(
 
 @Composable
 fun GoldOrnamentDivider(modifier: Modifier = Modifier) {
+    val lineColor = summaryHairlineGold()
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1035,7 +1066,7 @@ fun GoldOrnamentDivider(modifier: Modifier = Modifier) {
                 .height(0.8.dp)
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, SummaryHairlineGold)
+                        colors = listOf(Color.Transparent, lineColor)
                     )
                 )
         )
@@ -1051,7 +1082,7 @@ fun GoldOrnamentDivider(modifier: Modifier = Modifier) {
                 .height(0.8.dp)
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(SummaryHairlineGold, Color.Transparent)
+                        colors = listOf(lineColor, Color.Transparent)
                     )
                 )
         )

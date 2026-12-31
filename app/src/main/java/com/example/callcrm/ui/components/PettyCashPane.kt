@@ -177,7 +177,7 @@ fun PettyCashPane(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Refresh petty cash",
-                            tint = MaroonPrimary
+                            tint = brandAccentText()
                         )
                     }
                 }
@@ -216,7 +216,7 @@ fun PettyCashPane(
                             text = "Today Net Balance",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaroonPrimary
+                            color = brandAccentText()
                         )
                         Text(
                             text = FormatUtils.formatLkr(totals.netBalanceLkr),
@@ -508,7 +508,7 @@ fun PettyCashPane(
                                         Icon(
                                             imageVector = Icons.Rounded.Edit,
                                             contentDescription = "Edit ${entry.description}",
-                                            tint = MaroonPrimary,
+                                            tint = brandAccentText(),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }

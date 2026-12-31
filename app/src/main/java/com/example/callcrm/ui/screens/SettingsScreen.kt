@@ -113,6 +113,10 @@ import com.example.callcrm.ui.components.OfflineQueueCard
 import com.example.callcrm.ui.components.OverlayAndAutostartCard
 import com.example.callcrm.ui.components.RoleSwitcherAndAdminLoginDialog
 import com.example.callcrm.ui.components.TargetsAndMergeCard
+import com.example.callcrm.ui.components.brandAccentText
+import com.example.callcrm.ui.components.statusErrorText
+import com.example.callcrm.ui.components.statusSuccessText
+import com.example.callcrm.ui.components.statusWarningText
 import com.example.callcrm.util.DuplicateGroup
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.GoldBright
@@ -277,7 +281,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(MaroonDark, MaroonPrimary, MaroonHeaderEnd)
+                                colors = listOf(MaroonDark, Color(0xFF660B2F), MaroonPrimary)
                             )
                         )
                 ) {
@@ -287,9 +291,9 @@ fun SettingsScreen(
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.08f),
+                                        Color.White.copy(alpha = 0.05f),
                                         Color.Transparent,
-                                        GoldBright.copy(alpha = 0.06f)
+                                        GoldAccent.copy(alpha = 0.07f)
                                     )
                                 )
                             )
@@ -315,13 +319,13 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.5.dp)
+                        .height(1.dp)
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
-                                    GoldAccent.copy(alpha = 0.30f),
-                                    GoldBright,
-                                    GoldAccent.copy(alpha = 0.30f)
+                                    GoldAccent.copy(alpha = 0.18f),
+                                    GoldAccent.copy(alpha = 0.85f),
+                                    GoldAccent.copy(alpha = 0.18f)
                                 )
                             )
                         )
@@ -345,13 +349,13 @@ fun SettingsScreen(
                     text = "${activeRole.badgeEmoji} ${authSession.effectiveDisplayName} (${activeRole.displayName})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaroonPrimary
+                    color = brandAccentText()
                 )
                 if (authSession.displayEmail.isNotBlank()) {
                     Text(
                         text = "${authSession.displayEmail} • Remembered on this phone",
                         style = MaterialTheme.typography.bodySmall,
-                        color = StatusGreen,
+                        color = statusSuccessText(),
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -483,7 +487,7 @@ fun SettingsScreen(
             // Reminders, Overlay, SAF Folder, Lead Sources, Targets, Appearance, Reliability & Full Updater
             if (isSuperAdmin) {
                 // 1. Call Log Settings: "All Call Log" + "Add Member Number" directly below it
-                SettingsCard(title = "📲 Call Log Settings") {
+                SettingsCard(title = "📲 Call Log Settings", adminBadge = "Super Admin") {
                     Button(
                         onClick = onViewAllCallLogs,
                         shape = RoundedCornerShape(12.dp),
@@ -644,7 +648,7 @@ fun SettingsScreen(
                     onTestCustomServer = onTestCustomServer
                 )
 
-                SettingsCard(title = "🔄 Sync & Call Capture") {
+                SettingsCard(title = "🔄 Sync & Call Capture", adminBadge = "Super Admin") {
                     SettingsToggleRow(
                         title = "Auto-sync every 15 seconds",
                         subtitle = "Keeps lists live with web CRM while open",
@@ -718,7 +722,7 @@ fun SettingsScreen(
                     }
                 }
 
-                SettingsCard(title = "🛡️ Reliability & Permissions") {
+                SettingsCard(title = "🛡️ Reliability & Permissions", adminBadge = "Super Admin") {
                     OutlinedButton(
                         onClick = {
                             val intent = Intent(
@@ -971,6 +975,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsCard(
     title: String,
+    adminBadge: String? = null,
     content: @Composable () -> Unit
 ) {
     GoldBorderCard(
@@ -981,12 +986,35 @@ private fun SettingsCard(
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!adminBadge.isNullOrBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = GoldAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(0.75.dp, GoldAccent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = adminBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = brandAccentText(),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
             content()
         }
     }
@@ -1116,7 +1144,7 @@ private fun SimSlotRow(
                     Icon(
                         imageVector = Icons.Rounded.SimCard,
                         contentDescription = heading,
-                        tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (enabled) brandAccentText() else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                     Column {

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,7 +105,11 @@ import com.example.callcrm.ui.components.InfoChip
 import com.example.callcrm.ui.components.SearchBarField
 import com.example.callcrm.ui.components.TeamDailyLogsSheet
 import com.example.callcrm.ui.components.TodayTeamAudioSheet
+import com.example.callcrm.ui.components.brandAccentText
 import com.example.callcrm.ui.components.dialPhoneNumber
+import com.example.callcrm.ui.components.statusErrorText
+import com.example.callcrm.ui.components.statusSuccessText
+import com.example.callcrm.ui.components.statusWarningText
 import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.motion.staggeredEntrance
 import com.example.callcrm.ui.theme.GoldAccent
@@ -115,6 +120,7 @@ import com.example.callcrm.ui.theme.GoldBorderTopLight
 import com.example.callcrm.ui.theme.GoldBright
 import com.example.callcrm.ui.theme.JetBrainsMono
 import com.example.callcrm.ui.theme.LocalIsDarkTheme
+import com.example.callcrm.ui.theme.MaroonDark
 import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.MaroonShadowTint
 import com.example.callcrm.ui.theme.StatusAmber
@@ -319,9 +325,9 @@ fun RecentCallsScreen(
                             }
                         }
                     },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaroonPrimary,
-                    border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.8f)),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaroonDark,
+                    border = BorderStroke(0.9.dp, GoldAccent.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("open_today_team_audio_card")
@@ -329,6 +335,11 @@ fun RecentCallsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(MaroonDark, Color(0xFF6B0B36), MaroonPrimary)
+                                )
+                            )
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -405,9 +416,9 @@ fun RecentCallsScreen(
                             }
                         }
                     },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaroonPrimary.copy(alpha = 0.55f)),
+                    border = BorderStroke(0.9.dp, GoldAccent.copy(alpha = 0.40f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("open_team_daily_logs_card")
@@ -421,14 +432,14 @@ fun RecentCallsScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaroonPrimary.copy(alpha = 0.12f),
+                            color = brandAccentText().copy(alpha = 0.14f),
                             modifier = Modifier.size(40.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Groups,
                                     contentDescription = null,
-                                    tint = MaroonPrimary,
+                                    tint = brandAccentText(),
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -442,20 +453,22 @@ fun RecentCallsScreen(
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = teamDailyLogsError
                                     ?: "$totalTeamCalls calls • $totalTeamSaved saved • Tap to open profiles & audio",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (teamDailyLogsError != null) StatusRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (teamDailyLogsError != null) statusErrorText() else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         InfoChip(
                             text = if (isSuperAdmin) "Super Admin" else "Assigned",
-                            tint = MaroonPrimary
+                            tint = brandAccentText()
                         )
                     }
                 }
@@ -792,7 +805,9 @@ private fun RecentCallCard(
                     Text(
                         text = entry.phone,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
-                        color = MaterialTheme.colorScheme.primary
+                        color = brandAccentText(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -800,10 +815,12 @@ private fun RecentCallCard(
                     text = buildString {
                         append("Last: ${entry.direction}")
                         if (entry.callCount > 1) append(" (${entry.callCount} calls)")
-                        append(" • Today: ${entry.durationText} • ${entry.callDate} ${entry.time}")
+                        append(" • ${entry.durationText} • ${entry.callDate} ${entry.time}")
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 FlowRow(
@@ -811,7 +828,7 @@ private fun RecentCallCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (entry.callSource == "WhatsApp") {
-                        InfoChip(text = "WhatsApp", tint = StatusGreen)
+                        InfoChip(text = "WhatsApp", tint = statusSuccessText())
                     } else if (entry.callSource == "3CX") {
                         InfoChip(text = "3CX", tint = StatusBlue)
                     }
@@ -827,18 +844,18 @@ private fun RecentCallCard(
                         )
                     }
                     when {
-                        entry.isPendingSync -> InfoChip(text = "⏳ Pending Sync", tint = StatusAmber)
-                        entry.isSavedOnCallDate -> InfoChip(text = "✓ Saved", tint = StatusGreen)
-                        else -> InfoChip(text = "Not Saved", tint = StatusAmber)
+                        entry.isPendingSync -> InfoChip(text = "⏳ Pending Sync", tint = statusWarningText())
+                        entry.isSavedOnCallDate -> InfoChip(text = "✓ Saved", tint = statusSuccessText())
+                        else -> InfoChip(text = "Not Saved", tint = statusWarningText())
                     }
                     when {
                         entry.isRegularCustomer -> InfoChip(text = "★ Regular Customer", tint = GoldAccent)
-                        entry.isNewCustomer -> InfoChip(text = "New Customer", tint = StatusGreen)
+                        entry.isNewCustomer -> InfoChip(text = "New Customer", tint = statusSuccessText())
                         entry.isRegularCaller -> InfoChip(text = "Regular Caller", tint = StatusBlue)
-                        else -> InfoChip(text = "New Caller", tint = StatusAmber)
+                        else -> InfoChip(text = "New Caller", tint = statusWarningText())
                     }
                     if (entry.recordingStoragePath.isNotBlank()) {
-                        InfoChip(text = "🎙️ Audio", tint = MaroonPrimary)
+                        InfoChip(text = "🎙️ Audio", tint = brandAccentText())
                     }
                 }
             }
@@ -1210,7 +1227,7 @@ private fun CallCustomerDetailSheet(
                                                 .filter { it.isNotBlank() }
                                                 .joinToString(" • "),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaroonPrimary
+                                            color = brandAccentText()
                                         )
                                     }
                                 }
@@ -1222,7 +1239,7 @@ private fun CallCustomerDetailSheet(
                                     Text(
                                         text = "${FormatUtils.formatDurationSeconds(positionMs / 1000L)} / ${FormatUtils.formatDurationSeconds(totalDurationMs / 1000L)}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = brandAccentText()
                                     )
                                 }
                                 remoteError?.let { msg ->

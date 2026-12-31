@@ -357,13 +357,13 @@ fun AccountSignInScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
-                                color = MaroonPrimary
+                                color = brandAccentText()
                             )
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
                             text = "Forgot Password?",
-                            color = MaroonPrimary,
+                            color = brandAccentText(),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -516,14 +516,14 @@ fun AdminTeamAccountsCard(
                 listOf(CrmUserRole.ADMIN, CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF).forEach { r ->
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = MaroonPrimary.copy(alpha = 0.08f),
+                        color = brandAccentText().copy(alpha = 0.08f),
                         border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.35f))
                     ) {
                         Text(
                             text = "${r.badgeEmoji} ${r.displayName}: ${roleCounts[r] ?: 0}",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaroonPrimary,
+                            color = brandAccentText(),
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -736,7 +736,7 @@ fun AdminTeamAccountsCard(
                             Icon(
                                 imageVector = Icons.Rounded.Key,
                                 contentDescription = null,
-                                tint = MaroonPrimary,
+                                tint = brandAccentText(),
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
@@ -1094,7 +1094,7 @@ private fun TeamAccountRow(
                                 imageVector = Icons.Rounded.ContentCopy,
                                 contentDescription = "Copy email for ${account.displayName}",
                                 modifier = Modifier.size(16.dp),
-                                tint = MaroonPrimary
+                                tint = brandAccentText()
                             )
                         }
                     }
@@ -1207,7 +1207,7 @@ private fun TeamAccountRow(
                                     imageVector = Icons.Rounded.ContentCopy,
                                     contentDescription = "Copy password",
                                     modifier = Modifier.size(16.dp),
-                                    tint = MaroonPrimary
+                                    tint = brandAccentText()
                                 )
                             }
                         }

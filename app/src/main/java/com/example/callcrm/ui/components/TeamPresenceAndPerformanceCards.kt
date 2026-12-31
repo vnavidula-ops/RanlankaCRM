@@ -149,14 +149,14 @@ fun SuperAdminPresenceCardsSection(
                         .size(48.dp)
                         .testTag("super_admin_presence_refresh")
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh team activity", tint = MaroonPrimary)
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh team activity", tint = brandAccentText())
                 }
             }
 
             // Month switcher for Monthly Active Days
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -173,7 +173,7 @@ fun SuperAdminPresenceCardsSection(
                         text = "Active Days • $monthLabel",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaroonPrimary
+                        color = brandAccentText()
                     )
                     IconButton(onClick = { selectedMonthAnchor = FormatUtils.shiftMonth(selectedMonthAnchor, 1) }) {
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next month")
@@ -252,7 +252,7 @@ fun SuperAdminPresenceCardsSection(
                                         text = if (isOnlineNow) "ONLINE" else "OFFLINE",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isOnlineNow) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isOnlineNow) statusSuccessText() else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
@@ -294,7 +294,7 @@ private fun PresenceStatPill(label: String, value: String, highlight: Boolean = 
                 text = value,
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                 fontWeight = FontWeight.Bold,
-                color = if (highlight) MaroonPrimary else MaterialTheme.colorScheme.onSurface
+                color = if (highlight) brandAccentText() else MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -353,7 +353,7 @@ fun AdminCompactOverviewSection(
                     )
                 }
                 IconButton(onClick = onRefreshPresence, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh staff online", tint = MaroonPrimary)
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh staff online", tint = brandAccentText())
                 }
             }
 
@@ -361,8 +361,8 @@ fun AdminCompactOverviewSection(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OverviewTile("Saved Calls", "$totalSavedCalls", MaroonPrimary, Modifier.weight(1f))
-                OverviewTile("Closed Deals", "$closedDealsCount", StatusGreen, Modifier.weight(1f))
+                OverviewTile("Saved Calls", "$totalSavedCalls", brandAccentText(), Modifier.weight(1f))
+                OverviewTile("Closed Deals", "$closedDealsCount", statusSuccessText(), Modifier.weight(1f))
             }
             OverviewTile("Closed Volume", FormatUtils.formatLkr(closedVolumeLkr), GoldAccent, Modifier.fillMaxWidth())
 
@@ -372,7 +372,7 @@ fun AdminCompactOverviewSection(
                 text = "Staff Online Now (${onlineStaff.size})",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = if (onlineStaff.isNotEmpty()) StatusGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (onlineStaff.isNotEmpty()) statusSuccessText() else MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (onlineStaff.isEmpty()) {
                 Text(
@@ -560,7 +560,7 @@ fun StaffAndPettyCashPerformanceSection(
                             text = FormatUtils.formatLkr(row.volumeLkr),
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
                             fontWeight = FontWeight.Bold,
-                            color = MaroonPrimary
+                            color = brandAccentText()
                         )
                     }
                 }
@@ -584,7 +584,7 @@ fun StaffAndPettyCashPerformanceSection(
                     text = FormatUtils.formatLkr(cashTotals.netBalanceLkr),
                     style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
                     fontWeight = FontWeight.Bold,
-                    color = if (cashTotals.netBalanceLkr >= 0) StatusGreen else StatusRed
+                    color = if (cashTotals.netBalanceLkr >= 0) statusSuccessText() else statusErrorText()
                 )
             }
             Text(

@@ -211,12 +211,12 @@ fun LeadSourceChipPicker(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, tint = MaroonPrimary, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = brandAccentText(), modifier = Modifier.size(15.dp))
                         Text(
                             text = "Source: $effectiveValue, tap to change",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaroonPrimary
+                            color = brandAccentText()
                         )
                     }
                 }
@@ -371,7 +371,7 @@ fun ExistingCustomerCheckBanner(
                                 text = "Existing customer: ${existingProfile.primaryName.ifBlank { existingProfile.primaryPhone }}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaroonPrimary
+                                color = brandAccentText()
                             )
                             val last = existingProfile.lastInteraction
                             if (last != null) {
@@ -389,7 +389,7 @@ fun ExistingCustomerCheckBanner(
                                 onClick = { onAutoFillExisting(existingProfile) },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text("Auto-fill", fontWeight = FontWeight.Bold, color = MaroonPrimary)
+                                Text("Auto-fill", fontWeight = FontWeight.Bold, color = brandAccentText())
                             }
                         }
                     }

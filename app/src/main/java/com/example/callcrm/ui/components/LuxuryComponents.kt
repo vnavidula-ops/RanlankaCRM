@@ -139,9 +139,12 @@ import com.example.callcrm.ui.theme.MaroonHeaderEnd
 import com.example.callcrm.ui.theme.MaroonPrimary
 import com.example.callcrm.ui.theme.MaroonShadowTint
 import com.example.callcrm.ui.theme.StatusAmber
+import com.example.callcrm.ui.theme.StatusAmberBright
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
+import com.example.callcrm.ui.theme.StatusGreenBright
 import com.example.callcrm.ui.theme.StatusRed
+import com.example.callcrm.ui.theme.StatusRedBright
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -149,6 +152,18 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+
+@Composable
+fun brandAccentText(): Color = if (LocalIsDarkTheme.current) GoldBright else MaroonPrimary
+
+@Composable
+fun statusSuccessText(): Color = if (LocalIsDarkTheme.current) StatusGreenBright else StatusGreen
+
+@Composable
+fun statusWarningText(): Color = if (LocalIsDarkTheme.current) StatusAmberBright else StatusAmber
+
+@Composable
+fun statusErrorText(): Color = if (LocalIsDarkTheme.current) StatusRedBright else StatusRed
 
 /**
  * Atmospheric brand background with slow-drifting Royal Maroon & Metallic Gold light orbs
@@ -271,14 +286,14 @@ fun GoldBorderCard(
     Box(
         modifier = modifier
             .shadow(
-                elevation = if (isDark) 10.dp else 6.dp,
+                elevation = if (isDark) 6.dp else 4.dp,
                 shape = shape,
                 ambientColor = MaroonShadowTint,
                 spotColor = MaroonShadowTint
             )
             .clip(shape)
             .background(fillBrush)
-            .border(width = 1.dp, brush = borderBrush, shape = shape)
+            .border(width = 0.9.dp, brush = borderBrush, shape = shape)
             .then(if (onClick != null) Modifier.pressScale() else Modifier)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
@@ -1000,7 +1015,7 @@ fun CelebrationOverlay(
                         text = "Deal Closed!",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaroonPrimary
+                        color = brandAccentText()
                     )
                     if (customerName.isNotBlank()) {
                         Text(
@@ -1016,7 +1031,7 @@ fun CelebrationOverlay(
                             text = amountLabel,
                             style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
                             fontWeight = FontWeight.Bold,
-                            color = StatusGreen
+                            color = statusSuccessText()
                         )
                     }
                     Text(
@@ -1175,22 +1190,22 @@ fun LuxuryBottomNavBar(
                     label = "pillIndicatorOffset"
                 )
 
-                // Sliding glowing Royal Maroon pill indicator
+                // Sliding refined burgundy-magenta active pill with subtle gold rim
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
                         .width(slotWidth)
                         .height(56.dp)
-                        .padding(horizontal = 2.dp, vertical = 1.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .padding(horizontal = 3.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(18.dp))
                         .background(
                             if (isDark) {
-                                Brush.linearGradient(listOf(MaroonPrimary, MaroonDark))
+                                Brush.linearGradient(listOf(MaroonDark, MaroonPrimary))
                             } else {
-                                Brush.linearGradient(listOf(MaroonPrimary, MaroonHeaderEnd))
+                                Brush.linearGradient(listOf(MaroonDark, MaroonPrimary))
                             }
                         )
-                        .border(0.9.dp, GoldBright.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                        .border(0.85.dp, GoldAccent.copy(alpha = if (isDark) 0.72f else 0.58f), RoundedCornerShape(18.dp))
                 )
 
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -1200,7 +1215,7 @@ fun LuxuryBottomNavBar(
                         LaunchedEffect(isSelected) {
                             if (isSelected && !reduceMotion) {
                                 bounceScale.snapTo(1f)
-                                bounceScale.animateTo(1.22f, tween(110, easing = FastOutSlowInEasing))
+                                bounceScale.animateTo(1.10f, tween(95, easing = FastOutSlowInEasing))
                                 bounceScale.animateTo(1f, RanLankaMotion.snappySpring())
                             } else {
                                 bounceScale.snapTo(1f)
@@ -1209,7 +1224,7 @@ fun LuxuryBottomNavBar(
 
                         val iconTint by animateColorAsState(
                             targetValue = if (isSelected) GoldBright else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = RanLankaMotion.defaultTween(200),
+                            animationSpec = RanLankaMotion.defaultTween(180),
                             label = "navIconTint_$idx"
                         )
                         val labelAlpha by animateFloatAsState(
@@ -1306,7 +1321,7 @@ fun LuxurySplashOverlay(
             .graphicsLayer { this.alpha = alpha.value }
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(MaroonDark, MaroonPrimary, Color(0xFF3E0023))
+                    colors = listOf(Color(0xFF180A12), MaroonDark, Color(0xFF3E0A26))
                 )
             )
             .clickable(

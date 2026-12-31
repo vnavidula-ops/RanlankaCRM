@@ -42,16 +42,16 @@ private val CallCrmLightColorScheme = lightColorScheme(
 )
 
 private val CallCrmDarkColorScheme = darkColorScheme(
-    primary = MaroonLight,
+    primary = MaroonPrimary,
     onPrimary = Color.White,
     primaryContainer = MaroonContainerDark,
     onPrimaryContainer = OnMaroonContainerDark,
-    secondary = GoldBright,
-    onSecondary = Color(0xFF2A1F00),
+    secondary = GoldAccent,
+    onSecondary = Color(0xFF1F1600),
     secondaryContainer = GoldContainerDark,
     onSecondaryContainer = OnGoldContainerDark,
-    tertiary = GoldAccent,
-    onTertiary = Color(0xFF2A1F00),
+    tertiary = GoldBright,
+    onTertiary = Color(0xFF241A00),
     background = ObsidianBackground,
     onBackground = TextPrimaryDark,
     surface = VelvetSurface,
@@ -59,8 +59,8 @@ private val CallCrmDarkColorScheme = darkColorScheme(
     surfaceVariant = VelvetSurfaceElevated,
     onSurfaceVariant = TextSecondaryDark,
     outline = CardBorderDark,
-    outlineVariant = CardBorderDark,
-    error = Color(0xFFF87171),
+    outlineVariant = Color(0x2EC59B27),
+    error = StatusRedBright,
     onError = Color(0xFF450A0A),
     errorContainer = StatusRedContainerDark,
     onErrorContainer = Color(0xFFFCA5A5)
@@ -70,7 +70,7 @@ val CallCrmShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 val LocalIsDarkTheme = compositionLocalOf { false }

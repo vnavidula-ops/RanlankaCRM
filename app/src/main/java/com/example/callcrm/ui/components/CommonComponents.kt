@@ -131,6 +131,7 @@ import com.example.callcrm.ui.theme.MaroonShadowTint
 import com.example.callcrm.ui.theme.StatusAmber
 import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
+import com.example.callcrm.ui.theme.StatusGreenBright
 import com.example.callcrm.ui.theme.StatusRed
 import com.example.callcrm.util.FormatUtils
 import com.example.callcrm.util.SriLankaLocations
@@ -173,20 +174,20 @@ fun CallCrmTopBar(
             .fillMaxWidth()
             .background(
                 Brush.linearGradient(
-                    colors = listOf(MaroonDark, MaroonPrimary, MaroonHeaderEnd)
+                    colors = listOf(MaroonDark, Color(0xFF660B2F), MaroonPrimary)
                 )
             )
     ) {
-        // Subtle diagonal glass highlight sweep across the Royal Maroon header
+        // Subtle diagonal sheen across the deep burgundy header
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(
                     Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.05f),
                             Color.Transparent,
-                            GoldBright.copy(alpha = 0.06f)
+                            GoldAccent.copy(alpha = 0.07f)
                         )
                     )
                 )
@@ -281,17 +282,17 @@ fun CallCrmTopBar(
                 }
             }
         )
-        // Thin metallic gold hairline underneath header
+        // Thin refined gold hairline underneath header
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(1.5.dp)
+                .height(1.dp)
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
-                            GoldAccent.copy(alpha = 0.30f),
-                            GoldBright,
-                            GoldAccent.copy(alpha = 0.30f)
+                            GoldAccent.copy(alpha = 0.18f),
+                            GoldAccent.copy(alpha = 0.85f),
+                            GoldAccent.copy(alpha = 0.18f)
                         )
                     )
                 )
@@ -384,7 +385,7 @@ fun SearchBarField(
             )
         },
         colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = GoldAccent,
+            focusedBorderColor = if (LocalIsDarkTheme.current) GoldBright else GoldAccent,
             unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
             focusedContainerColor = MaterialTheme.colorScheme.surface,
             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -863,14 +864,14 @@ fun CrmRecordCard(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(
-                elevation = if (isDark) 10.dp else 6.dp,
+                elevation = if (isDark) 6.dp else 4.dp,
                 shape = cardShape,
                 ambientColor = MaroonShadowTint,
                 spotColor = MaroonShadowTint
             )
             .clip(cardShape)
             .background(fillBrush)
-            .border(width = 1.dp, brush = borderBrush, shape = cardShape)
+            .border(width = 0.9.dp, brush = borderBrush, shape = cardShape)
             .pressScale()
             .clickable(onClick = onClick)
     ) {
@@ -1003,18 +1004,18 @@ fun CrmRecordCard(
                                             text = "New Customer",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = StatusGreen
+                                            color = if (isDark) StatusGreenBright else StatusGreen
                                         )
                                         Icon(
                                             imageVector = Icons.Rounded.SwapHoriz,
                                             contentDescription = "Switch to Regular Customer",
-                                            tint = StatusGreen,
+                                            tint = if (isDark) StatusGreenBright else StatusGreen,
                                             modifier = Modifier.size(12.dp)
                                         )
                                     }
                                 }
                             } else {
-                                InfoChip(text = "New Customer", tint = StatusGreen)
+                                InfoChip(text = "New Customer", tint = if (isDark) StatusGreenBright else StatusGreen)
                             }
                         } else if (isRegularCaller) {
                             InfoChip(text = "Regular Caller", tint = StatusBlue)
@@ -1027,7 +1028,9 @@ fun CrmRecordCard(
                         Text(
                             text = record.phone,
                             style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
-                            color = MaterialTheme.colorScheme.primary
+                            color = if (isDark) GoldBright else MaroonPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

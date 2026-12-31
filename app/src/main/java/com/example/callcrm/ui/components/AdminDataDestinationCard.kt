@@ -199,7 +199,7 @@ fun AdminDataDestinationCard(
                     Icon(
                         imageVector = Icons.Rounded.Dns,
                         contentDescription = null,
-                        tint = MaroonPrimary,
+                        tint = brandAccentText(),
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -218,7 +218,7 @@ fun AdminDataDestinationCard(
                         text = "Super Admin Only",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaroonPrimary,
+                        color = brandAccentText(),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -297,13 +297,13 @@ fun AdminDataDestinationCard(
                     Text(
                         text = "Firestore Paths ($collectionPath / $stateDoc)",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaroonPrimary,
+                        color = brandAccentText(),
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
                         imageVector = if (showAdvancedPaths) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = if (showAdvancedPaths) "Hide Firestore paths" else "Show Firestore paths",
-                        tint = MaroonPrimary
+                        tint = brandAccentText()
                     )
                 }
             }

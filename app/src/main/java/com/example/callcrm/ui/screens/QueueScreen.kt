@@ -59,8 +59,10 @@ import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.ui.components.CrmRecordCard
 import com.example.callcrm.ui.components.EmptyState
+import com.example.callcrm.ui.components.GoldBorderCard
 import com.example.callcrm.ui.components.SearchBarField
 import com.example.callcrm.ui.components.SectionHeader
+import com.example.callcrm.ui.components.brandAccentText
 import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.motion.staggeredEntrance
 import com.example.callcrm.ui.theme.GoldAccent
@@ -235,7 +237,7 @@ fun QueueScreen(
                         " Photo",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = brandAccentText()
                     )
                 }
             }
@@ -264,28 +266,36 @@ fun QueueScreen(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
 
             if (queueItems.isEmpty()) {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 18.dp, bottom = 96.dp),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    EmptyState(
-                        title = when (filter) {
-                            QueueFilter.TODAY_QUEUE -> "Today's queue is clear"
-                            QueueFilter.VISITED -> "No Visited Only customers today"
-                            QueueFilter.CLOSED_CUSTOMERS -> "No Closed Customers today"
-                            QueueFilter.APPOINTMENTS -> "No appointments today"
-                        },
-                        subtitle = when (filter) {
-                            QueueFilter.TODAY_QUEUE -> "Only today's Appointments, Will Come, and Direct Walk-Ins appear here."
-                            QueueFilter.VISITED -> "Only today's Visited Only customers appear here. Past records are on Web CRM."
-                            QueueFilter.CLOSED_CUSTOMERS -> "Only today's closed deals appear here. Past closed history is on Web CRM."
-                            QueueFilter.APPOINTMENTS -> "Only today's scheduled appointments appear here."
-                        },
-                        icon = Icons.Rounded.Diamond
-                    )
+                    GoldBorderCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                        cornerRadius = 22.dp
+                    ) {
+                        EmptyState(
+                            title = when (filter) {
+                                QueueFilter.TODAY_QUEUE -> "Today's queue is clear"
+                                QueueFilter.VISITED -> "No Visited Only customers today"
+                                QueueFilter.CLOSED_CUSTOMERS -> "No Closed Customers today"
+                                QueueFilter.APPOINTMENTS -> "No appointments today"
+                            },
+                            subtitle = when (filter) {
+                                QueueFilter.TODAY_QUEUE -> "Only today's Appointments, Will Come, and Direct Walk-Ins appear here."
+                                QueueFilter.VISITED -> "Only today's Visited Only customers appear here. Past records are on Web CRM."
+                                QueueFilter.CLOSED_CUSTOMERS -> "Only today's closed deals appear here. Past closed history is on Web CRM."
+                                QueueFilter.APPOINTMENTS -> "Only today's scheduled appointments appear here."
+                            },
+                            icon = Icons.Rounded.Diamond
+                        )
+                    }
                 }
             } else {
                 LazyColumn(

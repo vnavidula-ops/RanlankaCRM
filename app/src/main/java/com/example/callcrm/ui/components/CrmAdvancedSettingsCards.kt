@@ -91,7 +91,7 @@ fun DailyReminderSlotsCard(
                 text = "🔔 Daily Follow-Up Reminders (Asia/Colombo)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaroonPrimary
+                color = brandAccentText()
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -124,7 +124,7 @@ fun DailyReminderSlotsCard(
                         Text(
                             text = "%02d:%02d".format(slot.hour, slot.minute),
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
-                            color = MaroonPrimary
+                            color = brandAccentText()
                         )
                     }
                     OutlinedButton(
@@ -215,7 +215,7 @@ fun OverlayAndAutostartCard(
                 text = "📞 Incoming Call Popup & Autostart",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaroonPrimary
+                color = brandAccentText()
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -310,7 +310,7 @@ fun CallRecordingsSafCard(
                 text = "🎙️ Call Recordings Folder (Phone's Own)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaroonPrimary
+                color = brandAccentText()
             )
             Text(
                 text = if (folderUri.isBlank()) {
@@ -418,7 +418,7 @@ fun LeadSourcesEditorCard(
                 text = "📣 \"How Did You Find Us?\" Options",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaroonPrimary
+                color = brandAccentText()
             )
             Text(
                 text = DefaultLeadSources.SINHALA_PROMPT,
@@ -549,7 +549,7 @@ fun TargetsAndMergeCard(
                 text = "🎯 Sales Targets & Data Tools",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaroonPrimary
+                color = brandAccentText()
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
