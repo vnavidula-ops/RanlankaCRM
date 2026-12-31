@@ -99,7 +99,13 @@ import com.example.callcrm.model.AuthSessionState
 import com.example.callcrm.model.CrmAccessControlConfig
 import com.example.callcrm.model.CrmRecord
 import com.example.callcrm.model.CrmUserRole
+import com.example.callcrm.model.PettyCashEntry
+import com.example.callcrm.model.TeamMemberPresence
+import com.example.callcrm.data.CrmRepository
+import com.example.callcrm.ui.components.AdminCompactOverviewSection
 import com.example.callcrm.ui.components.CustomDateRangePickerModal
+import com.example.callcrm.ui.components.StaffAndPettyCashPerformanceSection
+import com.example.callcrm.ui.components.SuperAdminPresenceCardsSection
 import com.example.callcrm.ui.components.EditorialLedgerCard
 import com.example.callcrm.ui.components.EditorialQuadGridCard
 import com.example.callcrm.ui.components.GoldAmbientAuraBackground
@@ -158,12 +164,21 @@ fun SummaryScreen(
         cb(Result.failure(IllegalStateException("Unavailable")))
     },
     onSignOutAccount: () -> Unit = {},
-    allRecords: List<CrmRecord> = records
+    allRecords: List<CrmRecord> = records,
+    teamPresence: List<TeamMemberPresence> = emptyList(),
+    todayPettyCash: List<PettyCashEntry> = emptyList(),
+    onRefreshPresence: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = remember { FormatUtils.todayDate() }
     val activeRole = authSession.effectiveRole
+    val isSuperAdmin = authSession.isSuperAdmin
+    val isManagerial = remember(accessControl, authSession) { accessControl.isManagerialSession(authSession) }
+    val canSeeFullSummary = remember(accessControl, authSession, isSuperAdmin) {
+        isSuperAdmin || accessControl.canSessionViewAllSummary(authSession)
+    }
+    val showDetailedCards = canSeeFullSummary || !isManagerial
 
     var selectedDate by remember { mutableStateOf(today) }
     var selectedPeriod by remember { mutableStateOf(SummaryPeriod.TODAY) }
@@ -321,42 +336,70 @@ fun SummaryScreen(
                     )
                 }
 
-                // TOP CARD: "Where customers come from" (Lead Source Analytics)
-                StaggeredReveal(delayMillis = 40) {
-                    LeadSourceReportCard(
-                        records = roleScopedRecords,
-                        startDate = summary.startDate,
-                        endDate = summary.endDate,
-                        availableCompanies = visibleCompanyNames,
-                        onExportCsv = { analytics ->
-                            scope.launch {
-                                val res = withContext(Dispatchers.IO) {
-                                    SummaryCsvExporter.exportLeadSourceCsv(
-                                        context = context,
-                                        analytics = analytics,
-                                        startDate = summary.startDate,
-                                        endDate = summary.endDate
-                                    )
-                                }
-                                res.onSuccess { exp ->
-                                    onShowMessage("Saved ${exp.fileName}")
-                                    exp.shareUri?.let { SummaryCsvExporter.launchShareCsv(context, it, exp.fileName) }
-                                }.onFailure { err ->
-                                    onShowMessage("CSV export failed: ${err.message}")
-                                }
-                            }
-                        },
-                        onOpenMultiCompanyReport = { showMultiCompanyDialog = true }
-                    )
+                // 1A. SUPER ADMIN ONLY: Daily online/off time & monthly active days cards
+                if (isSuperAdmin) {
+                    StaggeredReveal(delayMillis = 25) {
+                        SuperAdminPresenceCardsSection(
+                            presenceList = teamPresence,
+                            accessControl = accessControl,
+                            onRefresh = onRefreshPresence
+                        )
+                    }
+                } else if (isManagerial) {
+                    // 1B. Admin / Boss / Manager default view: Staff online + total saved + closed deals ONLY
+                    StaggeredReveal(delayMillis = 25) {
+                        AdminCompactOverviewSection(
+                            presenceList = teamPresence,
+                            totalSavedCalls = summary.totalCalls,
+                            closedDealsCount = summary.closedBusinessCount,
+                            closedVolumeLkr = summary.dealTotalLkr,
+                            todayPettyCash = todayPettyCash,
+                            periodDisplay = periodDisplay,
+                            canSeeFullSummary = canSeeFullSummary,
+                            onRefreshPresence = onRefreshPresence
+                        )
+                    }
                 }
 
-                // Follow-Up & Conversion Health Card (unified follow-up rule)
-                StaggeredReveal(delayMillis = 50) {
-                    FollowUpConversionCard(
-                        scopedRecords = roleScopedRecords,
-                        allRecords = allRecords,
-                        today = today
-                    )
+                // Detailed Lead Source & Follow-Up Health (Super Admin + selected canViewAllSummary Admins + Staff own scope)
+                if (showDetailedCards) {
+                    // TOP CARD: "Where customers come from" (Lead Source Analytics)
+                    StaggeredReveal(delayMillis = 40) {
+                        LeadSourceReportCard(
+                            records = roleScopedRecords,
+                            startDate = summary.startDate,
+                            endDate = summary.endDate,
+                            availableCompanies = visibleCompanyNames,
+                            onExportCsv = { analytics ->
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        SummaryCsvExporter.exportLeadSourceCsv(
+                                            context = context,
+                                            analytics = analytics,
+                                            startDate = summary.startDate,
+                                            endDate = summary.endDate
+                                        )
+                                    }
+                                    res.onSuccess { exp ->
+                                        onShowMessage("Saved ${exp.fileName}")
+                                        exp.shareUri?.let { SummaryCsvExporter.launchShareCsv(context, it, exp.fileName) }
+                                    }.onFailure { err ->
+                                        onShowMessage("CSV export failed: ${err.message}")
+                                    }
+                                }
+                            },
+                            onOpenMultiCompanyReport = { showMultiCompanyDialog = true }
+                        )
+                    }
+
+                    // Follow-Up & Conversion Health Card (unified follow-up rule)
+                    StaggeredReveal(delayMillis = 50) {
+                        FollowUpConversionCard(
+                            scopedRecords = roleScopedRecords,
+                            allRecords = allRecords,
+                            today = today
+                        )
+                    }
                 }
 
                 // 2. Refined Period, Date & Company Controls (clean airy strip — no nested clutter)
@@ -655,7 +698,8 @@ fun SummaryScreen(
                 }
 
                 // 3. Sleek Primary Export Bar (WhatsApp Copy, Download PDF, Share PDF)
-                StaggeredReveal(delayMillis = 100) {
+                if (showDetailedCards) {
+                    StaggeredReveal(delayMillis = 100) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -865,9 +909,10 @@ fun SummaryScreen(
                         }
                     }
                 }
+                }
 
                 // 4. Visual Call Activity Pulse (Shimmer while initial loading, then Animated Live Donut Chart)
-                StaggeredReveal(delayMillis = 140) {
+                if (showDetailedCards) StaggeredReveal(delayMillis = 140) {
                     if (isRefreshing && records.isEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             ShimmerSkeleton(
@@ -908,7 +953,7 @@ fun SummaryScreen(
                 ).let { if (effectiveHideZeros) it.filter { item -> item.count > 0 } else it }
 
                 AnimatedVisibility(
-                    visible = positiveItems.isNotEmpty(),
+                    visible = showDetailedCards && positiveItems.isNotEmpty(),
                     enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
@@ -931,7 +976,7 @@ fun SummaryScreen(
                 ).let { if (effectiveHideZeros) it.filter { item -> item.count > 0 } else it }
 
                 AnimatedVisibility(
-                    visible = negativeItems.isNotEmpty(),
+                    visible = showDetailedCards && negativeItems.isNotEmpty(),
                     enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
@@ -955,7 +1000,7 @@ fun SummaryScreen(
                 ).let { if (effectiveHideZeros) it.filter { item -> item.count > 0 } else it }
 
                 AnimatedVisibility(
-                    visible = enquiryItems.isNotEmpty(),
+                    visible = showDetailedCards && enquiryItems.isNotEmpty(),
                     enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
@@ -1006,7 +1051,7 @@ fun SummaryScreen(
                 }
 
                 AnimatedVisibility(
-                    visible = closedQuadItems.isNotEmpty(),
+                    visible = showDetailedCards && closedQuadItems.isNotEmpty(),
                     enter = fadeIn(tween(240)) + expandVertically(tween(240)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
@@ -1020,9 +1065,26 @@ fun SummaryScreen(
                     )
                 }
 
+                // 8B. Staff Performance & Petty Cash (Super Admin + selected canViewAllSummary Admins ONLY)
+                if (canSeeFullSummary) {
+                    val periodRecords = remember(roleScopedRecords, summary.startDate, summary.endDate) {
+                        roleScopedRecords.filter { rec ->
+                            val d = CrmRepository.recordCallDateIso(rec)
+                            d.length == 10 && d >= summary.startDate && d <= summary.endDate
+                        }
+                    }
+                    StaggeredReveal(delayMillis = 155) {
+                        StaffAndPettyCashPerformanceSection(
+                            periodRecords = periodRecords,
+                            todayPettyCash = todayPettyCash,
+                            periodDisplay = periodDisplay
+                        )
+                    }
+                }
+
                 // 9. Company Performance Cards
                 AnimatedVisibility(
-                    visible = summary.companyBreakdowns.isNotEmpty(),
+                    visible = showDetailedCards && summary.companyBreakdowns.isNotEmpty(),
                     enter = fadeIn(tween(260)) + expandVertically(tween(260)),
                     exit = fadeOut(tween(180)) + shrinkVertically(tween(180))
                 ) {
@@ -1044,7 +1106,7 @@ fun SummaryScreen(
                 }
 
                 // 10. Overall CRM Snapshot (Clean Executive Closing Card)
-                StaggeredReveal(delayMillis = 180) {
+                if (showDetailedCards) StaggeredReveal(delayMillis = 180) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),

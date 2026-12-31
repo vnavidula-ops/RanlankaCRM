@@ -387,6 +387,10 @@ object FirestoreRestCodec {
             } else {
                 emptyList()
             }
+            val rawViewable = readStringList(mapFields.optJSONObject("viewableCallLogEmails"))
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() && !it.equals(email, ignoreCase = true) }
+                .distinct()
             result.add(
                 com.example.callcrm.model.CrmUserAccount(
                     uid = readString(mapFields.optJSONObject("uid")).trim(),
@@ -394,6 +398,12 @@ object FirestoreRestCodec {
                     displayName = readString(mapFields.optJSONObject("displayName")).trim(),
                     role = role,
                     assignedCompanies = assigned,
+                    viewableCallLogEmails = rawViewable,
+                    canViewAllSummary = if (mapFields.has("canViewAllSummary")) {
+                        readBoolean(mapFields.optJSONObject("canViewAllSummary"))
+                    } else {
+                        false
+                    },
                     active = active,
                     createdAt = readString(mapFields.optJSONObject("createdAt")).trim()
                 )
@@ -416,6 +426,10 @@ object FirestoreRestCodec {
                 acc.assignedCompanies,
                 fallbackToDefaults = false
             ).filter { it.lowercase() in allowedCompaniesLower }
+            val cleanViewable = acc.viewableCallLogEmails
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() && !it.equals(cleanEmail, ignoreCase = true) }
+                .distinct()
             // Never store passwords or auth tokens in Firestore — metadata only.
             val fields = JSONObject().apply {
                 put("uid", stringVal(acc.uid.trim()))
@@ -423,6 +437,8 @@ object FirestoreRestCodec {
                 put("displayName", stringVal(acc.displayName.trim()))
                 put("role", stringVal(acc.role.name))
                 put("assignedCompanies", stringArrayVal(cleanAssigned))
+                put("viewableCallLogEmails", stringArrayVal(cleanViewable))
+                put("canViewAllSummary", boolVal(acc.canViewAllSummary))
                 put("active", boolVal(acc.active))
                 put("createdAt", stringVal(acc.createdAt.trim()))
             }

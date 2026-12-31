@@ -104,6 +104,18 @@ import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.model.SyncStatusType
 import com.example.callcrm.ui.motion.pressScale
+import com.example.callcrm.ui.theme.GlassBorderBottomDark
+import com.example.callcrm.ui.theme.GlassBorderBottomLight
+import com.example.callcrm.ui.theme.GlassBorderHighlightDark
+import com.example.callcrm.ui.theme.GlassBorderHighlightLight
+import com.example.callcrm.ui.theme.GlassBorderMidDark
+import com.example.callcrm.ui.theme.GlassBorderMidLight
+import com.example.callcrm.ui.theme.GlassFillBottomDark
+import com.example.callcrm.ui.theme.GlassFillBottomLight
+import com.example.callcrm.ui.theme.GlassFillTopDark
+import com.example.callcrm.ui.theme.GlassFillTopLight
+import com.example.callcrm.ui.theme.GlassInnerSheenDark
+import com.example.callcrm.ui.theme.GlassInnerSheenLight
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.GoldBorderBottomDark
 import com.example.callcrm.ui.theme.GoldBorderBottomLight
@@ -156,15 +168,30 @@ fun CallCrmTopBar(
         label = "syncSpinAngle"
     )
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                Brush.horizontalGradient(
+                Brush.linearGradient(
                     colors = listOf(MaroonDark, MaroonPrimary, MaroonHeaderEnd)
                 )
             )
     ) {
+        // Subtle diagonal glass highlight sweep across the Royal Maroon header
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.08f),
+                            Color.Transparent,
+                            GoldBright.copy(alpha = 0.06f)
+                        )
+                    )
+                )
+        )
+        Column(modifier = Modifier.fillMaxWidth()) {
         TopAppBar(
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = Color.Transparent,
@@ -262,13 +289,14 @@ fun CallCrmTopBar(
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
-                            GoldAccent.copy(alpha = 0.35f),
+                            GoldAccent.copy(alpha = 0.30f),
                             GoldBright,
-                            GoldAccent.copy(alpha = 0.35f)
+                            GoldAccent.copy(alpha = 0.30f)
                         )
                     )
                 )
         )
+        }
     }
 }
 
@@ -794,15 +822,33 @@ fun CrmRecordCard(
         effectiveDueDate.isNotBlank() && FormatUtils.isDateOverdue(effectiveDueDate, today)
 
     val isDark = LocalIsDarkTheme.current
-    val cardShape = RoundedCornerShape(20.dp)
+    val cardShape = RoundedCornerShape(22.dp)
+    val fillBrush = Brush.linearGradient(
+        colors = if (isDark) {
+            listOf(GlassFillTopDark, GlassFillBottomDark)
+        } else {
+            listOf(GlassFillTopLight, GlassFillBottomLight)
+        }
+    )
     val borderBrush = if (isOverdue) {
-        Brush.verticalGradient(
-            listOf(StatusRed.copy(alpha = 0.65f), StatusRed.copy(alpha = 0.30f))
+        Brush.linearGradient(
+            listOf(
+                if (isDark) GlassBorderHighlightDark else Color.White.copy(alpha = 0.85f),
+                StatusRed.copy(alpha = 0.72f),
+                StatusRed.copy(alpha = 0.35f)
+            )
         )
     } else if (isDark) {
-        Brush.verticalGradient(listOf(GoldBorderTopDark, GoldBorderBottomDark))
+        Brush.linearGradient(listOf(GlassBorderHighlightDark, GlassBorderMidDark, GlassBorderBottomDark))
     } else {
-        Brush.verticalGradient(listOf(GoldBorderTopLight, GoldBorderBottomLight))
+        Brush.linearGradient(listOf(GlassBorderHighlightLight, GlassBorderMidLight, GlassBorderBottomLight))
+    }
+    val innerSheenColor = if (isOverdue) {
+        StatusRed.copy(alpha = 0.25f)
+    } else if (isDark) {
+        GlassInnerSheenDark
+    } else {
+        GlassInnerSheenLight
     }
     val initials = remember(record.customerName) {
         record.customerName.trim()
@@ -813,21 +859,33 @@ fun CrmRecordCard(
             .ifBlank { "?" }
     }
 
-    Surface(
-        onClick = onClick,
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(width = 1.dp, brush = borderBrush),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(
-                elevation = if (isDark) 6.dp else 4.dp,
+                elevation = if (isDark) 10.dp else 6.dp,
                 shape = cardShape,
                 ambientColor = MaroonShadowTint,
                 spotColor = MaroonShadowTint
             )
+            .clip(cardShape)
+            .background(fillBrush)
+            .border(width = 1.dp, brush = borderBrush, shape = cardShape)
             .pressScale()
+            .clickable(onClick = onClick)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+                .height(1.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, innerSheenColor, Color.Transparent)
+                    )
+                )
+        )
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneLocked
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -94,11 +95,14 @@ import com.example.callcrm.data.DeviceCallLogReader
 import com.example.callcrm.model.BossCallLogPayload
 import com.example.callcrm.model.CallRecordingFile
 import com.example.callcrm.model.DeviceCallLogEntry
+import com.example.callcrm.model.TeamDailyCallEntry
+import com.example.callcrm.model.TeamMemberDailyLog
 import com.example.callcrm.model.TodayTempRecording
 import com.example.callcrm.ui.components.AiCallAnalysisCard
 import com.example.callcrm.ui.components.EmptyState
 import com.example.callcrm.ui.components.InfoChip
 import com.example.callcrm.ui.components.SearchBarField
+import com.example.callcrm.ui.components.TeamDailyLogsSheet
 import com.example.callcrm.ui.components.TodayTeamAudioSheet
 import com.example.callcrm.ui.components.dialPhoneNumber
 import com.example.callcrm.ui.motion.pressScale
@@ -149,23 +153,32 @@ fun RecentCallsScreen(
     onToggleShowTodayOnly: () -> Unit,
     onRequestPermissions: () -> Unit,
     isAdmin: Boolean = false,
+    isSuperAdmin: Boolean = false,
+    canViewTeamDailyLogs: Boolean = isSuperAdmin,
     isBoss: Boolean = false,
     bossCalls: List<DeviceCallLogEntry> = emptyList(),
     bossCallMeta: BossCallLogPayload = BossCallLogPayload(),
     onLoadRemoteRecording: (suspend (DeviceCallLogEntry) -> Result<File>)? = null,
     todayTeamRecordings: List<TodayTempRecording> = emptyList(),
     onRefreshTodayTeamAudio: ((Result<Int>) -> Unit) -> Unit = {},
-    onLoadTodayTeamAudioFile: (suspend (TodayTempRecording) -> Result<File>)? = null
+    onLoadTodayTeamAudioFile: (suspend (TodayTempRecording) -> Result<File>)? = null,
+    teamDailyLogs: List<TeamMemberDailyLog> = emptyList(),
+    onRefreshTeamDailyLogs: ((Result<Int>) -> Unit) -> Unit = {},
+    onLoadTeamCallAudioFile: (suspend (TeamMemberDailyLog, TeamDailyCallEntry) -> Result<File>)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val hasPermission = remember(calls) { DeviceCallLogReader.hasCallLogPermission(context) }
-    val canAccessTodayTeamAudio = isAdmin || isBoss
+    val canAccessTodayTeamAudio = canViewTeamDailyLogs
+    val showBossCallsTab = isSuperAdmin || bossCalls.isNotEmpty()
     var showTodayTeamAudioSheet by remember { mutableStateOf(false) }
     var refreshingTeamAudio by remember { mutableStateOf(false) }
     var teamAudioBannerError by remember { mutableStateOf<String?>(null) }
-    var viewingBossCalls by remember(isAdmin) { mutableStateOf(false) }
-    val activeCalls = if (isAdmin && viewingBossCalls) bossCalls else calls
+    var showTeamDailyLogsSheet by remember { mutableStateOf(false) }
+    var refreshingTeamDailyLogs by remember { mutableStateOf(false) }
+    var teamDailyLogsError by remember { mutableStateOf<String?>(null) }
+    var viewingBossCalls by remember(showBossCallsTab) { mutableStateOf(false) }
+    val activeCalls = if (showBossCallsTab && viewingBossCalls) bossCalls else calls
 
     var isTruecallerInstalled by remember {
         mutableStateOf(CallerIdNotificationListener.isTruecallerInstalled(context))
@@ -231,7 +244,7 @@ fun RecentCallsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when {
-                            isAdmin && viewingBossCalls -> "Boss Call Log"
+                            showBossCallsTab && viewingBossCalls -> "Boss Call Log"
                             showAllCallLogs -> "All Call Log"
                             else -> "Today's Call Log"
                         },
@@ -240,7 +253,7 @@ fun RecentCallsScreen(
                     )
                     Text(
                         text = when {
-                            isAdmin && viewingBossCalls ->
+                            showBossCallsTab && viewingBossCalls ->
                                 if (bossCallMeta.lastSyncedAt.isNotBlank()) {
                                     "${bossCallMeta.ownerName.ifBlank { "Boss" }} • Synced ${bossCallMeta.lastSyncedAt} • Tap + to save to Web"
                                 } else {
@@ -270,7 +283,7 @@ fun RecentCallsScreen(
                 }
             }
 
-            if (isAdmin) {
+            if (showBossCallsTab) {
                 Spacer(Modifier.height(8.dp))
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
@@ -376,7 +389,79 @@ fun RecentCallsScreen(
                 }
             }
 
-            if (!(isAdmin && viewingBossCalls) && showAllCallLogs) {
+            if (canViewTeamDailyLogs) {
+                val totalTeamCalls = remember(teamDailyLogs) { teamDailyLogs.sumOf { it.totalRawCalls } }
+                val totalTeamSaved = remember(teamDailyLogs) { teamDailyLogs.sumOf { it.savedCallsCount } }
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    onClick = {
+                        teamDailyLogsError = null
+                        showTeamDailyLogsSheet = true
+                        refreshingTeamDailyLogs = true
+                        onRefreshTeamDailyLogs { res ->
+                            refreshingTeamDailyLogs = false
+                            res.onFailure { err ->
+                                teamDailyLogsError = err.message ?: "Unable to refresh team daily logs."
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaroonPrimary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_team_daily_logs_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaroonPrimary.copy(alpha = 0.12f),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Groups,
+                                    contentDescription = null,
+                                    tint = MaroonPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isSuperAdmin) {
+                                    "Team Daily Logs (${teamDailyLogs.size} Profiles)"
+                                } else {
+                                    "Assigned Call Logs (${teamDailyLogs.size} Profiles)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = teamDailyLogsError
+                                    ?: "$totalTeamCalls calls • $totalTeamSaved saved • Tap to open profiles & audio",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (teamDailyLogsError != null) StatusRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        InfoChip(
+                            text = if (isSuperAdmin) "Super Admin" else "Assigned",
+                            tint = MaroonPrimary
+                        )
+                    }
+                }
+            }
+
+            if (!(showBossCallsTab && viewingBossCalls) && showAllCallLogs) {
                 Spacer(Modifier.height(4.dp))
                 Surface(
                     onClick = onToggleShowTodayOnly,
@@ -448,7 +533,7 @@ fun RecentCallsScreen(
                 }
             }
 
-            if (!hasPermission && !(isAdmin && viewingBossCalls)) {
+            if (!hasPermission && !(showBossCallsTab && viewingBossCalls)) {
                 Spacer(Modifier.height(16.dp))
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -516,11 +601,11 @@ fun RecentCallsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         EmptyState(
-                            title = if (isAdmin && viewingBossCalls) "No Boss calls yet" else "No matching calls",
+                            title = if (showBossCallsTab && viewingBossCalls) "No Boss calls yet" else "No matching calls",
                             subtitle = when {
-                                isAdmin && viewingBossCalls && bossCalls.isEmpty() ->
+                                showBossCallsTab && viewingBossCalls && bossCalls.isEmpty() ->
                                     "Once Boss signs in on their phone with internet, their calls will appear here automatically."
-                                isAdmin && viewingBossCalls ->
+                                showBossCallsTab && viewingBossCalls ->
                                     "No matching Boss calls for this filter."
                                 showAllCallLogs ->
                                     "No matching calls found on this device."
@@ -561,7 +646,7 @@ fun RecentCallsScreen(
             CallCustomerDetailSheet(
                 entry = detailEntry,
                 allRecentCalls = activeCalls,
-                allowLocalRecordings = !(isAdmin && viewingBossCalls),
+                allowLocalRecordings = !(showBossCallsTab && viewingBossCalls),
                 onLoadRemoteRecording = onLoadRemoteRecording,
                 onDismiss = { selectedCustomerEntry = null },
                 onOpenCallForm = {
@@ -591,6 +676,30 @@ fun RecentCallsScreen(
                     ?: Result.failure(IllegalStateException("Audio playback unavailable."))
             },
             onDismiss = { showTodayTeamAudioSheet = false }
+        )
+    }
+
+    if (showTeamDailyLogsSheet && canViewTeamDailyLogs) {
+        TeamDailyLogsSheet(
+            profiles = teamDailyLogs,
+            isRefreshing = refreshingTeamDailyLogs,
+            isSuperAdmin = isSuperAdmin,
+            errorMessage = teamDailyLogsError,
+            onRefresh = {
+                teamDailyLogsError = null
+                refreshingTeamDailyLogs = true
+                onRefreshTeamDailyLogs { res ->
+                    refreshingTeamDailyLogs = false
+                    res.onFailure { err ->
+                        teamDailyLogsError = err.message ?: "Unable to refresh team daily logs."
+                    }
+                }
+            },
+            onLoadCallAudioFile = { profile, call ->
+                onLoadTeamCallAudioFile?.invoke(profile, call)
+                    ?: Result.failure(IllegalStateException("Audio playback unavailable."))
+            },
+            onDismiss = { showTeamDailyLogsSheet = false }
         )
     }
 }

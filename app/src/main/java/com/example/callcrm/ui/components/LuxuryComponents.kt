@@ -17,6 +17,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -69,7 +71,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -102,6 +106,26 @@ import com.example.callcrm.ui.motion.RanLankaMotion
 import com.example.callcrm.ui.motion.pressScale
 import com.example.callcrm.ui.motion.rememberReduceMotion
 import com.example.callcrm.ui.motion.rememberShakeOffsetPx
+import com.example.callcrm.ui.theme.GlassBorderBottomDark
+import com.example.callcrm.ui.theme.GlassBorderBottomLight
+import com.example.callcrm.ui.theme.GlassBorderHighlightDark
+import com.example.callcrm.ui.theme.GlassBorderHighlightLight
+import com.example.callcrm.ui.theme.GlassBorderMidDark
+import com.example.callcrm.ui.theme.GlassBorderMidLight
+import com.example.callcrm.ui.theme.GlassDockFillDark
+import com.example.callcrm.ui.theme.GlassDockFillLight
+import com.example.callcrm.ui.theme.GlassFillBottomDark
+import com.example.callcrm.ui.theme.GlassFillBottomLight
+import com.example.callcrm.ui.theme.GlassFillTopDark
+import com.example.callcrm.ui.theme.GlassFillTopLight
+import com.example.callcrm.ui.theme.GlassInnerSheenDark
+import com.example.callcrm.ui.theme.GlassInnerSheenLight
+import com.example.callcrm.ui.theme.GlassOrbGoldDark
+import com.example.callcrm.ui.theme.GlassOrbGoldLight
+import com.example.callcrm.ui.theme.GlassOrbMaroonDark
+import com.example.callcrm.ui.theme.GlassOrbMaroonLight
+import com.example.callcrm.ui.theme.GlassOrbRoseDark
+import com.example.callcrm.ui.theme.GlassOrbRoseLight
 import com.example.callcrm.ui.theme.GoldAccent
 import com.example.callcrm.ui.theme.GoldBorderBottomDark
 import com.example.callcrm.ui.theme.GoldBorderBottomLight
@@ -119,56 +143,164 @@ import com.example.callcrm.ui.theme.StatusBlue
 import com.example.callcrm.ui.theme.StatusGreen
 import com.example.callcrm.ui.theme.StatusRed
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Luxury 20dp rounded card with vertical metallic-gold gradient border and soft maroon-tinted shadow.
+ * Atmospheric brand background with slow-drifting Royal Maroon & Metallic Gold light orbs
+ * so frosted glass cards reveal soft depth and refraction in both light and dark modes.
+ */
+@Composable
+fun AmbientGlassBackground(
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalIsDarkTheme.current
+    val reduceMotion = rememberReduceMotion()
+    val baseColor = MaterialTheme.colorScheme.background
+
+    val phase = if (reduceMotion) {
+        0f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "ambientGlassOrbs")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 16000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "orbPhase"
+        ).value
+    }
+
+    val maroonOrb = if (isDark) GlassOrbMaroonDark else GlassOrbMaroonLight
+    val goldOrb = if (isDark) GlassOrbGoldDark else GlassOrbGoldLight
+    val roseOrb = if (isDark) GlassOrbRoseDark else GlassOrbRoseLight
+
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .background(baseColor)
+    ) {
+        val w = size.width
+        val h = size.height
+        val minDim = size.minDimension
+
+        // Top-right drifting Royal Maroon orb
+        val c1 = Offset(
+            x = w * (0.86f + 0.08f * cos(phase)),
+            y = h * (0.14f + 0.05f * sin(phase))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(maroonOrb, Color.Transparent),
+                center = c1,
+                radius = minDim * 0.85f
+            ),
+            radius = minDim * 0.85f,
+            center = c1
+        )
+
+        // Mid-left drifting Metallic Gold orb
+        val c2 = Offset(
+            x = w * (0.12f + 0.09f * sin(phase * 0.8f)),
+            y = h * (0.46f + 0.06f * cos(phase * 0.8f))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(goldOrb, Color.Transparent),
+                center = c2,
+                radius = minDim * 0.80f
+            ),
+            radius = minDim * 0.80f,
+            center = c2
+        )
+
+        // Bottom-right warm Rose-Maroon orb anchoring the floating glass dock
+        val c3 = Offset(
+            x = w * (0.76f + 0.07f * cos(phase * 1.1f + 1.2f)),
+            y = h * (0.86f + 0.04f * sin(phase * 1.1f + 1.2f))
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(roseOrb, Color.Transparent),
+                center = c3,
+                radius = minDim * 0.78f
+            ),
+            radius = minDim * 0.78f,
+            center = c3
+        )
+    }
+}
+
+/**
+ * Modern frosted glass card preserving Ran Lanka's Royal Maroon & Metallic Gold palette.
+ * Features layered translucent glass fill, specular top-left rim border, delicate inner top sheen,
+ * maroon-tinted ambient shadow, and tactile spring press scale.
  */
 @Composable
 fun GoldBorderCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 22.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
     val shape = RoundedCornerShape(cornerRadius)
-    val borderBrush = Brush.verticalGradient(
+    val fillBrush = Brush.linearGradient(
         colors = if (isDark) {
-            listOf(GoldBorderTopDark, GoldBorderBottomDark)
+            listOf(GlassFillTopDark, GlassFillBottomDark)
         } else {
-            listOf(GoldBorderTopLight, GoldBorderBottomLight)
+            listOf(GlassFillTopLight, GlassFillBottomLight)
         }
     )
+    val borderBrush = Brush.linearGradient(
+        colors = if (isDark) {
+            listOf(GlassBorderHighlightDark, GlassBorderMidDark, GlassBorderBottomDark)
+        } else {
+            listOf(GlassBorderHighlightLight, GlassBorderMidLight, GlassBorderBottomLight)
+        }
+    )
+    val innerSheenColor = if (isDark) GlassInnerSheenDark else GlassInnerSheenLight
 
-    Surface(
+    Box(
         modifier = modifier
             .shadow(
-                elevation = if (isDark) 6.dp else 4.dp,
+                elevation = if (isDark) 10.dp else 6.dp,
                 shape = shape,
                 ambientColor = MaroonShadowTint,
                 spotColor = MaroonShadowTint
             )
-            .then(if (onClick != null) Modifier.pressScale() else Modifier),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(width = 1.dp, brush = borderBrush)
+            .clip(shape)
+            .background(fillBrush)
+            .border(width = 1.dp, brush = borderBrush, shape = shape)
+            .then(if (onClick != null) Modifier.pressScale() else Modifier)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
-        val columnModifier = if (onClick != null) {
-            Modifier
+        // Delicate top glass specular sheen line
+        Box(
+            modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(contentPadding)
-        } else {
-            Modifier
+                .padding(horizontal = cornerRadius)
+                .height(1.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, innerSheenColor, Color.Transparent)
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
                 .fillMaxWidth()
-                .padding(contentPadding)
-        }
-        Column(modifier = columnModifier, content = content)
+                .padding(contentPadding),
+            content = content
+        )
     }
 }
 
@@ -333,14 +465,20 @@ fun StatusChip(
     icon: ImageVector? = null
 ) {
     val isDark = LocalIsDarkTheme.current
-    val bgAlpha = if (isDark) 0.22f else 0.12f
+    val bgAlpha = if (isDark) 0.24f else 0.13f
     val textColor = if (isDark && tint == MaroonPrimary) GoldBright else tint
+    val pillBorder = Brush.linearGradient(
+        listOf(
+            if (isDark) GlassBorderHighlightDark else Color.White.copy(alpha = 0.72f),
+            tint.copy(alpha = 0.34f)
+        )
+    )
 
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
         color = tint.copy(alpha = bgAlpha),
-        border = BorderStroke(0.6.dp, tint.copy(alpha = 0.28f))
+        border = BorderStroke(0.8.dp, pillBorder)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -631,13 +769,13 @@ fun GoldTextField(
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = GoldAccent,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                 focusedLabelColor = GoldAccent,
                 cursorColor = MaroonPrimary,
                 errorBorderColor = StatusRed,
                 errorLabelColor = StatusRed,
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -967,8 +1105,8 @@ data class LuxuryNavTab(
 )
 
 /**
- * Custom bottom navigation bar with a sliding maroon pill indicator,
- * selected icon bounce (1 -> 1.2 -> 1), maroon -> gold icon morph, and smooth label fade-in.
+ * Floating frosted glass bottom navigation dock with sliding Royal Maroon pill indicator,
+ * specular glass rim, selected icon spring bounce, and smooth label fade.
  */
 @Composable
 fun LuxuryBottomNavBar(
@@ -979,46 +1117,72 @@ fun LuxuryBottomNavBar(
 ) {
     val isDark = LocalIsDarkTheme.current
     val reduceMotion = rememberReduceMotion()
-    val borderBrush = Brush.horizontalGradient(
-        listOf(GoldAccent.copy(alpha = 0.25f), GoldBright.copy(alpha = 0.55f), GoldAccent.copy(alpha = 0.25f))
+    val dockShape = RoundedCornerShape(26.dp)
+    val dockFill = if (isDark) GlassDockFillDark else GlassDockFillLight
+    val dockBorder = Brush.linearGradient(
+        colors = if (isDark) {
+            listOf(GlassBorderHighlightDark, GoldBright.copy(alpha = 0.36f), GlassBorderBottomDark)
+        } else {
+            listOf(GlassBorderHighlightLight, GoldAccent.copy(alpha = 0.45f), GlassBorderBottomLight)
+        }
     )
+    val innerSheenColor = if (isDark) GlassInnerSheenDark else GlassInnerSheenLight
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        shadowElevation = 8.dp
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (isDark) 16.dp else 12.dp,
+                    shape = dockShape,
+                    ambientColor = MaroonShadowTint,
+                    spotColor = MaroonPrimary.copy(alpha = if (isDark) 0.32f else 0.18f)
+                )
+                .clip(dockShape)
+                .background(dockFill)
+                .border(1.dp, dockBorder, dockShape)
+        ) {
+            // Subtle top specular glass hairline along the dock
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 28.dp)
                     .height(1.dp)
-                    .background(borderBrush)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, innerSheenColor, Color.Transparent)
+                        )
+                    )
             )
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .height(58.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .height(56.dp)
             ) {
                 val count = tabs.size.coerceAtLeast(1)
                 val slotWidth = maxWidth / count
                 val slotWidthPx = with(LocalDensity.current) { slotWidth.toPx() }
                 val animatedOffsetPx by animateFloatAsState(
                     targetValue = selectedIndex * slotWidthPx,
-                    animationSpec = if (reduceMotion) tween(0) else RanLankaMotion.defaultSpring(),
+                    animationSpec = if (reduceMotion) tween(0) else RanLankaMotion.snappySpring(),
                     label = "pillIndicatorOffset"
                 )
 
-                // Sliding maroon pill indicator
+                // Sliding glowing Royal Maroon pill indicator
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
                         .width(slotWidth)
-                        .height(58.dp)
-                        .padding(horizontal = 3.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .height(56.dp)
+                        .padding(horizontal = 2.dp, vertical = 1.dp)
+                        .clip(RoundedCornerShape(20.dp))
                         .background(
                             if (isDark) {
                                 Brush.linearGradient(listOf(MaroonPrimary, MaroonDark))
@@ -1026,7 +1190,7 @@ fun LuxuryBottomNavBar(
                                 Brush.linearGradient(listOf(MaroonPrimary, MaroonHeaderEnd))
                             }
                         )
-                        .border(0.8.dp, GoldBright.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .border(0.9.dp, GoldBright.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
                 )
 
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -1036,8 +1200,8 @@ fun LuxuryBottomNavBar(
                         LaunchedEffect(isSelected) {
                             if (isSelected && !reduceMotion) {
                                 bounceScale.snapTo(1f)
-                                bounceScale.animateTo(1.2f, tween(110, easing = FastOutSlowInEasing))
-                                bounceScale.animateTo(1f, RanLankaMotion.defaultSpring())
+                                bounceScale.animateTo(1.22f, tween(110, easing = FastOutSlowInEasing))
+                                bounceScale.animateTo(1f, RanLankaMotion.snappySpring())
                             } else {
                                 bounceScale.snapTo(1f)
                             }
@@ -1059,7 +1223,7 @@ fun LuxuryBottomNavBar(
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -1077,7 +1241,7 @@ fun LuxuryBottomNavBar(
                                     contentDescription = tab.label,
                                     tint = iconTint,
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(21.dp)
                                         .graphicsLayer {
                                             scaleX = bounceScale.value
                                             scaleY = bounceScale.value
@@ -1108,23 +1272,31 @@ fun LuxuryBottomNavBar(
  */
 @Composable
 fun LuxurySplashOverlay(
+    isReady: Boolean = true,
     onFinished: () -> Unit
 ) {
     val reduceMotion = rememberReduceMotion()
+    val currentIsReady by rememberUpdatedState(isReady)
     val scale = remember { Animatable(if (reduceMotion) 1f else 0.72f) }
     val alpha = remember { Animatable(1f) }
     val glowAlpha = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
         if (reduceMotion) {
-            delay(280L)
+            delay(220L)
+            withTimeoutOrNull(4_000L) {
+                snapshotFlow { currentIsReady }.first { it }
+            }
             onFinished()
             return@LaunchedEffect
         }
         glowAlpha.animateTo(0.85f, tween(420, easing = FastOutSlowInEasing))
         scale.animateTo(1f, RanLankaMotion.defaultSpring())
-        delay(260L)
-        alpha.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+        withTimeoutOrNull(4_000L) {
+            snapshotFlow { currentIsReady }.first { it }
+        }
+        delay(180L)
+        alpha.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
         onFinished()
     }
 
@@ -1136,6 +1308,11 @@ fun LuxurySplashOverlay(
                 Brush.verticalGradient(
                     colors = listOf(MaroonDark, MaroonPrimary, Color(0xFF3E0023))
                 )
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -1210,11 +1387,16 @@ fun SpeedDialFab(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        val isDark = LocalIsDarkTheme.current
         items.forEachIndexed { idx, item ->
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn(tween(180, delayMillis = idx * 35)) + scaleIn(tween(180, delayMillis = idx * 35), initialScale = 0.7f),
-                exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.7f)
+                enter = fadeIn(tween(180, delayMillis = idx * 40)) +
+                    slideInVertically(RanLankaMotion.snappySpring()) { it / 2 } +
+                    scaleIn(RanLankaMotion.snappySpring(), initialScale = 0.78f),
+                exit = fadeOut(tween(120)) +
+                    slideOutVertically(tween(120)) { it / 2 } +
+                    scaleOut(tween(120), targetScale = 0.78f)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1222,9 +1404,15 @@ fun SpeedDialFab(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 3.dp,
-                        border = BorderStroke(0.8.dp, GoldAccent.copy(alpha = 0.45f)),
+                        color = if (isDark) GlassDockFillDark else GlassDockFillLight,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                if (isDark) listOf(GlassBorderHighlightDark, GoldAccent.copy(alpha = 0.45f))
+                                else listOf(GlassBorderHighlightLight, GoldAccent.copy(alpha = 0.55f))
+                            )
+                        ),
                         modifier = Modifier
                             .clickable {
                                 onToggle()
@@ -1237,7 +1425,7 @@ fun SpeedDialFab(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                         )
                     }
                     SmallFloatingActionButton(

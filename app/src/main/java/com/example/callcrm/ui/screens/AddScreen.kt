@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddIcCall
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -70,6 +71,8 @@ import com.example.callcrm.ui.components.DatePickerField
 import com.example.callcrm.ui.components.DropdownSelector
 import com.example.callcrm.ui.components.GoldBorderCard
 import com.example.callcrm.ui.components.GoldTextField
+import com.example.callcrm.model.PettyCashEntry
+import com.example.callcrm.ui.components.PettyCashPane
 import com.example.callcrm.ui.components.PhotoClosedBusinessPane
 import com.example.callcrm.ui.components.PrimaryButton
 import com.example.callcrm.ui.components.PrimaryButtonState
@@ -146,7 +149,30 @@ fun AddScreen(
         phone: String,
         branch: String,
         onSaved: (CrmRecord) -> Unit
-    ) -> Unit
+    ) -> Unit,
+    todayPettyCash: List<PettyCashEntry> = emptyList(),
+    onRefreshPettyCash: () -> Unit = {},
+    onAddPettyCashEntry: (
+        type: String,
+        amountLkr: Double,
+        company: String,
+        branch: String,
+        description: String,
+        onResult: (Result<PettyCashEntry>) -> Unit
+    ) -> Unit = { _, _, _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
+    onUpdatePettyCashEntry: (
+        entryId: String,
+        type: String,
+        amountLkr: Double,
+        company: String,
+        branch: String,
+        description: String,
+        onResult: (Result<PettyCashEntry>) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) },
+    onDeletePettyCashEntry: (
+        entryId: String,
+        onResult: (Result<Unit>) -> Unit
+    ) -> Unit = { _, cb -> cb(Result.failure(IllegalStateException("Unavailable"))) }
 ) {
     Column(
         modifier = Modifier
@@ -158,9 +184,10 @@ fun AddScreen(
             title = when (selectedMode) {
                 1 -> "Direct Walk-In"
                 2 -> "Photo to Closed Business"
+                3 -> "Petty Cash (Today)"
                 else -> "Add New Call"
             },
-            subtitle = "Saves instantly with live CRM sync",
+            subtitle = if (selectedMode == 3) "Add today's expenses & deposits" else "Saves instantly with live CRM sync",
             badgeText = "Syncs live",
             badgeColor = GoldAccent
         )
@@ -178,7 +205,7 @@ fun AddScreen(
             SegmentedButton(
                 selected = selectedMode == 0,
                 onClick = { onSelectMode(0) },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
                 colors = segColors,
                 icon = { Icon(Icons.Rounded.AddIcCall, contentDescription = null) },
                 modifier = Modifier.testTag("mode_new_call")
@@ -188,7 +215,7 @@ fun AddScreen(
             SegmentedButton(
                 selected = selectedMode == 1,
                 onClick = { onSelectMode(1) },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
                 colors = segColors,
                 icon = { Icon(Icons.Rounded.DirectionsWalk, contentDescription = null) },
                 modifier = Modifier.testTag("mode_walk_in")
@@ -198,12 +225,22 @@ fun AddScreen(
             SegmentedButton(
                 selected = selectedMode == 2,
                 onClick = { onSelectMode(2) },
-                shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
                 colors = segColors,
                 icon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
                 modifier = Modifier.testTag("mode_photo_close")
             ) {
-                Text("Photo Close", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Close", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            SegmentedButton(
+                selected = selectedMode == 3,
+                onClick = { onSelectMode(3) },
+                shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
+                colors = segColors,
+                icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null) },
+                modifier = Modifier.testTag("mode_petty_cash")
+            ) {
+                Text("Cash", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -227,6 +264,8 @@ fun AddScreen(
                     records = records,
                     pendingRecordIds = pendingRecordIds,
                     webSettings = webSettings,
+                    accessControl = accessControl,
+                    authSession = authSession,
                     customFieldsConfig = customFieldsConfig,
                     leadSources = leadSources,
                     onSaveCall = onSaveCall
@@ -236,6 +275,16 @@ fun AddScreen(
                     pendingRecordIds = pendingRecordIds,
                     webSettings = webSettings,
                     onSaveWalkIn = onSaveWalkIn
+                )
+                3 -> PettyCashPane(
+                    entries = todayPettyCash,
+                    webSettings = webSettings,
+                    accessControl = accessControl,
+                    authSession = authSession,
+                    onRefresh = onRefreshPettyCash,
+                    onAddEntry = onAddPettyCashEntry,
+                    onUpdateEntry = onUpdatePettyCashEntry,
+                    onDeleteEntry = onDeletePettyCashEntry
                 )
                 else -> PhotoClosedBusinessPane(
                     photoState = photoState,
@@ -263,6 +312,8 @@ private fun ManualCallForm(
     records: List<CrmRecord>,
     pendingRecordIds: Set<String> = emptySet(),
     webSettings: CrmWebSettings,
+    accessControl: CrmAccessControlConfig = CrmAccessControlConfig(),
+    authSession: AuthSessionState = AuthSessionState(),
     customFieldsConfig: List<CustomFieldConfig>,
     leadSources: List<LeadSourceItem> = DefaultLeadSources.defaultItems,
     onSaveCall: (
@@ -282,6 +333,10 @@ private fun ManualCallForm(
         onSuccess: () -> Unit
     ) -> Unit
 ) {
+    val allowedCompanies = remember(accessControl, authSession, webSettings.companies) {
+        val scoped = accessControl.companiesForSession(authSession)
+        scoped.ifEmpty { webSettings.companies }
+    }
     val callTypeOptions = CrmWebSettings.CALL_TYPES
     val showroomOptions = remember(webSettings.branches) {
         (CrmWebSettings.SHOWROOM_BRANCHES + webSettings.branches.map { FormatUtils.normalizeShowroom(it) })
@@ -291,8 +346,13 @@ private fun ManualCallForm(
 
     var customerName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
-    var company by remember(webSettings) {
-        mutableStateOf(webSettings.companies.firstOrNull().orEmpty())
+    var company by remember(allowedCompanies) {
+        mutableStateOf(allowedCompanies.firstOrNull().orEmpty())
+    }
+    LaunchedEffect(allowedCompanies) {
+        if (company !in allowedCompanies) {
+            company = allowedCompanies.firstOrNull().orEmpty()
+        }
     }
     var callType by remember {
         mutableStateOf(callTypeOptions.first())
@@ -417,7 +477,7 @@ private fun ManualCallForm(
         DropdownSelector(
             label = "Company Name",
             selected = company,
-            options = webSettings.companies,
+            options = allowedCompanies,
             onSelect = { company = it }
         )
 

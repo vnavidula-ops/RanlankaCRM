@@ -103,8 +103,10 @@ import com.example.callcrm.ui.components.AdminDeleteRecordsCard
 import com.example.callcrm.ui.components.AdminPasswordManagementCard
 import com.example.callcrm.ui.components.AdminTeamAccountsCard
 import com.example.callcrm.ui.components.CallRecordingsSafCard
+import com.example.callcrm.ui.components.ChangeOwnPasswordCard
 import com.example.callcrm.ui.components.DailyReminderSlotsCard
 import com.example.callcrm.ui.components.DropdownSelector
+import com.example.callcrm.ui.components.AmbientGlassBackground
 import com.example.callcrm.ui.components.GoldBorderCard
 import com.example.callcrm.ui.components.LeadSourcesEditorCard
 import com.example.callcrm.ui.components.OfflineQueueCard
@@ -162,6 +164,9 @@ fun SettingsScreen(
         cb(Result.failure(IllegalStateException("Unavailable")))
     },
     onChangeAdminPassword: (email: String, currentPw: String, newPw: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onChangeOwnPassword: (currentPw: String, newPw: String, onResult: (Result<Unit>) -> Unit) -> Unit = { _, _, cb ->
         cb(Result.failure(IllegalStateException("Unavailable")))
     },
     onSaveAccessControlConfig: (CrmAccessControlConfig, (Result<Unit>) -> Unit) -> Unit = { _, cb ->
@@ -262,17 +267,34 @@ fun SettingsScreen(
     }
     val canExactAlarms = remember { ReminderScheduler.canScheduleExactAlarms(context) }
 
-    Scaffold(
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(MaroonDark, MaroonPrimary, MaroonHeaderEnd)
+    Box(modifier = Modifier.fillMaxSize()) {
+        AmbientGlassBackground()
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(MaroonDark, MaroonPrimary, MaroonHeaderEnd)
+                            )
                         )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.08f),
+                                        Color.Transparent,
+                                        GoldBright.copy(alpha = 0.06f)
+                                    )
+                                )
+                            )
                     )
-            ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
@@ -297,16 +319,17 @@ fun SettingsScreen(
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
-                                    GoldAccent.copy(alpha = 0.35f),
+                                    GoldAccent.copy(alpha = 0.30f),
                                     GoldBright,
-                                    GoldAccent.copy(alpha = 0.35f)
+                                    GoldAccent.copy(alpha = 0.30f)
                                 )
                             )
                         )
                 )
+                    }
+                }
             }
-        }
-    ) { innerPadding ->
+        ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -333,10 +356,10 @@ fun SettingsScreen(
                     )
                 }
                 Text(
-                    text = if (isAdmin) {
-                        "Full Admin privileges unlocked: Companies (${assignedCompanies.size}), Team Accounts, Staff/Boss/Manager visibility, Password Management, and Firebase Connection."
-                    } else {
-                        "Assigned companies (${assignedCompanies.size}). Admin Settings & Account Management are restricted to Admin only."
+                    text = when {
+                        isSuperAdmin -> "Full Super Admin privileges unlocked: Team Accounts, Attendance Cards, Permissions, Password Management, and Firebase Connection."
+                        isAdmin -> "Admin access unlocked: Add Staff, Call Save/Edit, SIM Setup & personal password. System settings are Super Admin only."
+                        else -> "Assigned companies (${assignedCompanies.size}). Personal SIM setup & password settings only."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -391,6 +414,14 @@ fun SettingsScreen(
                 }
             }
 
+            // Own password change available to ALL signed-in roles (Staff, Manager, Boss, Admin, Super Admin)
+            if (authSession.isSignedIn && !isSuperAdmin) {
+                ChangeOwnPasswordCard(
+                    userEmail = authSession.displayEmail,
+                    onChangeOwnPassword = onChangeOwnPassword
+                )
+            }
+
             if (isAdmin) {
                 AdminTeamAccountsCard(
                     accessControl = accessControl,
@@ -401,13 +432,13 @@ fun SettingsScreen(
                     onSendPasswordReset = onSendPasswordReset,
                     onClearAllAccounts = onClearAllTeamAccounts
                 )
+            }
 
-                if (isSuperAdmin) {
-                    AdminPasswordManagementCard(
-                        accessControl = accessControl,
-                        onChangePassword = onChangeAdminPassword
-                    )
-                }
+            if (isSuperAdmin) {
+                AdminPasswordManagementCard(
+                    accessControl = accessControl,
+                    onChangePassword = onChangeAdminPassword
+                )
 
                 AdminCompanyAndRoleConfigCard(
                     accessControl = accessControl,
@@ -428,27 +459,9 @@ fun SettingsScreen(
                 onUpdateSimSettings = onUpdateSimSettings
             )
 
-            // 1. Call Log Settings: "All Call Log" + "Add Member Number" directly below it
-            SettingsCard(title = "📲 Call Log Settings") {
-                Button(
-                    onClick = onViewAllCallLogs,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_all_call_log_button")
-                ) {
-                    Icon(Icons.Rounded.History, contentDescription = null)
-                    Text("  All Call Log", fontWeight = FontWeight.Bold)
-                }
-
-                SettingsToggleRow(
-                    title = "Show All Call Logs (Instead of Today Only)",
-                    subtitle = "Default shows today's calls only",
-                    checked = settings.showAllCallLogs,
-                    onCheckedChange = onToggleShowAllCallLogs
-                )
-
-                if (activeRole == CrmUserRole.BOSS) {
+            // Call Log Sharing toggle ONLY for Boss (Super Admin sees full Call Log Settings)
+            if (!isSuperAdmin && activeRole == CrmUserRole.BOSS) {
+                SettingsCard(title = "📲 Call Log Sharing") {
                     SettingsToggleRow(
                         title = "Share Boss Call Log with Admin",
                         subtitle = if (settings.shareBossCallLogs) {
@@ -463,7 +476,32 @@ fun SettingsScreen(
                         checked = settings.shareBossCallLogs,
                         onCheckedChange = onToggleShareBossCallLogs
                     )
-                } else if (isAdmin) {
+                }
+            }
+
+            // Super Admin ONLY: Call Log Settings, Data Destination, Sync & Capture, Offline Queue,
+            // Reminders, Overlay, SAF Folder, Lead Sources, Targets, Appearance, Reliability & Full Updater
+            if (isSuperAdmin) {
+                // 1. Call Log Settings: "All Call Log" + "Add Member Number" directly below it
+                SettingsCard(title = "📲 Call Log Settings") {
+                    Button(
+                        onClick = onViewAllCallLogs,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_all_call_log_button")
+                    ) {
+                        Icon(Icons.Rounded.History, contentDescription = null)
+                        Text("  All Call Log", fontWeight = FontWeight.Bold)
+                    }
+
+                    SettingsToggleRow(
+                        title = "Show All Call Logs (Instead of Today Only)",
+                        subtitle = "Default shows today's calls only",
+                        checked = settings.showAllCallLogs,
+                        onCheckedChange = onToggleShowAllCallLogs
+                    )
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = GoldAccent.copy(alpha = 0.12f),
@@ -472,40 +510,38 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = if (bossLastSyncedAt.isNotBlank()) {
-                                "💎 Boss Call Log: $bossSyncedCallsCount calls synced ($bossLastSyncedAt). View & save to Web CRM in Calls → Boss Calls."
+                                "💎 Boss Call Log: $bossSyncedCallsCount calls synced ($bossLastSyncedAt). View & save to Web CRM in Calls → Team Logs."
                             } else {
-                                "💎 Boss Call Log: Waiting for Boss phone to sync. Open Calls → Boss Calls once synced."
+                                "💎 Boss Call Log: Waiting for Boss phone to sync. Open Calls → Team Logs once synced."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
-                }
 
-                OutlinedButton(
-                    onClick = { CallerIdNotificationListener.openNotificationAccessSettings(context) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_truecaller_access_button")
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
+                    OutlinedButton(
+                        onClick = { CallerIdNotificationListener.openNotificationAccessSettings(context) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_truecaller_access_button")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
+                        Text(
+                            if (hasCallerIdNotifAccess) {
+                                "  Truecaller Name Auto-Suggest: Active ✓"
+                            } else {
+                                "  Enable Truecaller Name Auto-Suggest"
+                            }
+                        )
+                    }
                     Text(
-                        if (hasCallerIdNotifAccess) {
-                            "  Truecaller Name Auto-Suggest: Active ✓"
-                        } else {
-                            "  Enable Truecaller Name Auto-Suggest"
-                        }
+                        text = "Reads caller names from Truecaller Caller-ID notifications when Notification Access is enabled.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                Text(
-                    text = "Reads caller names from Truecaller Caller-ID notifications when Notification Access is enabled.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
 
-                if (isAdmin) {
                     HorizontalDivider()
 
                     Text(
@@ -600,180 +636,179 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
 
-            // Data Destination & External Server (Super Admin ONLY editable; locked for Admin & all other roles)
-            AdminDataDestinationCard(
-                settings = settings,
-                isSuperAdmin = isSuperAdmin,
-                onSaveDestination = onSaveConnection,
-                onTestCustomServer = onTestCustomServer
-            )
-
-            // Sync & Call Monitor
-            SettingsCard(title = "🔄 Sync & Call Capture") {
-                SettingsToggleRow(
-                    title = "Auto-sync every 15 seconds",
-                    subtitle = "Keeps lists live with web CRM while open",
-                    checked = settings.autoSyncEnabled,
-                    onCheckedChange = onToggleAutoSync
+                AdminDataDestinationCard(
+                    settings = settings,
+                    isSuperAdmin = true,
+                    onSaveDestination = onSaveConnection,
+                    onTestCustomServer = onTestCustomServer
                 )
-                SettingsToggleRow(
-                    title = "Background Call Monitor",
-                    subtitle = "Detects call end even when app is closed",
-                    checked = settings.callMonitorEnabled,
-                    onCheckedChange = onToggleCallMonitor
-                )
-            }
 
-            // Offline Queue Viewer, Auth Error Guidance & Retry Sync Manager
-            OfflineQueueCard(
-                syncStatus = syncStatus,
-                pendingRecordIds = pendingRecordIds,
-                allRecords = allRecords,
-                onRetrySyncNow = onRetrySyncNow,
-                onOpenSignIn = { showRoleDialog = true }
-            )
-
-            // Daily Follow-Up Reminders (3 customizable Asia/Colombo slots: 09:00, 13:00, 14:00)
-            DailyReminderSlotsCard(
-                settings = settings,
-                onToggleReminders = onToggleReminders,
-                onUpdateSlots = onUpdateReminderSlots,
-                onToggleIncludeOverdue = onToggleReminderIncludeOverdue,
-                onToggleSkipSundays = onToggleReminderSkipSundays
-            )
-
-            // Incoming Call Floating Overlay & OEM Autostart
-            OverlayAndAutostartCard(
-                overlayEnabled = settings.overlayPopupEnabled,
-                onToggleOverlay = onToggleOverlayPopup
-            )
-
-            // Phone's Own Call Recordings Folder (SAF)
-            CallRecordingsSafCard(
-                folderUri = settings.recordingsFolderUri,
-                noticeAccepted = settings.recordingNoticeAccepted,
-                onFolderPicked = onSetRecordingsFolderUri,
-                onAcceptNotice = onAcceptRecordingNotice
-            )
-
-            // Editable "How Did You Find Us?" Lead Source Chips
-            LeadSourcesEditorCard(
-                leadSources = settings.leadSources,
-                onSaveLeadSources = onSaveLeadSources
-            )
-
-            // Sales Targets & Duplicate Customer Merge Tool
-            TargetsAndMergeCard(
-                dailyTargetLkr = settings.dailyTargetLkr,
-                monthlyTargetLkr = settings.monthlyTargetLkr,
-                allRecords = allRecords,
-                onSaveTargets = onSaveTargets,
-                onMergeDuplicates = onMergeDuplicates
-            )
-
-            // Appearance
-            SettingsCard(title = "🎨 Appearance") {
-                Text("Theme", style = MaterialTheme.typography.bodyMedium)
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    ThemeMode.entries.forEachIndexed { idx, mode ->
-                        SegmentedButton(
-                            selected = settings.themeMode == mode,
-                            onClick = { onSetThemeMode(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = idx,
-                                count = ThemeMode.entries.size
-                            )
-                        ) {
-                            Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })
-                        }
-                    }
-                }
-            }
-
-            // Reliability & Permissions
-            SettingsCard(title = "🛡️ Reliability & Permissions") {
-                OutlinedButton(
-                    onClick = {
-                        val intent = Intent(
-                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            Uri.parse("package:${context.packageName}")
-                        )
-                        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                        runCatching { context.startActivity(intent) }
-                            .onFailure { runCatching { context.startActivity(fallback) } }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null)
-                    Text(
-                        if (isIgnoringBattery) "  Battery: Unrestricted ✓"
-                        else "  Set Battery to Unrestricted"
+                SettingsCard(title = "🔄 Sync & Call Capture") {
+                    SettingsToggleRow(
+                        title = "Auto-sync every 15 seconds",
+                        subtitle = "Keeps lists live with web CRM while open",
+                        checked = settings.autoSyncEnabled,
+                        onCheckedChange = onToggleAutoSync
+                    )
+                    SettingsToggleRow(
+                        title = "Background Call Monitor",
+                        subtitle = "Detects call end even when app is closed",
+                        checked = settings.callMonitorEnabled,
+                        onCheckedChange = onToggleCallMonitor
                     )
                 }
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                OfflineQueueCard(
+                    syncStatus = syncStatus,
+                    pendingRecordIds = pendingRecordIds,
+                    allRecords = allRecords,
+                    onRetrySyncNow = onRetrySyncNow,
+                    onOpenSignIn = { showRoleDialog = true }
+                )
+
+                DailyReminderSlotsCard(
+                    settings = settings,
+                    onToggleReminders = onToggleReminders,
+                    onUpdateSlots = onUpdateReminderSlots,
+                    onToggleIncludeOverdue = onToggleReminderIncludeOverdue,
+                    onToggleSkipSundays = onToggleReminderSkipSundays
+                )
+
+                OverlayAndAutostartCard(
+                    overlayEnabled = settings.overlayPopupEnabled,
+                    onToggleOverlay = onToggleOverlayPopup
+                )
+
+                CallRecordingsSafCard(
+                    folderUri = settings.recordingsFolderUri,
+                    noticeAccepted = settings.recordingNoticeAccepted,
+                    onFolderPicked = onSetRecordingsFolderUri,
+                    onAcceptNotice = onAcceptRecordingNotice
+                )
+
+                LeadSourcesEditorCard(
+                    leadSources = settings.leadSources,
+                    onSaveLeadSources = onSaveLeadSources
+                )
+
+                TargetsAndMergeCard(
+                    dailyTargetLkr = settings.dailyTargetLkr,
+                    monthlyTargetLkr = settings.monthlyTargetLkr,
+                    allRecords = allRecords,
+                    onSaveTargets = onSaveTargets,
+                    onMergeDuplicates = onMergeDuplicates
+                )
+
+                SettingsCard(title = "🎨 Appearance") {
+                    Text("Theme", style = MaterialTheme.typography.bodyMedium)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ThemeMode.entries.forEachIndexed { idx, mode ->
+                            SegmentedButton(
+                                selected = settings.themeMode == mode,
+                                onClick = { onSetThemeMode(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = idx,
+                                    count = ThemeMode.entries.size
+                                )
+                            ) {
+                                Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })
+                            }
+                        }
+                    }
+                }
+
+                SettingsCard(title = "🛡️ Reliability & Permissions") {
                     OutlinedButton(
                         onClick = {
                             val intent = Intent(
-                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                                 Uri.parse("package:${context.packageName}")
                             )
+                            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                             runCatching { context.startActivity(intent) }
+                                .onFailure { runCatching { context.startActivity(fallback) } }
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.AccessTime, contentDescription = null)
+                        Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null)
                         Text(
-                            if (canExactAlarms) "  Exact Alarms Allowed ✓"
-                            else "  Allow Exact Alarms"
+                            if (isIgnoringBattery) "  Battery: Unrestricted ✓"
+                            else "  Set Battery to Unrestricted"
                         )
                     }
-                }
 
-                OutlinedButton(
-                    onClick = onOpenPermissionsSetup,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Security, contentDescription = null)
-                    Text("  Review App Permissions")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { context.startActivity(intent) }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.AccessTime, contentDescription = null)
+                            Text(
+                                if (canExactAlarms) "  Exact Alarms Allowed ✓"
+                                else "  Allow Exact Alarms"
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenPermissionsSetup,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Security, contentDescription = null)
+                        Text("  Review App Permissions")
+                    }
                 }
             }
 
-            // App Updates via GitHub Releases
-            SettingsCard(title = "🚀 App Updates (GitHub)") {
+            // App Version & Updates (Full controls for Super Admin; read-only + auto-update always ON for others)
+            SettingsCard(title = if (isSuperAdmin) "🚀 App Updates (GitHub)" else "🚀 App Version") {
                 Text(
                     text = "Installed Version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
                     fontWeight = FontWeight.SemiBold
                 )
-                SettingsToggleRow(
-                    title = "Auto-check updates on app launch",
-                    subtitle = "Notifies you automatically when a new GitHub Release APK is ready",
-                    checked = settings.autoCheckUpdates,
-                    onCheckedChange = onToggleAutoCheckUpdates
-                )
-                OutlinedTextField(
-                    value = githubRepo,
-                    onValueChange = { githubRepo = it },
-                    label = { Text("GitHub Repo (owner/name)") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (githubRepo.trim() != settings.githubRepo) {
-                    OutlinedButton(
-                        onClick = { onSaveGithubRepo(githubRepo) },
+                if (isSuperAdmin) {
+                    SettingsToggleRow(
+                        title = "Auto-update when a new version is released",
+                        subtitle = "Downloads and launches installer automatically without prompting",
+                        checked = settings.autoCheckUpdates,
+                        onCheckedChange = onToggleAutoCheckUpdates
+                    )
+                    OutlinedTextField(
+                        value = githubRepo,
+                        onValueChange = { githubRepo = it },
+                        label = { Text("GitHub Repo (owner/name)") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Save Update Repo")
+                    )
+                    if (githubRepo.trim() != settings.githubRepo) {
+                        OutlinedButton(
+                            onClick = { onSaveGithubRepo(githubRepo) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Save Update Repo")
+                        }
                     }
+                } else {
+                    Text(
+                        text = "Auto-update: Always ON (installs new releases automatically)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusGreen,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
                 when (updateState) {
@@ -783,7 +818,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Checking GitHub Releases...", style = MaterialTheme.typography.bodySmall)
+                            Text("Checking for updates...", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     is AppUpdateState.UpToDate -> {
@@ -871,22 +906,25 @@ fun SettingsScreen(
                     AppUpdateState.Idle -> Unit
                 }
 
-                OutlinedButton(
-                    onClick = onCheckForUpdates,
-                    enabled = updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Downloading,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("check_for_updates_button")
-                ) {
-                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Check for Updates")
+                if (isSuperAdmin) {
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Downloading,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("check_for_updates_button")
+                    ) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Check for Updates")
+                    }
                 }
             }
 
             Spacer(Modifier.height(24.dp))
         }
+    }
     }
 
     if (showTimePicker) {

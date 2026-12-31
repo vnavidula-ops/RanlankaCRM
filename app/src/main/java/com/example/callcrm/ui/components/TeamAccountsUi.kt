@@ -455,7 +455,7 @@ fun AdminTeamAccountsCard(
         if (isSuperAdmin) {
             listOf(CrmUserRole.ADMIN, CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF)
         } else {
-            listOf(CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF)
+            listOf(CrmUserRole.STAFF)
         }
     }
     val roleCounts = remember(accessControl.accounts) {
@@ -501,9 +501,9 @@ fun AdminTeamAccountsCard(
             }
             Text(
                 text = if (isSuperAdmin) {
-                    "Super Admin can create Admin, Boss, Manager, and Staff logins. Only Super Admin can change Data Destination paths."
+                    "Super Admin can create Admin, Boss, Manager, and Staff logins, share raw call logs, and grant full All Summary access."
                 } else {
-                    "Create logins for Boss, Manager, and Staff. Admin accounts and Data Destination paths are protected by Super Admin."
+                    "Admins can add and manage Staff logins. Boss, Manager, Admin accounts and protected settings are managed by Super Admin."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -781,7 +781,7 @@ fun AdminTeamAccountsCard(
                     }
                 }
                 filteredAccounts.forEach { acc ->
-                    val canManage = isSuperAdmin || !acc.role.isAdminOrAbove
+                    val canManage = isSuperAdmin || acc.role == CrmUserRole.STAFF
                     val savedPw = if (isSuperAdmin) vaultPasswords[acc.email.trim().lowercase()] else null
                     TeamAccountRow(
                         account = acc,
@@ -870,6 +870,7 @@ fun AdminTeamAccountsCard(
         EditTeamAccountDialog(
             account = account,
             allCompanies = accessControl.companies,
+            allAccounts = accessControl.accounts,
             canAssignAdmin = isSuperAdmin,
             onDismiss = { editingAccount = null },
             onSave = { updated ->
@@ -1107,6 +1108,22 @@ private fun TeamAccountRow(
                         color = if (account.active) MaroonPrimary else StatusRed,
                         fontWeight = FontWeight.SemiBold
                     )
+                    if (account.viewableCallLogEmails.isNotEmpty()) {
+                        Text(
+                            text = "📞 Can view raw logs & audio of ${account.viewableCallLogEmails.size} member(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusGreen,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    if (account.canViewAllSummary) {
+                        Text(
+                            text = "📊 Can view All Summary (Staff & Company Performance)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GoldAccent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 if (canManage) {
                     Switch(
@@ -1312,6 +1329,7 @@ private fun SaveVaultPasswordDialog(
 private fun EditTeamAccountDialog(
     account: CrmUserAccount,
     allCompanies: List<String>,
+    allAccounts: List<CrmUserAccount> = emptyList(),
     canAssignAdmin: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (CrmUserAccount) -> Unit
@@ -1320,11 +1338,20 @@ private fun EditTeamAccountDialog(
     var role by remember { mutableStateOf(account.role) }
     var useCustom by remember { mutableStateOf(account.assignedCompanies.isNotEmpty()) }
     var selectedCompanies by remember { mutableStateOf(account.assignedCompanies.toSet()) }
+    var selectedLogTargets by remember {
+        mutableStateOf(account.viewableCallLogEmails.map { it.trim().lowercase() }.toSet())
+    }
+    var allowAllSummary by remember { mutableStateOf(account.canViewAllSummary) }
+    val otherAccounts = remember(allAccounts, account.email) {
+        allAccounts
+            .filter { !it.email.equals(account.email, ignoreCase = true) }
+            .sortedWith(compareBy<CrmUserAccount> { it.role.ordinal }.thenBy { it.displayName.lowercase() })
+    }
     val teamRoles = remember(canAssignAdmin) {
         if (canAssignAdmin) {
             listOf(CrmUserRole.ADMIN, CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF)
         } else {
-            listOf(CrmUserRole.BOSS, CrmUserRole.MANAGER, CrmUserRole.STAFF)
+            listOf(CrmUserRole.STAFF)
         }
     }
 
@@ -1384,6 +1411,68 @@ private fun EditTeamAccountDialog(
                         }
                     }
                 }
+                if (canAssignAdmin) {
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Allow Viewing All Summary",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Lets ${name.ifBlank { "this user" }} view full Staff Performance, Company Performance & detailed reports.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = allowAllSummary,
+                            onCheckedChange = { allowAllSummary = it },
+                            modifier = Modifier.testTag("edit_account_all_summary_switch")
+                        )
+                    }
+                }
+                if (canAssignAdmin && otherAccounts.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = "Allow Viewing Raw Call Logs & Audio Of",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Select the Admin / Boss / Staff accounts whose today-only raw call logs and temporary recordings ${name.ifBlank { "this user" }} can view and listen to.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        otherAccounts.forEach { other ->
+                            val otherEmail = other.email.trim().lowercase()
+                            val isSelected = otherEmail in selectedLogTargets
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedLogTargets = if (isSelected) {
+                                        selectedLogTargets - otherEmail
+                                    } else {
+                                        selectedLogTargets + otherEmail
+                                    }
+                                },
+                                label = {
+                                    Text("${other.role.badgeEmoji} ${other.displayName.ifBlank { otherEmail.substringBefore('@') }} (${other.role.displayName})")
+                                },
+                                modifier = Modifier.testTag("share_call_log_chip_$otherEmail")
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1391,8 +1480,23 @@ private fun EditTeamAccountDialog(
                 enabled = name.isNotBlank(),
                 onClick = {
                     val assigned = if (useCustom) allCompanies.filter { it in selectedCompanies } else emptyList()
-                    onSave(account.copy(displayName = name.trim(), role = role, assignedCompanies = assigned))
-                }
+                    val logTargets = if (canAssignAdmin) {
+                        selectedLogTargets.sorted()
+                    } else {
+                        account.viewableCallLogEmails
+                    }
+                    val nextCanViewAllSummary = if (canAssignAdmin) allowAllSummary else account.canViewAllSummary
+                    onSave(
+                        account.copy(
+                            displayName = name.trim(),
+                            role = role,
+                            assignedCompanies = assigned,
+                            viewableCallLogEmails = logTargets,
+                            canViewAllSummary = nextCanViewAllSummary
+                        )
+                    )
+                },
+                modifier = Modifier.testTag("edit_account_save_button")
             ) {
                 Text("Save")
             }

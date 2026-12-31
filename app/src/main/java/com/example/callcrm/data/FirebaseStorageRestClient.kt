@@ -324,11 +324,12 @@ class FirebaseStorageRestClient {
         mimeType: String,
         fileKey: String,
         activeRole: CrmUserRole,
-        idToken: String
+        idToken: String,
+        allowAssignedViewer: Boolean = false
     ): Result<File> = withContext(Dispatchers.IO) {
-        if (!activeRole.isAdminOrAbove && activeRole != CrmUserRole.BOSS) {
+        if (!allowAssignedViewer && activeRole != CrmUserRole.SUPER_ADMIN) {
             return@withContext Result.failure(
-                SecurityException("Only Super Admin, Admin, or Boss can listen to temporary call recordings.")
+                SecurityException("Only Super Admin or explicitly assigned viewers can listen to this recording.")
             )
         }
         val cleanPath = storagePath.trim()

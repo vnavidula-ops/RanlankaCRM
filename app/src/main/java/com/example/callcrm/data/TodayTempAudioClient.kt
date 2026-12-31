@@ -53,6 +53,7 @@ object TodayTempAudioCodec {
                     callDate = readStr(fields, "callDate"),
                     time = readStr(fields, "time"),
                     ownerUid = readStr(fields, "ownerUid"),
+                    ownerEmail = readStr(fields, "ownerEmail"),
                     ownerName = readStr(fields, "ownerName"),
                     ownerRole = readStr(fields, "ownerRole"),
                     customerName = readStr(fields, "customerName"),
@@ -80,6 +81,7 @@ object TodayTempAudioCodec {
                 put("callDate", strVal(item.callDate))
                 put("time", strVal(item.time))
                 put("ownerUid", strVal(item.ownerUid))
+                put("ownerEmail", strVal(item.ownerEmail))
                 put("ownerName", strVal(item.ownerName))
                 put("ownerRole", strVal(item.ownerRole))
                 put("customerName", strVal(item.customerName))

@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -90,11 +91,39 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     val sharedState: StateFlow<CrmSharedState> = repository.sharedState
     val todayTeamRecordings: StateFlow<List<com.example.callcrm.model.TodayTempRecording>> =
         repository.todayTeamRecordings
+    val teamDailyLogs: StateFlow<List<com.example.callcrm.model.TeamMemberDailyLog>> =
+        repository.teamDailyLogs
+    val teamPresence: StateFlow<List<com.example.callcrm.model.TeamMemberPresence>> =
+        repository.teamPresence
+    val todayPettyCash: StateFlow<List<com.example.callcrm.model.PettyCashEntry>> =
+        repository.todayPettyCash
     val syncStatus: StateFlow<SyncStatusState> = repository.syncStatus
-    val authSession: StateFlow<AuthSessionState> = repository.authSessionFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AuthSessionState())
-    val settings: StateFlow<AppSettingsState> = repository.preferences.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsState())
+    private val _authSession = MutableStateFlow(AuthSessionState())
+    val authSession: StateFlow<AuthSessionState> = _authSession.asStateFlow()
+    private val _sessionHydrated = MutableStateFlow(false)
+
+    val canViewTeamDailyLogs: StateFlow<Boolean> = sharedState
+        .combine(authSession) { state, session ->
+            state.accessControl.canViewAnyAssignedCallLogs(session)
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val canViewAllSummary: StateFlow<Boolean> = sharedState
+        .combine(authSession) { state, session ->
+            state.accessControl.canSessionViewAllSummary(session)
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _settings = MutableStateFlow(AppSettingsState())
+    val settings: StateFlow<AppSettingsState> = _settings.asStateFlow()
+    private val _settingsHydrated = MutableStateFlow(false)
+
+    val isAppHydrated: StateFlow<Boolean> = combine(
+        _settingsHydrated,
+        _sessionHydrated,
+        repository.isCacheHydrated
+    ) { settingsReady, sessionReady, cacheReady ->
+        settingsReady && sessionReady && cacheReady
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val callerIdCache: StateFlow<Map<String, String>> = repository.preferences.callerIdCacheFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     private val voipCalls: StateFlow<List<VoipCallLogEntry>> = repository.preferences.voipCallsFlow
@@ -117,7 +146,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     val bossCallsForAdmin: StateFlow<List<DeviceCallLogEntry>> = sharedState
         .combine(authSession) { state, session ->
-            if (session.isAdmin) {
+            val allowedBoss = state.accessControl.canSessionViewMemberLog(
+                session = session,
+                targetOwnerEmail = state.bossCallLogs.ownerEmail,
+                targetOwnerUid = state.bossCallLogs.ownerUid
+            )
+            if (allowedBoss) {
                 CrmRepository.enrichBossCallsWithCrm(
                     rawCalls = state.bossCallLogs.calls,
                     records = state.records,
@@ -178,10 +212,24 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     private var hasAutoCheckedUpdates = false
     private var pollingJob: Job? = null
+    private var presenceHeartbeatJob: Job? = null
     private var extractJob: Job? = null
 
     init {
         viewModelScope.launch {
+            repository.authSessionFlow.collect { session ->
+                _authSession.value = session
+                _sessionHydrated.value = true
+            }
+        }
+        viewModelScope.launch {
+            repository.preferences.settingsFlow.collect { cfg ->
+                _settings.value = cfg
+                _settingsHydrated.value = true
+            }
+        }
+        viewModelScope.launch {
+            isAppHydrated.first { it }
             combine(
                 sharedState,
                 settings,
@@ -218,8 +266,10 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         }
         startPollingLoop()
         viewModelScope.launch {
+            isAppHydrated.first { it }
             delay(2500L)
-            if (!hasAutoCheckedUpdates && settings.value.autoCheckUpdates && settings.value.permissionsPromptCompleted) {
+            val shouldAutoCheck = !authSession.value.isSuperAdmin || settings.value.autoCheckUpdates
+            if (!hasAutoCheckedUpdates && shouldAutoCheck && settings.value.permissionsPromptCompleted) {
                 hasAutoCheckedUpdates = true
                 checkForUpdates(manual = false)
             }
@@ -229,6 +279,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     private fun startPollingLoop() {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
+            isAppHydrated.first { it }
             while (isActive) {
                 val cfg = settings.value
                 if (cfg.autoSyncEnabled) {
@@ -241,6 +292,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppResumed() {
         viewModelScope.launch {
+            isAppHydrated.first { it }
             val cfg = settings.value
             val currentState = sharedState.value
             refreshDeviceCallLog(
@@ -258,15 +310,56 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             if (cfg.autoSyncEnabled) {
                 repository.syncNow()
             }
+            launch { repository.reportPresence(isOnline = true) }
+            launch { repository.refreshTeamPresence() }
+            launch { repository.refreshTodayPettyCash() }
             val currentUpdate = _updateState.value
+            val shouldAutoCheck = !authSession.value.isSuperAdmin || cfg.autoCheckUpdates
             if (currentUpdate is AppUpdateState.NeedsInstallPermission && AppUpdateManager.canInstallPackages(app)) {
                 _updateState.value = AppUpdateState.ReadyToInstall(currentUpdate.release, currentUpdate.apkFilePath)
                 AppUpdateManager.launchApkInstaller(app, currentUpdate.apkFilePath)
-            } else if (!hasAutoCheckedUpdates && cfg.autoCheckUpdates && cfg.permissionsPromptCompleted) {
+            } else if (!hasAutoCheckedUpdates && shouldAutoCheck && cfg.permissionsPromptCompleted) {
                 hasAutoCheckedUpdates = true
                 checkForUpdates(manual = false)
             }
         }
+    }
+
+    fun onAppForegrounded() {
+        presenceHeartbeatJob?.cancel()
+        presenceHeartbeatJob = viewModelScope.launch {
+            isAppHydrated.first { it }
+            repository.reportPresence(isOnline = true, force = true)
+            repository.refreshTeamPresence()
+            repository.refreshTodayPettyCash()
+            var tick = 0
+            while (isActive) {
+                delay(60_000L)
+                tick++
+                val session = authSession.value
+                val access = sharedState.value.accessControl
+                if (session.isSignedIn && tick % 3 == 0) {
+                    repository.reportPresence(isOnline = true, force = false)
+                }
+                if (session.isSuperAdmin || access.isManagerialSession(session)) {
+                    repository.refreshTeamPresence()
+                }
+            }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        presenceHeartbeatJob?.cancel()
+        presenceHeartbeatJob = null
+        viewModelScope.launch {
+            repository.reportPresence(isOnline = false, force = true)
+        }
+    }
+
+    override fun onCleared() {
+        presenceHeartbeatJob?.cancel()
+        pollingJob?.cancel()
+        super.onCleared()
     }
 
     fun selectTab(tab: MainTab) {
@@ -275,7 +368,7 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectAddMode(mode: Int) {
-        _addScreenMode.value = mode.coerceIn(0, 2)
+        _addScreenMode.value = mode.coerceIn(0, 3)
     }
 
     fun openPhotoClosedEntry() {
@@ -310,6 +403,9 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isRefreshing.value = true
             val ok = repository.syncNow()
+            launch { repository.reportPresence(isOnline = true) }
+            launch { repository.refreshTeamPresence() }
+            launch { repository.refreshTodayPettyCash() }
             val cfg = settings.value
             val currentState = sharedState.value
             refreshDeviceCallLog(
@@ -373,14 +469,17 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     repository.uploadBossCallLogs(entries)
                 }
             }
-            if (entries.isNotEmpty()) {
+            if (authSession.value.isSignedIn) {
                 launch(Dispatchers.IO) {
-                    repository.syncOwnTodayTempRecordings(entries)
+                    repository.syncOwnDailyCallLogAndRecordings(entries)
                 }
             }
-            if (authSession.value.isAdmin || authSession.value.effectiveRole == CrmUserRole.BOSS) {
+            if (sharedState.value.accessControl.canViewAnyAssignedCallLogs(authSession.value)) {
                 launch(Dispatchers.IO) {
                     repository.refreshTodayTeamTempRecordings()
+                }
+                launch(Dispatchers.IO) {
+                    repository.refreshTeamDailyLogs()
                 }
             }
         }
@@ -415,19 +514,30 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
         storageBucket: String,
         storagePath: String,
         mimeType: String,
-        fileKey: String
+        fileKey: String,
+        targetOwnerEmail: String = "",
+        targetOwnerUid: String = ""
     ): Result<java.io.File> {
         return repository.loadAuthorizedTempRecordingFile(
             storageBucket = storageBucket,
             storagePath = storagePath,
             mimeType = mimeType,
-            fileKey = fileKey
+            fileKey = fileKey,
+            targetOwnerEmail = targetOwnerEmail,
+            targetOwnerUid = targetOwnerUid
         )
     }
 
     fun refreshTodayTeamAudio(onComplete: (Result<Int>) -> Unit = {}) {
         viewModelScope.launch {
             val res = repository.refreshTodayTeamTempRecordings()
+            onComplete(res.map { it.size })
+        }
+    }
+
+    fun refreshTeamDailyLogs(onComplete: (Result<Int>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.refreshTeamDailyLogs()
             onComplete(res.map { it.size })
         }
     }
@@ -1359,8 +1469,12 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                         _snackbarEvents.tryEmit("No GitHub Releases published yet for $repo")
                     }
                 } else if (AppUpdateManager.isUpdateAvailable(release)) {
-                    _updateState.value = AppUpdateState.UpdateAvailable(release)
-                    _showUpdateDialog.value = true
+                    // Auto-download and launch OS package installer without asking "Update karannada?"
+                    _showUpdateDialog.value = false
+                    if (manual) {
+                        _snackbarEvents.tryEmit("New update ${release.tagName} found — downloading automatically...")
+                    }
+                    downloadAndInstallUpdate(release)
                 } else {
                     _updateState.value = AppUpdateState.UpToDate(BuildConfig.VERSION_NAME)
                     if (manual) {
@@ -1422,12 +1536,15 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
                     ApkCompatibility.Compatible -> {
                         if (AppUpdateManager.canInstallPackages(app)) {
                             _updateState.value = AppUpdateState.ReadyToInstall(release, path)
+                            _showUpdateDialog.value = false
                             val launched = AppUpdateManager.launchApkInstaller(app, path)
                             if (!launched) {
+                                _showUpdateDialog.value = true
                                 _snackbarEvents.tryEmit("Tap Install Update to open the Android installer.")
                             }
                         } else {
                             _updateState.value = AppUpdateState.NeedsInstallPermission(release, path)
+                            _showUpdateDialog.value = true
                         }
                     }
                 }
@@ -2029,6 +2146,105 @@ class CallCrmViewModel(application: Application) : AndroidViewModel(application)
             }
             _snackbarEvents.tryEmit("Merged $mergedCount duplicate record(s) safely")
             onDone(mergedCount)
+        }
+    }
+
+    fun changeOwnPassword(
+        currentPassword: String,
+        newPassword: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.changeOwnPassword(currentPassword, newPassword)
+            res.onSuccess {
+                _snackbarEvents.tryEmit("Your password was updated.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update password.")
+            }
+            onResult(res)
+        }
+    }
+
+    fun refreshTeamPresence(onDone: (Result<Int>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.refreshTeamPresence()
+            onDone(res.map { it.size })
+        }
+    }
+
+    fun refreshTodayPettyCash(onDone: (Result<Int>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.refreshTodayPettyCash()
+            onDone(res.map { it.size })
+        }
+    }
+
+    fun addPettyCashEntry(
+        type: String,
+        amountLkr: Double,
+        company: String,
+        branch: String,
+        description: String,
+        onResult: (Result<com.example.callcrm.model.PettyCashEntry>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.addPettyCashEntry(
+                type = type,
+                amountLkr = amountLkr,
+                company = company,
+                branch = branch,
+                description = description
+            )
+            res.onSuccess { entry ->
+                val label = if (entry.isDeposit) "Deposit" else "Expense"
+                _snackbarEvents.tryEmit("$label saved (${FormatUtils.formatLkr(entry.amountLkr)})")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not save petty cash entry.")
+            }
+            onResult(res)
+        }
+    }
+
+    fun updatePettyCashEntry(
+        entryId: String,
+        type: String,
+        amountLkr: Double,
+        company: String,
+        branch: String,
+        description: String,
+        onResult: (Result<com.example.callcrm.model.PettyCashEntry>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.updatePettyCashEntry(
+                entryId = entryId,
+                type = type,
+                amountLkr = amountLkr,
+                company = company,
+                branch = branch,
+                description = description
+            )
+            res.onSuccess { entry ->
+                val label = if (entry.isDeposit) "Deposit" else "Expense"
+                _snackbarEvents.tryEmit("$label updated (${FormatUtils.formatLkr(entry.amountLkr)})")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not update petty cash entry.")
+            }
+            onResult(res)
+        }
+    }
+
+    fun deletePettyCashEntry(
+        entryId: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.deletePettyCashEntry(entryId)
+            res.onSuccess {
+                _snackbarEvents.tryEmit("Petty cash entry deleted.")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.message ?: "Could not delete petty cash entry.")
+            }
+            onResult(res)
         }
     }
 

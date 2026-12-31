@@ -12,6 +12,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -65,6 +67,8 @@ import com.example.callcrm.notifications.NotificationHelper
 import com.example.callcrm.service.CallMonitorService
 import com.example.callcrm.ui.CallCrmViewModel
 import com.example.callcrm.ui.MainTab
+import androidx.compose.ui.graphics.Color
+import com.example.callcrm.ui.components.AmbientGlassBackground
 import com.example.callcrm.ui.components.AnimatedBackgroundWatermark
 import com.example.callcrm.ui.components.AppUpdateDialog
 import com.example.callcrm.ui.components.CallCrmTopBar
@@ -157,6 +161,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isAppHydrated by viewModel.isAppHydrated.collectAsStateWithLifecycle()
     val sharedState by viewModel.sharedState.collectAsStateWithLifecycle()
     val authSession by viewModel.authSession.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
@@ -165,6 +170,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val recentCalls by viewModel.recentCalls.collectAsStateWithLifecycle()
     val bossCalls by viewModel.bossCallsForAdmin.collectAsStateWithLifecycle()
     val todayTeamRecordings by viewModel.todayTeamRecordings.collectAsStateWithLifecycle()
+    val teamDailyLogs by viewModel.teamDailyLogs.collectAsStateWithLifecycle()
+    val canViewTeamDailyLogs by viewModel.canViewTeamDailyLogs.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val pendingCapturedCall by viewModel.pendingCapturedCall.collectAsStateWithLifecycle()
     val requestedTab by viewModel.requestedTab.collectAsStateWithLifecycle()
@@ -180,6 +187,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val addScreenMode by viewModel.addScreenMode.collectAsStateWithLifecycle()
     val photoClosedState by viewModel.photoClosedState.collectAsStateWithLifecycle()
     val slipPhotoViewer by viewModel.slipPhotoViewer.collectAsStateWithLifecycle()
+    val teamPresence by viewModel.teamPresence.collectAsStateWithLifecycle()
+    val todayPettyCash by viewModel.todayPettyCash.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showSyncErrorDetail by remember { mutableStateOf(false) }
@@ -201,16 +210,19 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onAppResumed()
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppForegrounded()
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppResumed()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(settings.permissionsPromptCompleted, settings.callMonitorEnabled) {
-        if (settings.permissionsPromptCompleted && settings.callMonitorEnabled) {
+    LaunchedEffect(isAppHydrated, settings.permissionsPromptCompleted, settings.callMonitorEnabled) {
+        if (isAppHydrated && settings.permissionsPromptCompleted && settings.callMonitorEnabled) {
             CallMonitorService.startSafely(viewModel.getApplication())
         }
     }
@@ -228,52 +240,52 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
         }
     }
 
-    if (!settings.permissionsPromptCompleted || forceOnboarding) {
-        OnboardingPermissionsScreen(
-            onFinished = {
-                forceOnboarding = false
-                viewModel.markPermissionsPromptCompleted()
-            }
-        )
-        return
-    }
-
-    if (!authSession.isSignedIn) {
-        com.example.callcrm.ui.components.AccountSignInScreen(
-            accessControl = sharedState.accessControl,
-            onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
-            onSendPasswordReset = { email, cb -> viewModel.sendAccountPasswordReset(email, cb) }
-        )
-        return
-    }
-
-    if (!settings.batteryPromptShown) {
-        BatteryOptimizationPromptDialog(
-            onDismiss = { viewModel.markBatteryPromptShown() }
-        )
-    }
-
-    val roleFilteredRecords = remember(sharedState.records, authSession, sharedState.accessControl) {
-        SummaryReportCalculator.filterRecordsBySessionCompanies(
-            records = sharedState.records,
-            session = authSession,
-            accessControl = sharedState.accessControl
-        )
-    }
-
-    val dueFollowUpCount = remember(roleFilteredRecords, sharedState.records) {
-        val today = FormatUtils.todayDate()
-        CrmRepository.dueFollowUps(
-            records = roleFilteredRecords,
-            allRecords = sharedState.records,
-            today = today
-        )
-            .distinctBy { CrmRepository.customerDedupKey(it) }
-            .size
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
-        if (showSettings) {
+        when {
+            !isAppHydrated -> Unit
+            !settings.permissionsPromptCompleted || forceOnboarding -> {
+                OnboardingPermissionsScreen(
+                    onFinished = {
+                        forceOnboarding = false
+                        viewModel.markPermissionsPromptCompleted()
+                    }
+                )
+            }
+            !authSession.isSignedIn -> {
+                com.example.callcrm.ui.components.AccountSignInScreen(
+                    accessControl = sharedState.accessControl,
+                    onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
+                    onSendPasswordReset = { email, cb -> viewModel.sendAccountPasswordReset(email, cb) }
+                )
+            }
+            else -> {
+                if (!settings.batteryPromptShown && !showSplash) {
+                    BatteryOptimizationPromptDialog(
+                        onDismiss = { viewModel.markBatteryPromptShown() }
+                    )
+                }
+
+                val roleFilteredRecords = remember(sharedState.records, authSession, sharedState.accessControl) {
+                    SummaryReportCalculator.filterRecordsBySessionCompanies(
+                        records = sharedState.records,
+                        session = authSession,
+                        accessControl = sharedState.accessControl
+                    )
+                }
+
+                val dueFollowUpCount = remember(roleFilteredRecords, sharedState.records) {
+                    val today = FormatUtils.todayDate()
+                    CrmRepository.dueFollowUps(
+                        records = roleFilteredRecords,
+                        allRecords = sharedState.records,
+                        today = today
+                    )
+                        .distinctBy { CrmRepository.customerDedupKey(it) }
+                        .size
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (showSettings) {
             SettingsScreen(
                 settings = settings,
                 updateState = updateState,
@@ -292,6 +304,9 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 onClearAllTeamAccounts = { cb -> viewModel.clearAllTeamAccounts(cb) },
                 onChangeAdminPassword = { email, cur, next, cb ->
                     viewModel.changeAdminPassword(email, cur, next, cb)
+                },
+                onChangeOwnPassword = { cur, next, cb ->
+                    viewModel.changeOwnPassword(cur, next, cb)
                 },
                 onSaveAccessControlConfig = { cfg, cb -> viewModel.saveAccessControlConfig(cfg, cb) },
                 onBack = { viewModel.closeSettings() },
@@ -372,10 +387,12 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 }
             }
 
-            Scaffold(
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            Box(modifier = Modifier.fillMaxSize()) {
+                AmbientGlassBackground()
+                Scaffold(
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    containerColor = Color.Transparent,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 topBar = {
                     CallCrmTopBar(
                         syncStatus = syncStatus,
@@ -456,13 +473,21 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                                 fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
                             } else {
                                 val direction = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                                (fadeIn(animationSpec = RanLankaMotion.defaultTween(260)) +
-                                    slideInHorizontally(animationSpec = RanLankaMotion.defaultTween(260)) {
+                                (fadeIn(animationSpec = RanLankaMotion.defaultTween(240)) +
+                                    scaleIn(
+                                        animationSpec = RanLankaMotion.snappySpring(),
+                                        initialScale = 0.96f
+                                    ) +
+                                    slideInHorizontally(animationSpec = RanLankaMotion.snappySpring()) {
                                         direction * slideDistancePx
                                     })
                                     .togetherWith(
-                                        fadeOut(animationSpec = RanLankaMotion.defaultTween(180)) +
-                                            slideOutHorizontally(animationSpec = RanLankaMotion.defaultTween(200)) {
+                                        fadeOut(animationSpec = RanLankaMotion.defaultTween(160)) +
+                                            scaleOut(
+                                                animationSpec = RanLankaMotion.defaultTween(180),
+                                                targetScale = 0.98f
+                                            ) +
+                                            slideOutHorizontally(animationSpec = RanLankaMotion.defaultTween(190)) {
                                                 -direction * (slideDistancePx / 2)
                                             }
                                     )
@@ -583,6 +608,17 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                                     branch = branch,
                                     onSaved = onSaved
                                 )
+                            },
+                            todayPettyCash = todayPettyCash,
+                            onRefreshPettyCash = { viewModel.refreshTodayPettyCash() },
+                            onAddPettyCashEntry = { type, amount, company, branch, desc, cb ->
+                                viewModel.addPettyCashEntry(type, amount, company, branch, desc, cb)
+                            },
+                            onUpdatePettyCashEntry = { entryId, type, amount, company, branch, desc, cb ->
+                                viewModel.updatePettyCashEntry(entryId, type, amount, company, branch, desc, cb)
+                            },
+                            onDeletePettyCashEntry = { entryId, cb ->
+                                viewModel.deletePettyCashEntry(entryId, cb)
                             }
                         )
                         MainTab.CALLS -> RecentCallsScreen(
@@ -600,6 +636,8 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                                 permissionLauncher.launch(requiredRuntimePermissions())
                             },
                             isAdmin = authSession.isAdmin,
+                            isSuperAdmin = authSession.isSuperAdmin,
+                            canViewTeamDailyLogs = canViewTeamDailyLogs,
                             isBoss = authSession.effectiveRole == CrmUserRole.BOSS,
                             bossCalls = bossCalls,
                             bossCallMeta = sharedState.bossCallLogs,
@@ -608,7 +646,9 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                                     storageBucket = entry.recordingStorageBucket,
                                     storagePath = entry.recordingStoragePath,
                                     mimeType = entry.recordingMimeType,
-                                    fileKey = "boss_${entry.id}_${entry.timestampMillis}"
+                                    fileKey = "boss_${entry.id}_${entry.timestampMillis}",
+                                    targetOwnerEmail = sharedState.bossCallLogs.ownerEmail,
+                                    targetOwnerUid = sharedState.bossCallLogs.ownerUid
                                 )
                             },
                             todayTeamRecordings = todayTeamRecordings,
@@ -620,7 +660,23 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                                     storageBucket = item.storageBucket,
                                     storagePath = item.storagePath,
                                     mimeType = item.mimeType,
-                                    fileKey = "today_${item.id.ifBlank { item.storagePath.hashCode().toString() }}"
+                                    fileKey = "today_${item.id.ifBlank { item.storagePath.hashCode().toString() }}",
+                                    targetOwnerEmail = item.ownerEmail,
+                                    targetOwnerUid = item.ownerUid
+                                )
+                            },
+                            teamDailyLogs = teamDailyLogs,
+                            onRefreshTeamDailyLogs = { cb ->
+                                viewModel.refreshTeamDailyLogs(cb)
+                            },
+                            onLoadTeamCallAudioFile = { profile, call ->
+                                viewModel.loadRemoteTempRecordingFile(
+                                    storageBucket = call.recordingStorageBucket,
+                                    storagePath = call.recordingStoragePath,
+                                    mimeType = call.recordingMimeType,
+                                    fileKey = "daily_${profile.ownerUid}_${call.id}_${call.timestampMillis}",
+                                    targetOwnerEmail = profile.ownerEmail,
+                                    targetOwnerUid = profile.ownerUid
                                 )
                             }
                         )
@@ -635,10 +691,14 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                             onSignInAdmin = { email, pw, cb -> viewModel.signInAdmin(email, pw, cb) },
                             onSignInAccount = { email, pw, cb -> viewModel.signInWithAccount(email, pw, cb) },
                             onSignOutAccount = { viewModel.signOutAccount() },
-                            allRecords = sharedState.records
+                            allRecords = sharedState.records,
+                            teamPresence = teamPresence,
+                            todayPettyCash = todayPettyCash,
+                            onRefreshPresence = { viewModel.refreshTeamPresence() }
                         )
                     }
                 }
+            }
             }
         }
     }
@@ -646,12 +706,18 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
     // Quick Call Capture Bottom Sheet (from call end, notification tap, or Call Log '+' tap)
     val activeCall = pendingCapturedCall
     if (activeCall != null) {
+        val scopedCompanies = remember(sharedState.accessControl, authSession, sharedState.settings.companies) {
+            sharedState.accessControl.companiesForSession(authSession).ifEmpty { sharedState.settings.companies }
+        }
+        val scopedWebSettings = remember(sharedState.settings, scopedCompanies) {
+            sharedState.settings.copy(companies = scopedCompanies)
+        }
         QuickCallEntryBottomSheet(
             capturedCall = activeCall,
             records = sharedState.records,
             pendingRecordIds = sharedState.pendingRecordIds,
             allRecentCalls = recentCalls,
-            webSettings = sharedState.settings,
+            webSettings = scopedWebSettings,
             customFieldsConfig = sharedState.customFieldsConfig,
             leadSources = settings.leadSources,
             recordingsFolderUri = settings.recordingsFolderUri,
@@ -895,9 +961,13 @@ private fun CallCrmRoot(viewModel: CallCrmViewModel) {
                 celebrationAmount = ""
             }
         )
+                }
+            }
+        }
 
         if (showSplash) {
             LuxurySplashOverlay(
+                isReady = isAppHydrated,
                 onFinished = { showSplash = false }
             )
         }

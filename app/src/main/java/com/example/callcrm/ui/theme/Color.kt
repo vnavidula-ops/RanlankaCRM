@@ -59,3 +59,32 @@ val GoldBorderBottomLight = Color(0x2EC29A2D)
 val GoldBorderTopDark = Color(0x55E8C25A)
 val GoldBorderBottomDark = Color(0x22C29A2D)
 val MaroonShadowTint = Color(0x18890050)
+
+// Modern Glassmorphism Tokens (derived strictly from brand Ivory, Plum, Maroon & Gold)
+val GlassFillTopLight = Color(0xE8FFFFFF)
+val GlassFillBottomLight = Color(0xB8FFF8F2)
+val GlassFillTopDark = Color(0xB3321726)
+val GlassFillBottomDark = Color(0x881F0C16)
+
+val GlassBorderHighlightLight = Color(0xE6FFFFFF)
+val GlassBorderMidLight = Color(0x80E8C25A)
+val GlassBorderBottomLight = Color(0x45890050)
+
+val GlassBorderHighlightDark = Color(0x66FFE9B0)
+val GlassBorderMidDark = Color(0x48E8C25A)
+val GlassBorderBottomDark = Color(0x28AE2873)
+
+val GlassInnerSheenLight = Color(0x99FFFFFF)
+val GlassInnerSheenDark = Color(0x33FFE9B0)
+
+val GlassDockFillLight = Color(0xDCFFFDFB)
+val GlassDockFillDark = Color(0xCE210E18)
+
+val GlassOrbMaroonLight = Color(0x18890050)
+val GlassOrbGoldLight = Color(0x22E8C25A)
+val GlassOrbRoseLight = Color(0x149A0F5A)
+
+val GlassOrbMaroonDark = Color(0x38AE2873)
+val GlassOrbGoldDark = Color(0x26E8C25A)
+val GlassOrbRoseDark = Color(0x2E890050)
+

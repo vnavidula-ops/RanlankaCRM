@@ -82,12 +82,12 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Ran Lanka "Atelier Gold" Light-Luxury Palette
+// Ran Lanka "Atelier Gold" Light-Luxury Glass Palette
 val SummaryLightPageBg = Color(0xFFFAF7F2)
-val LuxuryObsidianCardBg = Color(0xFFFFFFFF) // Aliased for backward compatibility
-val SummaryCardSurface = Color(0xFFFFFFFF)
-val SummaryCardBorder = Color(0xFFE6D9B8)
-val SummaryHairlineGold = Color(0xFFEDE2C7)
+val LuxuryObsidianCardBg = Color(0xD8FFFFFF) // Aliased frosted glass surface
+val SummaryCardSurface = Color(0xD8FFFFFF)
+val SummaryCardBorder = Color(0xB8E6D9B8)
+val SummaryHairlineGold = Color(0xCCE8D8B0)
 val SummaryDividerLight = Color(0xFFF1EAE0)
 val SummaryTextPrimary = Color(0xFF1E171B)
 val SummaryTextMuted = Color(0xFF6E6268)

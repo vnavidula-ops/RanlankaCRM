@@ -37,8 +37,13 @@ object RanLankaMotion {
     const val CELEBRATION_DURATION_MS = 1200L
 
     fun <T> defaultSpring() = spring<T>(
-        dampingRatio = 0.75f,
+        dampingRatio = 0.72f,
         stiffness = Spring.StiffnessMediumLow
+    )
+
+    fun <T> snappySpring() = spring<T>(
+        dampingRatio = 0.78f,
+        stiffness = Spring.StiffnessMedium
     )
 
     fun <T> defaultTween(durationMillis: Int = STANDARD_DURATION_MS) = tween<T>(
@@ -66,12 +71,12 @@ fun rememberReduceMotion(): Boolean {
 }
 
 /**
- * Reusable spring press-scale effect (scales to 0.97 on touch down, springs back on release)
+ * Reusable spring press-scale effect (scales to 0.965 on touch down, springs back on release)
  * using graphicsLayer so layout and sibling recompositions are untouched.
  */
 fun Modifier.pressScale(
     enabled: Boolean = true,
-    targetScale: Float = 0.97f
+    targetScale: Float = 0.965f
 ): Modifier = composed {
     val reduceMotion = rememberReduceMotion()
     if (!enabled || reduceMotion) return@composed this
@@ -79,7 +84,7 @@ fun Modifier.pressScale(
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) targetScale else 1f,
-        animationSpec = RanLankaMotion.defaultSpring(),
+        animationSpec = RanLankaMotion.snappySpring(),
         label = "pressScale"
     )
 
@@ -101,7 +106,7 @@ fun Modifier.pressScale(
 }
 
 /**
- * Subtle staggered slide-up + fade entrance for the first 8 items in lists.
+ * Smooth spring staggered slide-up + subtle scale (0.96 -> 1) + fade entrance for list items.
  * Uses graphicsLayer so it stays silky at 60fps.
  */
 fun Modifier.staggeredEntrance(index: Int): Modifier = composed {
@@ -109,19 +114,23 @@ fun Modifier.staggeredEntrance(index: Int): Modifier = composed {
     if (reduceMotion || index >= RanLankaMotion.MAX_STAGGER_ITEMS) return@composed this
 
     val progress = remember { Animatable(0f) }
-    val slideOffsetPx = with(LocalDensity.current) { 18.dp.toPx() }
+    val slideOffsetPx = with(LocalDensity.current) { 22.dp.toPx() }
 
     LaunchedEffect(Unit) {
         delay(index * RanLankaMotion.STAGGER_DELAY_MS)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = RanLankaMotion.defaultTween(durationMillis = 280)
+            animationSpec = RanLankaMotion.defaultSpring()
         )
     }
 
     this.graphicsLayer {
-        alpha = progress.value
+        val p = progress.value.coerceIn(0f, 1.04f)
+        alpha = p.coerceIn(0f, 1f)
         translationY = (1f - progress.value) * slideOffsetPx
+        val s = 0.96f + (0.04f * progress.value)
+        scaleX = s
+        scaleY = s
     }
 }
 

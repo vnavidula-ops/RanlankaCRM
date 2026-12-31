@@ -16,8 +16,12 @@ import com.example.callcrm.model.CrmUserRole
 import com.example.callcrm.model.CustomerHistoryTag
 import com.example.callcrm.model.DeviceCallLogEntry
 import com.example.callcrm.model.PendingMutation
+import com.example.callcrm.model.PettyCashEntry
 import com.example.callcrm.model.SyncStatusState
 import com.example.callcrm.model.SyncStatusType
+import com.example.callcrm.model.TeamMemberDailyLog
+import com.example.callcrm.model.TeamMemberPresence
+import com.example.callcrm.model.TodayTempRecording
 import com.example.callcrm.reminders.ReminderScheduler
 import com.example.callcrm.util.FormatUtils
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +59,9 @@ class CrmRepository(private val context: Context) {
     private val authClient = FirebaseAuthRestClient()
     private val storageClient = FirebaseStorageRestClient()
     private val todayTempAudioClient = TodayTempAudioClient()
+    private val teamDailyCallLogClient = TeamDailyCallLogClient()
+    private val teamPresenceClient = TeamPresenceClient()
+    private val pettyCashClient = PettyCashClient()
     private val syncMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -63,8 +70,20 @@ class CrmRepository(private val context: Context) {
     private val _sharedState = MutableStateFlow(CrmSharedState())
     val sharedState: StateFlow<CrmSharedState> = _sharedState.asStateFlow()
 
-    private val _todayTeamRecordings = MutableStateFlow<List<com.example.callcrm.model.TodayTempRecording>>(emptyList())
-    val todayTeamRecordings: StateFlow<List<com.example.callcrm.model.TodayTempRecording>> = _todayTeamRecordings.asStateFlow()
+    private val _isCacheHydrated = MutableStateFlow(false)
+    val isCacheHydrated: StateFlow<Boolean> = _isCacheHydrated.asStateFlow()
+
+    private val _todayTeamRecordings = MutableStateFlow<List<TodayTempRecording>>(emptyList())
+    val todayTeamRecordings: StateFlow<List<TodayTempRecording>> = _todayTeamRecordings.asStateFlow()
+
+    private val _teamDailyLogs = MutableStateFlow<List<TeamMemberDailyLog>>(emptyList())
+    val teamDailyLogs: StateFlow<List<TeamMemberDailyLog>> = _teamDailyLogs.asStateFlow()
+
+    private val _teamPresence = MutableStateFlow<List<TeamMemberPresence>>(emptyList())
+    val teamPresence: StateFlow<List<TeamMemberPresence>> = _teamPresence.asStateFlow()
+
+    private val _todayPettyCash = MutableStateFlow<List<PettyCashEntry>>(emptyList())
+    val todayPettyCash: StateFlow<List<PettyCashEntry>> = _todayPettyCash.asStateFlow()
 
     private val _syncStatus = MutableStateFlow(SyncStatusState())
     val syncStatus: StateFlow<SyncStatusState> = _syncStatus.asStateFlow()
@@ -76,10 +95,24 @@ class CrmRepository(private val context: Context) {
     private var lastUploadedBossCallFingerprint: String = ""
     @Volatile
     private var lastUploadedBossCallAtMillis: Long = 0L
+    @Volatile
+    private var lastUploadedDailyLogFingerprint: String = ""
+    @Volatile
+    private var lastUploadedDailyLogAtMillis: Long = 0L
+    @Volatile
+    private var lastPresenceReportedAtMillis: Long = 0L
+    @Volatile
+    private var lastPresenceReportedOnline: Boolean? = null
+    @Volatile
+    private var cachedOwnPresence: TeamMemberPresence? = null
     private val uploadedBossTempRecordings = java.util.concurrent.ConcurrentHashMap<String, CallRecordingUploadResult>()
     private val bossTempRecordingNames = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
     private val uploadedTodayTempKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val uploadedTodayTempMeta = java.util.concurrent.ConcurrentHashMap<String, TodayTempRecording>()
     private val todayAudioMutex = Mutex()
+    private val dailyLogMutex = Mutex()
+    private val presenceMutex = Mutex()
+    private val pettyCashMutex = Mutex()
 
     init {
         scope.launch {
@@ -104,6 +137,7 @@ class CrmRepository(private val context: Context) {
                     records = effectiveRecords,
                     pendingRecordIds = pendingIds
                 )
+                _isCacheHydrated.value = true
                 if (cachedJson.isNotBlank()) {
                     reconcileSignedInAccount(baseState.accessControl)
                 }
@@ -639,6 +673,14 @@ class CrmRepository(private val context: Context) {
         }
 
     suspend fun signOutAccount() = withContext(scope.coroutineContext) {
+        runCatching { reportPresence(isOnline = false, force = true) }
+        _teamPresence.value = emptyList()
+        _teamDailyLogs.value = emptyList()
+        _todayTeamRecordings.value = emptyList()
+        _todayPettyCash.value = emptyList()
+        cachedOwnPresence = null
+        lastPresenceReportedOnline = null
+        lastPresenceReportedAtMillis = 0L
         preferences.updateAuthSession {
             it.copy(
                 activeRole = CrmUserRole.STAFF,
@@ -654,6 +696,47 @@ class CrmRepository(private val context: Context) {
                 accountRefreshToken = ""
             )
         }
+    }
+
+    /** Changes the currently signed-in user's own Firebase Auth password (works for ALL roles). */
+    suspend fun changeOwnPassword(
+        currentPassword: String,
+        newPassword: String
+    ): Result<Unit> = withContext(scope.coroutineContext) {
+        val session = authSessionFlow.first()
+        if (!session.isSignedIn) {
+            return@withContext Result.failure(SecurityException("Please sign in first."))
+        }
+        val cleanEmail = session.displayEmail.trim()
+        if (cleanEmail.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("No email address associated with this account."))
+        }
+        if (currentPassword.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Please enter your current password."))
+        }
+        if (newPassword.length < 6) {
+            return@withContext Result.failure(IllegalArgumentException("New password must be at least 6 characters."))
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withContext Result.failure(IOException("Internet connection required to change password."))
+        }
+        val apiKey = preferences.getSettings().apiKey
+        val signInRes = authClient.signInWithPassword(apiKey, cleanEmail, currentPassword)
+        if (signInRes.isFailure) {
+            return@withContext Result.failure(IllegalArgumentException("Current password is incorrect."))
+        }
+        val freshTokens = signInRes.getOrThrow()
+        val updateRes = authClient.updatePassword(apiKey, freshTokens.idToken, newPassword)
+        val updatedTokens = updateRes.getOrElse { return@withContext Result.failure(it) }
+        preferences.updateAuthSession { cur ->
+            cur.copy(
+                accountIdToken = updatedTokens.idToken,
+                accountRefreshToken = updatedTokens.refreshToken.ifBlank { cur.accountRefreshToken },
+                adminIdToken = if (cur.isAdmin) updatedTokens.idToken else cur.adminIdToken,
+                adminRefreshToken = if (cur.isAdmin) updatedTokens.refreshToken.ifBlank { cur.adminRefreshToken } else cur.adminRefreshToken
+            )
+        }
+        Result.success(Unit)
     }
 
     suspend fun createTeamAccount(
@@ -684,8 +767,8 @@ class CrmRepository(private val context: Context) {
         if (role == CrmUserRole.SUPER_ADMIN) {
             return@withContext Result.failure(IllegalArgumentException("Super Admin is reserved for the primary owner account."))
         }
-        if (role == CrmUserRole.ADMIN && !currentSession.isSuperAdmin) {
-            return@withContext Result.failure(SecurityException("Only Super Admin can create Admin accounts."))
+        if (!currentSession.isSuperAdmin && role != CrmUserRole.STAFF) {
+            return@withContext Result.failure(SecurityException("Admins can only add Staff accounts. Contact Super Admin for Boss, Manager, or Admin accounts."))
         }
         if (cleanEmail == adminEmail) {
             return@withContext Result.failure(IllegalArgumentException("That email is already assigned to Super Admin."))
@@ -761,15 +844,32 @@ class CrmRepository(private val context: Context) {
         if (updated.role == CrmUserRole.SUPER_ADMIN || existing.role == CrmUserRole.SUPER_ADMIN) {
             return@withContext Result.failure(SecurityException("Super Admin role cannot be assigned or modified here."))
         }
-        if (!currentSession.isSuperAdmin && (existing.role == CrmUserRole.ADMIN || updated.role == CrmUserRole.ADMIN)) {
-            return@withContext Result.failure(SecurityException("Only Super Admin can edit or assign Admin accounts."))
+        if (!currentSession.isSuperAdmin && (existing.role != CrmUserRole.STAFF || updated.role != CrmUserRole.STAFF)) {
+            return@withContext Result.failure(SecurityException("Only Super Admin can edit Boss, Manager, or Admin accounts."))
         }
         val allowedLower = access.companies.map { it.lowercase() }.toSet()
+        val cleanViewableTargets = if (currentSession.isSuperAdmin) {
+            updated.viewableCallLogEmails
+                .map { it.trim().lowercase() }
+                .filter { it.isNotBlank() && !it.equals(existing.email, ignoreCase = true) }
+                .distinct()
+        } else {
+            // Only Super Admin may grant or alter raw call log & recording sharing permissions
+            existing.viewableCallLogEmails
+        }
+        val cleanCanViewAllSummary = if (currentSession.isSuperAdmin) {
+            updated.canViewAllSummary
+        } else {
+            // Only Super Admin may grant or revoke full All Summary / performance permissions
+            existing.canViewAllSummary
+        }
         val sanitized = updated.copy(
             email = updated.email.trim().lowercase(),
             displayName = FormatUtils.capitalizeWordsStart(updated.displayName.trim()),
             assignedCompanies = FormatUtils.normalizeRanLankaCompanyList(updated.assignedCompanies, fallbackToDefaults = false)
-                .filter { it.lowercase() in allowedLower }
+                .filter { it.lowercase() in allowedLower },
+            viewableCallLogEmails = cleanViewableTargets,
+            canViewAllSummary = cleanCanViewAllSummary
         )
         val nextAccounts = access.accounts.toMutableList().apply { set(idx, sanitized) }
         saveAccessControlConfig(access.copy(accounts = nextAccounts, configured = true))
@@ -788,12 +888,21 @@ class CrmRepository(private val context: Context) {
         if (existing.role == CrmUserRole.SUPER_ADMIN) {
             return@withContext Result.failure(SecurityException("Super Admin account cannot be removed."))
         }
-        if (!currentSession.isSuperAdmin && existing.role == CrmUserRole.ADMIN) {
-            return@withContext Result.failure(SecurityException("Only Super Admin can remove Admin accounts."))
+        if (!currentSession.isSuperAdmin && existing.role != CrmUserRole.STAFF) {
+            return@withContext Result.failure(SecurityException("Only Super Admin can remove Boss, Manager, or Admin accounts."))
         }
-        val nextAccounts = access.accounts.filterNot { acc ->
-            (acc.uid.isNotBlank() && acc.uid == target) || acc.email.equals(target, ignoreCase = true)
-        }
+        val removedEmail = existing.email.trim().lowercase()
+        val nextAccounts = access.accounts
+            .filterNot { acc ->
+                (acc.uid.isNotBlank() && acc.uid == target) || acc.email.equals(target, ignoreCase = true)
+            }
+            .map { acc ->
+                if (acc.viewableCallLogEmails.any { it.equals(removedEmail, ignoreCase = true) }) {
+                    acc.copy(viewableCallLogEmails = acc.viewableCallLogEmails.filterNot { it.equals(removedEmail, ignoreCase = true) })
+                } else {
+                    acc
+                }
+            }
         saveAccessControlConfig(access.copy(accounts = nextAccounts, configured = true))
     }
 
@@ -1295,9 +1404,19 @@ class CrmRepository(private val context: Context) {
         storageBucket: String,
         storagePath: String,
         mimeType: String,
-        fileKey: String
+        fileKey: String,
+        targetOwnerEmail: String = "",
+        targetOwnerUid: String = ""
     ): Result<java.io.File> {
         val session = authSessionFlow.first()
+        val access = sharedState.value.accessControl
+        val isAssignedTarget = (targetOwnerEmail.isNotBlank() || targetOwnerUid.isNotBlank()) &&
+            access.canSessionViewMemberLog(session, targetOwnerEmail, targetOwnerUid)
+        if (!session.isSuperAdmin && !isAssignedTarget) {
+            return Result.failure(
+                SecurityException("You do not have permission to listen to another team member's recordings.")
+            )
+        }
         val idToken = getValidIdTokenForCurrentSession()
         return storageClient.loadAuthorizedTempRecordingFile(
             context = context,
@@ -1306,7 +1425,8 @@ class CrmRepository(private val context: Context) {
             mimeType = mimeType,
             fileKey = fileKey,
             activeRole = session.effectiveRole,
-            idToken = idToken
+            idToken = idToken,
+            allowAssignedViewer = isAssignedTarget
         )
     }
 
@@ -1332,7 +1452,7 @@ class CrmRepository(private val context: Context) {
         val todayCalls = calls
             .filter { it.callDate == today }
             .sortedByDescending { it.timestampMillis }
-            .take(25)
+            .take(40)
         if (todayCalls.isEmpty()) return@withLock Result.success(0)
 
         val bucket = if (settings.projectId.isNotBlank() && settings.projectId != AppSettingsState.DEFAULT_PROJECT_ID) {
@@ -1341,16 +1461,20 @@ class CrmRepository(private val context: Context) {
             FirebaseStorageRestClient.DEFAULT_STORAGE_BUCKET
         }
         val ownerUid = session.effectiveUid()
+        val ownerEmail = session.displayEmail.trim().lowercase()
         val ownerName = session.effectiveDisplayName.ifBlank { session.effectiveRole.displayName }
         val ownerRole = session.effectiveRole.displayName
 
-        val newlyUploaded = mutableListOf<com.example.callcrm.model.TodayTempRecording>()
+        val newlyUploaded = mutableListOf<TodayTempRecording>()
         var uploadsThisPass = 0
         for (entry in todayCalls) {
             if (uploadsThisPass >= 6) break
-            val recId = "${today}_${ownerUid}_${entry.id}_${entry.timestampMillis}"
-                .replace(Regex("[^A-Za-z0-9_-]"), "_")
-                .take(80)
+            val recId = TeamDailyCallLogCodec.buildTempRecordingKey(
+                today = today,
+                ownerUid = ownerUid,
+                callId = entry.id,
+                timestampMillis = entry.timestampMillis
+            )
             if (uploadedTodayTempKeys.containsKey(recId)) continue
 
             val dupName = entry.name.trim().isNotBlank() && todayCalls.any { other ->
@@ -1383,27 +1507,28 @@ class CrmRepository(private val context: Context) {
             )
             if (uploaded.uploadedToFirebaseStorage) {
                 uploadedTodayTempKeys[recId] = uploaded.storagePath
-                newlyUploaded.add(
-                    com.example.callcrm.model.TodayTempRecording(
-                        id = recId,
-                        callDate = today,
-                        time = entry.time,
-                        ownerUid = ownerUid,
-                        ownerName = ownerName,
-                        ownerRole = ownerRole,
-                        customerName = entry.name,
-                        phone = entry.phone,
-                        company = entry.simCompanyHint.ifBlank { "" },
-                        direction = entry.direction,
-                        durationText = entry.durationText,
-                        storageBucket = uploaded.storageBucket,
-                        storagePath = uploaded.storagePath,
-                        fileName = newestRec.displayName,
-                        mimeType = uploaded.mimeType,
-                        sizeBytes = uploaded.sizeBytes,
-                        uploadedAtMs = System.currentTimeMillis()
-                    )
+                val tempRec = TodayTempRecording(
+                    id = recId,
+                    callDate = today,
+                    time = entry.time,
+                    ownerUid = ownerUid,
+                    ownerEmail = ownerEmail,
+                    ownerName = ownerName,
+                    ownerRole = ownerRole,
+                    customerName = entry.name,
+                    phone = entry.phone,
+                    company = entry.simCompanyHint.ifBlank { "" },
+                    direction = entry.direction,
+                    durationText = entry.durationText,
+                    storageBucket = uploaded.storageBucket,
+                    storagePath = uploaded.storagePath,
+                    fileName = newestRec.displayName,
+                    mimeType = uploaded.mimeType,
+                    sizeBytes = uploaded.sizeBytes,
+                    uploadedAtMs = System.currentTimeMillis()
                 )
+                uploadedTodayTempMeta[recId] = tempRec
+                newlyUploaded.add(tempRec)
             }
         }
 
@@ -1441,24 +1566,29 @@ class CrmRepository(private val context: Context) {
                 idToken = idToken,
                 collectionPath = settings.firestoreCollection
             )
-            if (session.effectiveRole.isAdminOrAbove || session.effectiveRole == CrmUserRole.BOSS) {
-                _todayTeamRecordings.value = merged
+            val access = sharedState.value.accessControl
+            if (access.canViewAnyAssignedCallLogs(session)) {
+                _todayTeamRecordings.value = merged.filter { rec ->
+                    access.canSessionViewMemberLog(session, rec.ownerEmail, rec.ownerUid)
+                }
             }
             newlyUploaded.size
         }
     }
 
     /**
-     * Fetches today's ephemeral team recordings strictly for Admin or Boss.
-     * Purges any previous-day entries automatically so data stays today-only.
+     * Fetches today's ephemeral team recordings strictly for SUPER_ADMIN (all recordings)
+     * or team members explicitly assigned specific accounts via `viewableCallLogEmails`.
+     * Purges any previous-day entries automatically on Super Admin refresh.
      */
-    suspend fun refreshTodayTeamTempRecordings(): Result<List<com.example.callcrm.model.TodayTempRecording>> =
+    suspend fun refreshTodayTeamTempRecordings(): Result<List<TodayTempRecording>> =
         todayAudioMutex.withLock {
             val session = authSessionFlow.first()
-            if (!session.effectiveRole.isAdminOrAbove && session.effectiveRole != CrmUserRole.BOSS) {
+            val access = sharedState.value.accessControl
+            if (!access.canViewAnyAssignedCallLogs(session)) {
                 _todayTeamRecordings.value = emptyList()
                 return@withLock Result.failure(
-                    SecurityException("Only Super Admin, Admin, or Boss can listen to today's team call recordings.")
+                    SecurityException("Only Super Admin or explicitly assigned viewers can listen to other team members' recordings.")
                 )
             }
             if (!checkCurrentlyOnline()) {
@@ -1475,7 +1605,7 @@ class CrmRepository(private val context: Context) {
                     collectionPath = settings.firestoreCollection
                 )
                 val (activeToday, expired) = TodayTempAudioCodec.filterTodayOnly(raw, today)
-                if (expired.isNotEmpty() && idToken.isNotBlank()) {
+                if (session.isSuperAdmin && expired.isNotEmpty() && idToken.isNotBlank()) {
                     expired.take(25).forEach { stale ->
                         storageClient.deleteStorageObjectSafely(
                             storageBucket = stale.storageBucket,
@@ -1494,10 +1624,521 @@ class CrmRepository(private val context: Context) {
                         )
                     }
                 }
-                _todayTeamRecordings.value = activeToday
-                activeToday
+                val visibleToday = activeToday.filter { rec ->
+                    access.canSessionViewMemberLog(session, rec.ownerEmail, rec.ownerUid)
+                }
+                _todayTeamRecordings.value = visibleToday
+                visibleToday
             }
         }
+
+    /**
+     * Syncs the current signed-in user's today-only raw call log AND links any uploaded
+     * temporary call recordings into their isolated `daily_log_{safeUid}` document.
+     * Runs for ALL roles (Staff, Manager, Boss, Admin, Super Admin) so Super Admin
+     * can view every team member as a Profile with raw call counts, saved count, and audio.
+     */
+    suspend fun syncOwnDailyCallLogAndRecordings(
+        calls: List<DeviceCallLogEntry>,
+        force: Boolean = false
+    ): Result<Int> {
+        val session = authSessionFlow.first()
+        if (!session.isSignedIn || !checkCurrentlyOnline()) {
+            return Result.success(0)
+        }
+        // Step 1: Upload today's matching call recordings once to `today_temp_recordings/`
+        runCatching { syncOwnTodayTempRecordings(calls) }
+
+        return dailyLogMutex.withLock {
+            val freshSession = authSessionFlow.first()
+            if (!freshSession.isSignedIn || !checkCurrentlyOnline()) {
+                return@withLock Result.success(0)
+            }
+            val settings = preferences.getSettings()
+            val today = FormatUtils.todayDate()
+            val now = System.currentTimeMillis()
+            val ownerUid = freshSession.effectiveUid()
+            val ownerName = freshSession.effectiveDisplayName.ifBlank { freshSession.effectiveRole.displayName }
+            val ownerRole = freshSession.effectiveRole.name
+
+            val dailyLog = TeamDailyCallLogCodec.buildFromDeviceCalls(
+                ownerUid = ownerUid,
+                ownerName = ownerName,
+                ownerEmail = freshSession.displayEmail,
+                ownerRole = ownerRole,
+                today = today,
+                lastSyncedAt = "$today ${FormatUtils.currentTimeHm()}",
+                lastSyncedMillis = now,
+                deviceCalls = calls,
+                uploadedAudioByKey = uploadedTodayTempMeta
+            )
+
+            val fingerprint = buildString {
+                append(ownerUid).append('|').append(today).append('|')
+                append(dailyLog.totalRawCalls).append('|')
+                append(dailyLog.savedCallsCount).append('|')
+                append(dailyLog.recordingsCount).append('|')
+                dailyLog.calls.take(6).forEach {
+                    append(it.id).append(':').append(it.timestampMillis).append(':')
+                        .append(if (it.isSaved) "S" else "N")
+                        .append(if (it.recordingStoragePath.isNotBlank()) "A" else "")
+                        .append(';')
+                }
+            }
+            if (!force && fingerprint == lastUploadedDailyLogFingerprint && (now - lastUploadedDailyLogAtMillis) < 90_000L) {
+                return@withLock Result.success(dailyLog.totalRawCalls)
+            }
+
+            runCatching {
+                withFirestoreAuthRetry { token ->
+                    teamDailyCallLogClient.upsertDailyLog(
+                        projectId = settings.projectId,
+                        apiKey = settings.apiKey,
+                        idToken = token,
+                        collectionPath = settings.firestoreCollection,
+                        log = dailyLog
+                    )
+                }
+                lastUploadedDailyLogFingerprint = fingerprint
+                lastUploadedDailyLogAtMillis = now
+                // Keep Super Admin's own profile instantly fresh locally when they view profiles
+                if (freshSession.isSuperAdmin) {
+                    val existing = _teamDailyLogs.value.filterNot { it.ownerUid == ownerUid }
+                    _teamDailyLogs.value = (listOf(dailyLog) + existing)
+                        .sortedWith(
+                            compareByDescending<TeamMemberDailyLog> { it.totalRawCalls > 0 }
+                                .thenByDescending { it.lastSyncedMillis }
+                        )
+                }
+                dailyLog.totalRawCalls
+            }
+        }
+    }
+
+    /**
+     * Fetches today's per-user raw call log profiles for SUPER_ADMIN (all profiles)
+     * or for team members explicitly granted access to specific accounts via `viewableCallLogEmails`.
+     * Previous-day profile docs and their temporary recordings are purged best-effort by Super Admin only.
+     */
+    suspend fun refreshTeamDailyLogs(): Result<List<TeamMemberDailyLog>> = dailyLogMutex.withLock {
+        val session = authSessionFlow.first()
+        val access = sharedState.value.accessControl
+        val canViewAny = access.canViewAnyAssignedCallLogs(session)
+        if (!canViewAny) {
+            _teamDailyLogs.value = emptyList()
+            return@withLock Result.failure(
+                SecurityException("You do not have permission to view other team members' raw call logs.")
+            )
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(IOException("Internet connection required to load assigned call logs."))
+        }
+        val settings = preferences.getSettings()
+        val today = FormatUtils.todayDate()
+        runCatching {
+            val raw = withFirestoreAuthRetry { token ->
+                teamDailyCallLogClient.fetchAllTeamLogs(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection
+                )
+            }
+            val (allToday, expired) = TeamDailyCallLogCodec.filterTodayLogs(raw, today)
+            if (session.isSuperAdmin && expired.isNotEmpty()) {
+                val idToken = getValidIdTokenForCurrentSession()
+                if (idToken.isNotBlank()) {
+                    var deletedAudioCount = 0
+                    expired.take(25).forEach { staleLog ->
+                        staleLog.calls.forEach { call ->
+                            if (deletedAudioCount < 25 && call.recordingStoragePath.isNotBlank()) {
+                                deletedAudioCount++
+                                storageClient.deleteStorageObjectSafely(
+                                    storageBucket = call.recordingStorageBucket,
+                                    storagePath = call.recordingStoragePath,
+                                    idToken = idToken
+                                )
+                            }
+                        }
+                        teamDailyCallLogClient.deleteDailyLog(
+                            projectId = settings.projectId,
+                            apiKey = settings.apiKey,
+                            idToken = idToken,
+                            collectionPath = settings.firestoreCollection,
+                            ownerUid = staleLog.ownerUid
+                        )
+                    }
+                }
+            }
+            val visibleToday = allToday.filter { log ->
+                access.canSessionViewMemberLog(
+                    session = session,
+                    targetOwnerEmail = log.ownerEmail,
+                    targetOwnerUid = log.ownerUid
+                )
+            }
+            _teamDailyLogs.value = visibleToday
+            visibleToday
+        }
+    }
+
+    /**
+     * Reports the current user's online/offline status & today's active date to `presence_{safeUid}`.
+     * Throttles repeated online heartbeats to avoid redundant Firestore writes.
+     */
+    suspend fun reportPresence(isOnline: Boolean, force: Boolean = false): Result<Unit> =
+        presenceMutex.withLock {
+            val session = authSessionFlow.first()
+            if (!session.isSignedIn || !checkCurrentlyOnline()) return@withLock Result.success(Unit)
+            val nowMs = System.currentTimeMillis()
+            if (!force && lastPresenceReportedOnline == isOnline && (nowMs - lastPresenceReportedAtMillis) < 90_000L) {
+                return@withLock Result.success(Unit)
+            }
+            val settings = preferences.getSettings()
+            val ownerUid = session.effectiveUid()
+            val today = FormatUtils.todayDate()
+            val timeHm = FormatUtils.currentTimeHm()
+            runCatching {
+                val existing = cachedOwnPresence?.takeIf { it.ownerUid == ownerUid }
+                    ?: runCatching {
+                        withFirestoreAuthRetry { token ->
+                            teamPresenceClient.fetchPresence(
+                                projectId = settings.projectId,
+                                apiKey = settings.apiKey,
+                                idToken = token,
+                                collectionPath = settings.firestoreCollection,
+                                ownerUid = ownerUid
+                            )
+                        }
+                    }.getOrNull()
+
+                val updated = TeamPresenceCodec.recordHeartbeat(
+                    existing = existing,
+                    ownerUid = ownerUid,
+                    ownerEmail = session.displayEmail,
+                    ownerName = session.effectiveDisplayName.ifBlank { session.effectiveRole.displayName },
+                    ownerRole = session.effectiveRole.name,
+                    nowDate = today,
+                    nowTime = timeHm,
+                    nowMs = nowMs,
+                    isOnline = isOnline
+                )
+                withFirestoreAuthRetry { token ->
+                    teamPresenceClient.upsertPresence(
+                        projectId = settings.projectId,
+                        apiKey = settings.apiKey,
+                        idToken = token,
+                        collectionPath = settings.firestoreCollection,
+                        presence = updated
+                    )
+                }
+                cachedOwnPresence = updated
+                lastPresenceReportedOnline = isOnline
+                lastPresenceReportedAtMillis = nowMs
+                if (session.isSuperAdmin) {
+                    val others = _teamPresence.value.filterNot { it.ownerUid == ownerUid }
+                    _teamPresence.value = (listOf(updated) + others)
+                        .sortedWith(
+                            compareByDescending<TeamMemberPresence> { it.isEffectivelyOnline(nowMs, today) }
+                                .thenByDescending { it.lastHeartbeatMillis }
+                        )
+                }
+                Unit
+            }
+        }
+
+    /**
+     * Fetches team presence. Super Admin receives FULL records (online time, off time, monthly active days).
+     * Managerial viewers (Admin/Boss/Manager) receive ONLY stripped online/offline booleans (no timestamps/active days).
+     * Staff receive an empty list.
+     */
+    suspend fun refreshTeamPresence(): Result<List<TeamMemberPresence>> = presenceMutex.withLock {
+        val session = authSessionFlow.first()
+        val access = sharedState.value.accessControl
+        val isSuper = session.isSuperAdmin
+        val isManagerial = access.isManagerialSession(session)
+        if (!isSuper && !isManagerial) {
+            _teamPresence.value = emptyList()
+            return@withLock Result.success(emptyList())
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(IOException("Internet connection required to refresh team status."))
+        }
+        val settings = preferences.getSettings()
+        val today = FormatUtils.todayDate()
+        val nowMs = System.currentTimeMillis()
+        runCatching {
+            val raw = withFirestoreAuthRetry { token ->
+                teamPresenceClient.fetchAllPresence(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection
+                )
+            }
+            val processed = TeamPresenceCodec.filterForViewer(
+                raw = raw,
+                session = session,
+                access = access,
+                nowMs = nowMs,
+                today = today
+            )
+            _teamPresence.value = processed
+            processed
+        }
+    }
+
+    /** Saves a today Petty Cash entry (EXPENSE or DEPOSIT) scoped by session company permissions. */
+    suspend fun addPettyCashEntry(
+        type: String,
+        amountLkr: Double,
+        company: String,
+        branch: String,
+        description: String
+    ): Result<PettyCashEntry> = pettyCashMutex.withLock {
+        val session = authSessionFlow.first()
+        if (!session.isSignedIn) {
+            return@withLock Result.failure(SecurityException("Please sign in first."))
+        }
+        if (!amountLkr.isFinite() || amountLkr <= 0.0) {
+            return@withLock Result.failure(IllegalArgumentException("Please enter a valid amount greater than 0."))
+        }
+        val cleanDesc = FormatUtils.capitalizeFirst(description.trim())
+        if (cleanDesc.isBlank()) {
+            return@withLock Result.failure(IllegalArgumentException("Please enter a short description or note."))
+        }
+        val access = sharedState.value.accessControl
+        val allowedCompanies = access.companiesForSession(session)
+        val cleanCompany = company.trim().ifBlank { allowedCompanies.firstOrNull().orEmpty() }
+        val isAuthorized = session.isAdmin || allowedCompanies.isEmpty() || allowedCompanies.any { allowed ->
+            FormatUtils.matchesCompanyEntry(
+                company = cleanCompany,
+                branch = branch,
+                companyFilter = allowed
+            )
+        }
+        if (!isAuthorized) {
+            return@withLock Result.failure(SecurityException("Unauthorized company selection for ${session.effectiveRole.displayName}."))
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(IOException("Internet connection required to save petty cash entry."))
+        }
+
+        val settings = preferences.getSettings()
+        val nowMs = System.currentTimeMillis()
+        val today = FormatUtils.todayDate()
+        val normalizedType = if (type.equals(PettyCashEntry.TYPE_DEPOSIT, ignoreCase = true)) {
+            PettyCashEntry.TYPE_DEPOSIT
+        } else {
+            PettyCashEntry.TYPE_EXPENSE
+        }
+        val entry = PettyCashEntry(
+            id = "pc_${nowMs}_${UUID.randomUUID().toString().take(6)}",
+            date = today,
+            time = FormatUtils.currentTimeHm(),
+            type = normalizedType,
+            amountLkr = amountLkr,
+            company = cleanCompany,
+            branch = FormatUtils.normalizeShowroom(branch).ifBlank { branch.trim() },
+            description = cleanDesc,
+            ownerUid = session.effectiveUid(),
+            ownerName = session.effectiveDisplayName.ifBlank { session.effectiveRole.displayName },
+            ownerEmail = session.displayEmail.trim().lowercase(),
+            ownerRole = session.effectiveRole.name,
+            createdAtMs = nowMs
+        )
+        runCatching {
+            withFirestoreAuthRetry { token ->
+                pettyCashClient.upsertEntry(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection,
+                    entry = entry
+                )
+            }
+            _todayPettyCash.value = (listOf(entry) + _todayPettyCash.value)
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAtMs }
+            entry
+        }
+    }
+
+    private fun canModifyPettyCashEntry(
+        entry: PettyCashEntry,
+        session: AuthSessionState,
+        access: CrmAccessControlConfig
+    ): Boolean {
+        if (!session.isSignedIn) return false
+        if (session.isSuperAdmin || access.canSessionViewAllSummary(session)) return true
+        val isOwner = (entry.ownerUid.isNotBlank() && entry.ownerUid == session.effectiveUid()) ||
+            (session.displayEmail.isNotBlank() && entry.ownerEmail.equals(session.displayEmail, ignoreCase = true))
+        if (isOwner) return true
+        if (access.isManagerialSession(session)) {
+            val allowedCompanies = access.companiesForSession(session)
+            return allowedCompanies.isEmpty() || allowedCompanies.any { c ->
+                FormatUtils.matchesCompanyEntry(
+                    company = entry.company,
+                    branch = entry.branch,
+                    companyFilter = c
+                )
+            }
+        }
+        return false
+    }
+
+    /** Updates an existing today Petty Cash entry (authorized for Super Admin, owner, or scoped manager/admin). */
+    suspend fun updatePettyCashEntry(
+        entryId: String,
+        type: String,
+        amountLkr: Double,
+        company: String,
+        branch: String,
+        description: String
+    ): Result<PettyCashEntry> = pettyCashMutex.withLock {
+        val session = authSessionFlow.first()
+        if (!session.isSignedIn) {
+            return@withLock Result.failure(SecurityException("Please sign in first."))
+        }
+        val existing = _todayPettyCash.value.firstOrNull { it.id == entryId }
+            ?: return@withLock Result.failure(IllegalArgumentException("Petty cash entry not found."))
+        val access = sharedState.value.accessControl
+        if (!canModifyPettyCashEntry(existing, session, access)) {
+            return@withLock Result.failure(SecurityException("You don't have permission to edit this entry."))
+        }
+        if (!amountLkr.isFinite() || amountLkr <= 0.0) {
+            return@withLock Result.failure(IllegalArgumentException("Please enter a valid amount greater than 0."))
+        }
+        val cleanDesc = FormatUtils.capitalizeFirst(description.trim())
+        if (cleanDesc.isBlank()) {
+            return@withLock Result.failure(IllegalArgumentException("Please enter a short description or note."))
+        }
+        val allowedCompanies = access.companiesForSession(session)
+        val cleanCompany = company.trim().ifBlank { existing.company.ifBlank { allowedCompanies.firstOrNull().orEmpty() } }
+        val isCompanyAuthorized = session.isAdmin || allowedCompanies.isEmpty() || allowedCompanies.any { allowed ->
+            FormatUtils.matchesCompanyEntry(
+                company = cleanCompany,
+                branch = branch,
+                companyFilter = allowed
+            )
+        }
+        if (!isCompanyAuthorized) {
+            return@withLock Result.failure(SecurityException("Unauthorized company selection for ${session.effectiveRole.displayName}."))
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(IOException("Internet connection required to update petty cash entry."))
+        }
+        val settings = preferences.getSettings()
+        val normalizedType = if (type.equals(PettyCashEntry.TYPE_DEPOSIT, ignoreCase = true)) {
+            PettyCashEntry.TYPE_DEPOSIT
+        } else {
+            PettyCashEntry.TYPE_EXPENSE
+        }
+        val updated = existing.copy(
+            type = normalizedType,
+            amountLkr = amountLkr,
+            company = cleanCompany,
+            branch = FormatUtils.normalizeShowroom(branch).ifBlank { branch.trim() },
+            description = cleanDesc
+        )
+        runCatching {
+            withFirestoreAuthRetry { token ->
+                pettyCashClient.upsertEntry(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection,
+                    entry = updated
+                )
+            }
+            _todayPettyCash.value = _todayPettyCash.value
+                .map { if (it.id == updated.id) updated else it }
+                .sortedByDescending { it.createdAtMs }
+            updated
+        }
+    }
+
+    /** Deletes a today Petty Cash entry (authorized for Super Admin, owner, or scoped manager/admin). */
+    suspend fun deletePettyCashEntry(entryId: String): Result<Unit> = pettyCashMutex.withLock {
+        val session = authSessionFlow.first()
+        if (!session.isSignedIn) {
+            return@withLock Result.failure(SecurityException("Please sign in first."))
+        }
+        val existing = _todayPettyCash.value.firstOrNull { it.id == entryId }
+            ?: return@withLock Result.failure(IllegalArgumentException("Petty cash entry not found."))
+        val access = sharedState.value.accessControl
+        if (!canModifyPettyCashEntry(existing, session, access)) {
+            return@withLock Result.failure(SecurityException("You don't have permission to delete this entry."))
+        }
+        if (!checkCurrentlyOnline()) {
+            return@withLock Result.failure(IOException("Internet connection required to delete petty cash entry."))
+        }
+        val settings = preferences.getSettings()
+        runCatching {
+            withFirestoreAuthRetry { token ->
+                pettyCashClient.deleteEntry(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection,
+                    entryId = entryId
+                )
+            }
+            _todayPettyCash.value = _todayPettyCash.value.filterNot { it.id == entryId }
+            Unit
+        }
+    }
+
+    /** Fetches today's Petty Cash entries filtered by date on Firestore and session permissions locally. */
+    suspend fun refreshTodayPettyCash(): Result<List<PettyCashEntry>> = pettyCashMutex.withLock {
+        val session = authSessionFlow.first()
+        if (!session.isSignedIn || !checkCurrentlyOnline()) {
+            return@withLock Result.success(_todayPettyCash.value)
+        }
+        val settings = preferences.getSettings()
+        val today = FormatUtils.todayDate()
+        val access = sharedState.value.accessControl
+        val allowedCompanies = access.companiesForSession(session)
+        runCatching {
+            val todayEntries = withFirestoreAuthRetry { token ->
+                pettyCashClient.fetchEntriesForDate(
+                    projectId = settings.projectId,
+                    apiKey = settings.apiKey,
+                    idToken = token,
+                    collectionPath = settings.firestoreCollection,
+                    date = today
+                )
+            }
+            val visible = todayEntries.filter { entry ->
+                if (entry.date != today) return@filter false
+                when {
+                    session.isSuperAdmin || access.canSessionViewAllSummary(session) -> true
+                    access.isManagerialSession(session) -> {
+                        allowedCompanies.isEmpty() || allowedCompanies.any { c ->
+                            FormatUtils.matchesCompanyEntry(
+                                company = entry.company,
+                                branch = entry.branch,
+                                companyFilter = c
+                            )
+                        }
+                    }
+                    else -> {
+                        val sameOwner = entry.ownerUid == session.effectiveUid() ||
+                            (session.displayEmail.isNotBlank() && entry.ownerEmail.equals(session.displayEmail, ignoreCase = true))
+                        sameOwner || (allowedCompanies.isNotEmpty() && allowedCompanies.any { c ->
+                            FormatUtils.matchesCompanyEntry(
+                                company = entry.company,
+                                branch = entry.branch,
+                                companyFilter = c
+                            )
+                        })
+                    }
+                }
+            }.sortedByDescending { it.createdAtMs }
+            _todayPettyCash.value = visible
+            visible
+        }
+    }
 
     suspend fun saveAccessControlConfig(config: CrmAccessControlConfig): Result<Unit> =
         syncMutex.withLock {

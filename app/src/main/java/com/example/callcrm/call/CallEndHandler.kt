@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -205,6 +206,39 @@ object CallEndHandler {
 
             NotificationHelper.showCallEndedNotification(context, latestCall)
             CallCaptureBus.emitCapturedCall(latestCall)
+
+            // Auto-sync raw daily call log + newly saved call recording even if app is in background
+            scope.launch {
+                runCatching {
+                    val pushSnapshot: suspend () -> Unit = {
+                        val freshSettings = prefs.getSettings()
+                        val freshRecords = app.repository.sharedState.value.records
+                        val freshPending = app.repository.sharedState.value.pendingRecordIds
+                        val entries = DeviceCallLogReader.readRecentCalls(
+                            context = app,
+                            crmRecords = freshRecords,
+                            showAllLogs = freshSettings.showAllCallLogs,
+                            memberNumbers = freshSettings.memberNumbers,
+                            suggestedCallerNames = prefs.getCallerIdCache(),
+                            voipCalls = prefs.voipCallsFlow.first(),
+                            pendingRecordIds = freshPending,
+                            sim1Enabled = freshSettings.sim1Enabled,
+                            sim2Enabled = freshSettings.sim2Enabled,
+                            sim1Company = freshSettings.sim1Company,
+                            sim2Company = freshSettings.sim2Company
+                        )
+                        if (entries.isNotEmpty()) {
+                            app.repository.syncOwnDailyCallLogAndRecordings(entries)
+                        }
+                    }
+                    // Pass 1: push the new call log entry quickly
+                    delay(1_500L)
+                    pushSnapshot()
+                    // Pass 2: give phone dialer/recorder time to finish saving the audio file, then upload it
+                    delay(8_500L)
+                    pushSnapshot()
+                }
+            }
         }
     }
 

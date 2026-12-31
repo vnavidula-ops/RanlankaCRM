@@ -267,6 +267,10 @@ data class CrmUserAccount(
     val displayName: String = "",
     val role: CrmUserRole = CrmUserRole.STAFF,
     val assignedCompanies: List<String> = emptyList(),
+    /** Emails of other team members (e.g. Boss/Admin) whose raw daily call logs & temp recordings this user can view. Managed only by Super Admin. */
+    val viewableCallLogEmails: List<String> = emptyList(),
+    /** Explicit permission granted ONLY by Super Admin allowing a selected Admin/Boss/Manager to view full All Summary, Staff Performance & Company Performance. */
+    val canViewAllSummary: Boolean = false,
     val active: Boolean = true,
     val createdAt: String = ""
 )
@@ -295,11 +299,67 @@ data class CrmAccessControlConfig(
         return accounts.firstOrNull { it.email.equals(clean, ignoreCase = true) }
     }
 
+    fun findAccountForSession(session: AuthSessionState): CrmUserAccount? {
+        return findAccountByEmail(session.accountEmail)
+            ?: accounts.firstOrNull { session.accountUid.isNotBlank() && it.uid == session.accountUid }
+    }
+
+    fun assignedCallLogTargetEmailsForSession(session: AuthSessionState): Set<String> {
+        if (!session.isSignedIn || session.isSuperAdmin) return emptySet()
+        val matched = findAccountForSession(session) ?: return emptySet()
+        if (!matched.active) return emptySet()
+        return matched.viewableCallLogEmails
+            .map { it.trim().lowercase() }
+            .filter { it.isNotBlank() && !it.equals(matched.email, ignoreCase = true) }
+            .toSet()
+    }
+
+    fun canViewAnyAssignedCallLogs(session: AuthSessionState): Boolean {
+        return session.isSuperAdmin || assignedCallLogTargetEmailsForSession(session).isNotEmpty()
+    }
+
+    fun canSessionViewMemberLog(
+        session: AuthSessionState,
+        targetOwnerEmail: String,
+        targetOwnerUid: String = ""
+    ): Boolean {
+        if (!session.isSignedIn) return false
+        if (session.isSuperAdmin) return true
+        val allowedEmails = assignedCallLogTargetEmailsForSession(session)
+        if (allowedEmails.isEmpty()) return false
+        val cleanEmail = targetOwnerEmail.trim().lowercase()
+        if (cleanEmail.isNotBlank() && cleanEmail in allowedEmails) return true
+        if (targetOwnerUid.isNotBlank()) {
+            val allowedUids = accounts
+                .filter { it.email.trim().lowercase() in allowedEmails && it.uid.isNotBlank() }
+                .map { it.uid.trim() }
+                .toSet()
+            if (targetOwnerUid.trim() in allowedUids) return true
+        }
+        return false
+    }
+
+    fun isManagerialSession(session: AuthSessionState): Boolean {
+        if (!session.isSignedIn) return false
+        return session.effectiveRole in setOf(
+            CrmUserRole.SUPER_ADMIN,
+            CrmUserRole.ADMIN,
+            CrmUserRole.BOSS,
+            CrmUserRole.MANAGER
+        )
+    }
+
+    fun canSessionViewAllSummary(session: AuthSessionState): Boolean {
+        if (!session.isSignedIn) return false
+        if (session.isSuperAdmin) return true
+        val matched = findAccountForSession(session) ?: return false
+        return matched.active && matched.canViewAllSummary
+    }
+
     fun companiesForSession(session: AuthSessionState): List<String> {
         val role = session.effectiveRole
         if (role.isAdminOrAbove) return companies
-        val matched = findAccountByEmail(session.accountEmail)
-            ?: accounts.firstOrNull { session.accountUid.isNotBlank() && it.uid == session.accountUid }
+        val matched = findAccountForSession(session)
         val custom = matched?.assignedCompanies.orEmpty()
             .filter { c -> companies.any { it.equals(c, ignoreCase = true) } }
         return custom.ifEmpty { companiesForRole(role) }
@@ -573,6 +633,7 @@ data class TodayTempRecording(
     val callDate: String = "",
     val time: String = "",
     val ownerUid: String = "",
+    val ownerEmail: String = "",
     val ownerName: String = "",
     val ownerRole: String = "",
     val customerName: String = "",
@@ -587,6 +648,102 @@ data class TodayTempRecording(
     val sizeBytes: Long = 0L,
     val uploadedAtMs: Long = 0L
 )
+
+data class TeamDailyCallEntry(
+    val id: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val direction: String = "Incoming",
+    val callDate: String = "",
+    val time: String = "",
+    val durationSeconds: Long = 0L,
+    val durationText: String = "",
+    val timestampMillis: Long = 0L,
+    val simSlot: Int = -1,
+    val simCompanyHint: String = "",
+    val callSource: String = "",
+    val isSaved: Boolean = false,
+    val recordingStorageBucket: String = "",
+    val recordingStoragePath: String = "",
+    val recordingName: String = "",
+    val recordingMimeType: String = "",
+    val recordingSizeBytes: Long = 0L,
+    val recordingTimestampMillis: Long = 0L
+)
+
+data class TeamMemberDailyLog(
+    val ownerUid: String = "",
+    val ownerName: String = "",
+    val ownerEmail: String = "",
+    val ownerRole: String = "",
+    val logDate: String = "",
+    val totalRawCalls: Int = 0,
+    val savedCallsCount: Int = 0,
+    val notSavedCallsCount: Int = 0,
+    val recordingsCount: Int = 0,
+    val lastSyncedAt: String = "",
+    val lastSyncedMillis: Long = 0L,
+    val calls: List<TeamDailyCallEntry> = emptyList()
+)
+
+data class TeamMemberPresence(
+    val ownerUid: String = "",
+    val ownerEmail: String = "",
+    val ownerName: String = "",
+    val ownerRole: String = "",
+    val isOnline: Boolean = false,
+    val lastDate: String = "",
+    val firstOnlineAtToday: String = "",
+    val lastOnlineAtToday: String = "",
+    val lastOfflineAtToday: String = "",
+    val lastHeartbeatMillis: Long = 0L,
+    val activeDates: List<String> = emptyList()
+) {
+    /** Returns true if online flag is set and heartbeat was seen within the last 10 minutes. */
+    fun isEffectivelyOnline(nowMillis: Long = System.currentTimeMillis(), today: String = ""): Boolean {
+        if (!isOnline) return false
+        if (today.isNotBlank() && lastDate.isNotBlank() && lastDate != today) return false
+        return lastHeartbeatMillis <= 0L || (nowMillis - lastHeartbeatMillis) <= 10 * 60 * 1000L
+    }
+
+    /** Count of unique active dates in a given month prefix (`YYYY-MM`). */
+    fun monthlyActiveDaysCount(monthPrefix: String): Int {
+        if (monthPrefix.isBlank()) return activeDates.distinct().size
+        return activeDates.asSequence()
+            .map { it.trim() }
+            .filter { it.startsWith(monthPrefix) }
+            .distinct()
+            .count()
+    }
+}
+
+data class PettyCashEntry(
+    val id: String = "",
+    val date: String = "",
+    val time: String = "",
+    /** "EXPENSE" or "DEPOSIT" */
+    val type: String = TYPE_EXPENSE,
+    val amountLkr: Double = 0.0,
+    val company: String = "",
+    val branch: String = "",
+    val description: String = "",
+    val ownerUid: String = "",
+    val ownerName: String = "",
+    val ownerEmail: String = "",
+    val ownerRole: String = "",
+    val createdAtMs: Long = 0L
+) {
+    val isDeposit: Boolean
+        get() = type.equals(TYPE_DEPOSIT, ignoreCase = true)
+
+    val isExpense: Boolean
+        get() = !isDeposit
+
+    companion object {
+        const val TYPE_EXPENSE = "EXPENSE"
+        const val TYPE_DEPOSIT = "DEPOSIT"
+    }
+}
 
 sealed class PendingMutation(
     val mutationId: String,
